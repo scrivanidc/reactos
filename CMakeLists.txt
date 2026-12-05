@@ -269,6 +269,12 @@ Enable this if the module uses typeid or dynamic_cast. You will probably need to
         if(SARCH STREQUAL "omap3-zoom2")
             add_definitions(-D_ZOOM2_)
         endif()
+    elseif(ARCH STREQUAL "sh4")
+        # Hitachi SH-4 (Sega Dreamcast). _M_SH and SHx follow Windows CE.
+        add_definitions(-D_SH4_ -D_M_SH=4 -DSHx -DSH4)
+        if(SARCH STREQUAL "dreamcast")
+            add_definitions(-DSARCH_DREAMCAST)
+        endif()
     elseif(ARCH STREQUAL "arm64")
         # GNU tools refer to arm64 as aarch64
         add_definitions(-D_ARM64_ -D__arm64__ -D__aarch64__ -D_WIN64)
@@ -361,25 +367,31 @@ Enable this if the module uses typeid or dynamic_cast. You will probably need to
         set(CMAKE_PDB_OUTPUT_DIRECTORY "${REACTOS_BINARY_DIR}/symbols")
     endif()
 
-    #begin with boot so reactos_cab target is defined before all other modules
-    add_subdirectory(boot)
-    add_subdirectory(base)
-    add_subdirectory(dll)
-    add_subdirectory(drivers)
-    add_subdirectory(hal)
-    add_subdirectory(sdk/lib)
-    add_subdirectory(media)
-    add_subdirectory(modules)
-    add_subdirectory(ntoskrnl)
-    add_subdirectory(subsystems)
-    add_subdirectory(sdk/tools/wpp)
-    add_subdirectory(win32ss)
+    if(ARCH STREQUAL "sh4")
+        # Bring-up subset of the SH-4 port (see PORTING-SH4.md): only the
+        # components ported so far are built.
+        add_subdirectory(boot/sh4)
+    else()
+        #begin with boot so reactos_cab target is defined before all other modules
+        add_subdirectory(boot)
+        add_subdirectory(base)
+        add_subdirectory(dll)
+        add_subdirectory(drivers)
+        add_subdirectory(hal)
+        add_subdirectory(sdk/lib)
+        add_subdirectory(media)
+        add_subdirectory(modules)
+        add_subdirectory(ntoskrnl)
+        add_subdirectory(subsystems)
+        add_subdirectory(sdk/tools/wpp)
+        add_subdirectory(win32ss)
 
-    # Create the registry hives
-    create_registry_hives()
+        # Create the registry hives
+        create_registry_hives()
 
-    # Create {bootcd, bootcdregtest, livecd}.lst
-    create_iso_lists()
+        # Create {bootcd, bootcdregtest, livecd}.lst
+        create_iso_lists()
+    endif()
 
     file(MAKE_DIRECTORY ${REACTOS_BINARY_DIR}/sdk/include/reactos)
 

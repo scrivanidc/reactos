@@ -1,0 +1,262 @@
+/*
+ * PROJECT:     ReactOS SH-4 (Sega Dreamcast) port
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Exception and interrupt entry and exit
+ * COPYRIGHT:   Copyright 2026 ReactOS SH-4 port contributors
+ *
+ * The SH-4 enters every vector with SR.MD = 1, SR.RB = 1 (register bank 1)
+ * and SR.BL = 1 (further exceptions reset the CPU), SPC/SSR holding the
+ * interrupted PC/SR and SGR holding the interrupted R15. The entry code
+ * only uses bank 1 registers until the KTRAP_FRAME is complete, then
+ * switches to bank 0, unblocks exceptions and calls the C dispatcher with
+ * the trap frame. SR.IMASK stays 15: interrupt routines lower it through
+ * HalBeginSystemInterrupt. The FPU is disabled (SR.FD) in kernel mode.
+ *
+ * Kernel modules use the soft-imask atomic model, so R15 is always a valid
+ * stack pointer here. Traps from user mode switch to the kernel stack kept
+ * in the PCR (KIPCR.InitialKernelStack).
+ */
+
+/* KTRAP_FRAME layout (checked in trapc.c) */
+#define KTRAP_FRAME_LENGTH          0x70
+#define TF_R0                       0x00
+#define TF_R8                       0x20
+#define TF_R15                      0x3C
+#define TF_PR                       0x40    /* Fields from here are   */
+#define TF_MACH                     0x04    /* addressed relative to  */
+#define TF_MACL                     0x08    /* TF_PR                  */
+#define TF_GBR                      0x0C
+#define TF_SPC                      0x10
+#define TF_SSR                      0x14
+#define TF_EVENT                    0x18
+#define TF_TEA                      0x1C
+#define TF_TRA                      0x20
+
+/* KIP0PCRADDRESS + FIELD_OFFSET(KIPCR, InitialKernelStack) */
+#define PCR_INITIAL_KERNEL_STACK    0x8C00F104
+
+#define SH4_EXPEVT                  0xFF000024
+#define SH4_INTEVT                  0xFF000028
+#define SH4_TEA                     0xFF00000C
+#define SH4_TRA                     0xFF000020
+
+#define SR_BL                       0x10000000
+#define SR_RB                       0x20000000
+#define SR_FD                       0x00008000
+#define SR_IMASK                    0x000000F0
+
+/* Vector table **************************************************************/
+
+    .section .text.vectors, "ax"
+    .balign 4096
+    .global _KiSh4VectorBase
+
+_KiSh4VectorBase:
+
+    /* VBR + 0x100: general exceptions */
+    .org    0x100
+    mov.l   Vector100Event, r2
+    mov.l   Vector100Dispatch, r3
+    mov.l   Vector100Entry, r1
+    jmp     @r1
+    mov.l   @r2, r2
+
+    .align  2
+Vector100Event:
+    .long   SH4_EXPEVT
+Vector100Dispatch:
+    .long   _KiSh4ExceptionDispatch
+Vector100Entry:
+    .long   KiSh4TrapEntry
+
+    /* VBR + 0x400: TLB miss (the MMU is not enabled yet) */
+    .org    0x400
+    mov.l   Vector400Event, r2
+    mov.l   Vector400Dispatch, r3
+    mov.l   Vector400Entry, r1
+    jmp     @r1
+    mov.l   @r2, r2
+
+    .align  2
+Vector400Event:
+    .long   SH4_EXPEVT
+Vector400Dispatch:
+    .long   _KiSh4ExceptionDispatch
+Vector400Entry:
+    .long   KiSh4TrapEntry
+
+    /* VBR + 0x600: interrupts */
+    .org    0x600
+    mov.l   Vector600Event, r2
+    mov.l   Vector600Dispatch, r3
+    mov.l   Vector600Entry, r1
+    jmp     @r1
+    mov.l   @r2, r2
+
+    .align  2
+Vector600Event:
+    .long   SH4_INTEVT
+Vector600Dispatch:
+    .long   _KiSh4InterruptDispatch
+Vector600Entry:
+    .long   KiSh4TrapEntry
+
+/* Common entry **************************************************************/
+
+    .text
+    .align  2
+
+/* In: bank 1, r2 = EXPEVT/INTEVT code, r3 = C dispatcher */
+KiSh4TrapEntry:
+    stc     ssr, r0
+
+    /* From user mode, switch to the thread's kernel stack */
+    mov     r0, r1
+    shll    r1
+    shll    r1                      /* T = SSR.MD */
+    bt      1f
+    mov.l   PcrInitialKernelStack, r1
+    mov.l   @r1, r15
+1:
+    add     #-KTRAP_FRAME_LENGTH, r15
+
+    /* Registers shared by both banks */
+    mov.l   r8, @(TF_R8 + 0x00, r15)
+    mov.l   r9, @(TF_R8 + 0x04, r15)
+    mov.l   r10, @(TF_R8 + 0x08, r15)
+    mov.l   r11, @(TF_R8 + 0x0C, r15)
+    mov.l   r12, @(TF_R8 + 0x10, r15)
+    mov.l   r13, @(TF_R8 + 0x14, r15)
+    mov.l   r14, @(TF_R8 + 0x18, r15)
+    stc     sgr, r1
+    mov.l   r1, @(TF_R15, r15)
+
+    /* Bank 0 registers of the interrupted code */
+    stc     r0_bank, r1
+    mov.l   r1, @(TF_R0 + 0x00, r15)
+    stc     r1_bank, r1
+    mov.l   r1, @(TF_R0 + 0x04, r15)
+    stc     r2_bank, r1
+    mov.l   r1, @(TF_R0 + 0x08, r15)
+    stc     r3_bank, r1
+    mov.l   r1, @(TF_R0 + 0x0C, r15)
+    stc     r4_bank, r1
+    mov.l   r1, @(TF_R0 + 0x10, r15)
+    stc     r5_bank, r1
+    mov.l   r1, @(TF_R0 + 0x14, r15)
+    stc     r6_bank, r1
+    mov.l   r1, @(TF_R0 + 0x18, r15)
+    stc     r7_bank, r1
+    mov.l   r1, @(TF_R0 + 0x1C, r15)
+
+    /* Control state */
+    mov     r15, r4
+    add     #TF_PR, r4
+    sts     pr, r1
+    mov.l   r1, @r4
+    sts     mach, r1
+    mov.l   r1, @(TF_MACH, r4)
+    sts     macl, r1
+    mov.l   r1, @(TF_MACL, r4)
+    stc     gbr, r1
+    mov.l   r1, @(TF_GBR, r4)
+    stc     spc, r1
+    mov.l   r1, @(TF_SPC, r4)
+    mov.l   r0, @(TF_SSR, r4)
+    mov.l   r2, @(TF_EVENT, r4)
+    mov.l   TeaAddress, r1
+    mov.l   @r1, r1
+    mov.l   r1, @(TF_TEA, r4)
+    mov.l   TraAddress, r1
+    mov.l   @r1, r1
+    shlr2   r1
+    mov.l   r1, @(TF_TRA, r4)
+
+    /* Back to bank 0 with exceptions unblocked, interrupts masked and the
+       FPU disabled; r8 survives the bank switch */
+    mov     r3, r8
+    stc     sr, r1
+    mov.l   SrEntryClear, r2
+    and     r2, r1
+    mov.l   SrEntrySet, r2
+    or      r2, r1
+    ldc     r1, sr
+
+    /* Dispatcher(TrapFrame) */
+    jsr     @r8
+    mov     r15, r4
+
+    /* Fall through to the exit path */
+
+/* Common exit ***************************************************************/
+
+/* In: r15 = trap frame. Restores the complete state and returns. */
+    .global _KiSh4TrapExit
+_KiSh4TrapExit:
+    /* Block exceptions and switch to bank 1 for the restore */
+    mov.l   SrExitSet, r0
+    stc     sr, r1
+    or      r0, r1
+    ldc     r1, sr
+
+    mov     r15, r0
+    mov     r15, r4
+    add     #TF_PR, r4
+    mov.l   @r4, r1
+    lds     r1, pr
+    mov.l   @(TF_MACH, r4), r1
+    lds     r1, mach
+    mov.l   @(TF_MACL, r4), r1
+    lds     r1, macl
+    mov.l   @(TF_GBR, r4), r1
+    ldc     r1, gbr
+    mov.l   @(TF_SPC, r4), r1
+    ldc     r1, spc
+    mov.l   @(TF_SSR, r4), r1
+    ldc     r1, ssr
+
+    mov.l   @(TF_R0 + 0x00, r0), r1
+    ldc     r1, r0_bank
+    mov.l   @(TF_R0 + 0x04, r0), r1
+    ldc     r1, r1_bank
+    mov.l   @(TF_R0 + 0x08, r0), r1
+    ldc     r1, r2_bank
+    mov.l   @(TF_R0 + 0x0C, r0), r1
+    ldc     r1, r3_bank
+    mov.l   @(TF_R0 + 0x10, r0), r1
+    ldc     r1, r4_bank
+    mov.l   @(TF_R0 + 0x14, r0), r1
+    ldc     r1, r5_bank
+    mov.l   @(TF_R0 + 0x18, r0), r1
+    ldc     r1, r6_bank
+    mov.l   @(TF_R0 + 0x1C, r0), r1
+    ldc     r1, r7_bank
+
+    mov.l   @(TF_R8 + 0x00, r0), r8
+    mov.l   @(TF_R8 + 0x04, r0), r9
+    mov.l   @(TF_R8 + 0x08, r0), r10
+    mov.l   @(TF_R8 + 0x0C, r0), r11
+    mov.l   @(TF_R8 + 0x10, r0), r12
+    mov.l   @(TF_R8 + 0x14, r0), r13
+    mov.l   @(TF_R8 + 0x18, r0), r14
+    mov.l   @(TF_R15, r0), r15
+
+    /* SR <- SSR, PC <- SPC */
+    rte
+    nop
+
+    .align  2
+PcrInitialKernelStack:
+    .long   PCR_INITIAL_KERNEL_STACK
+TeaAddress:
+    .long   SH4_TEA
+TraAddress:
+    .long   SH4_TRA
+SrEntryClear:
+    .long   ~(SR_BL | SR_RB)
+SrEntrySet:
+    .long   SR_FD | SR_IMASK
+SrExitSet:
+    .long   SR_BL | SR_RB | SR_IMASK
+
+/* EOF */

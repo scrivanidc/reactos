@@ -1,0 +1,185 @@
+# ReactOS on the Sega Dreamcast (Hitachi SH-4)
+
+Experimental port of ReactOS to the Sega Dreamcast. This file records the
+design decisions and the current state; update it with every phase.
+
+Target hardware: SH7091 (SH-4, 200 MHz, little endian, no SH-4A atomics),
+16 MB main RAM, PowerVR2 (Holly) with 8 MB VRAM, and the **G1 ATA mod** (an IDE
+disk or an SSD through an IDE-to-SATA adapter) for system files and the
+paging file. The G1 ATA driver will use DMA only.
+
+## Phases
+
+| Phase | Goal | State |
+|---|---|---|
+| 1a | Boot stub: takeover, 640x480x32 framebuffer, diagnostic text | done (Flycast) |
+| 1b | Port the NT headers to SH-4; stub hands a `LOADER_PARAMETER_BLOCK` to `KiSystemStartup`; the stock `lfbbvid` boot video driver prints | done (Flycast); SCIF debug output at 115200 |
+| 2a | Exceptions and interrupts (trap frames), IRQL in the HAL, TMU clock | done (Flycast) |
+| 2b | MMU on: page tables, TLB refill, cache colors | |
+| 2c | Link the generic kernel (Ke, Rtl, Ex, Mm, Ob...) and run KiInitializeKernel | |
+| 3a | SD card on the SCI port (hardware SPI + DMA), disk class stack, FAT; FreeLoader for SH-4 loading PE images | |
+| 3b | G1 ATA DMA driver (IDE disk or SSD) under the same disk stack | |
+| 4 | Paging file on the disk, native user mode (smss, a shell) | |
+| 5 | Minimal GUI (csrss + win32k + framebuffer display driver + Maple input) | |
+
+## Toolchain
+
+* Compiler: `sh-elf-gcc` (the KallistiOS toolchain, GCC 15).
+* PE linking: binutils built with `--target=sh-pe --enable-targets=sh-elf`.
+  Its `ld` links the ELF objects from `sh-elf-gcc` into valid `pei-shl` images
+  with import tables, export tables and base relocations (verified).
+* Known gaps:
+  * `dlltool` has no SH machine: import libraries come from
+    `ld --out-implib` instead.
+  * `sh-elf-gcc` ignores `__declspec(dllimport)`, so data imports need a GCC
+    plugin that rewrites them to `*__imp_<name>` (the ReactOS amd64 build
+    already uses a GCC plugin for SEH).
+  * The PE machine field is `IMAGE_FILE_MACHINE_SH3` (0x1A2), not SH4
+    (0x1A6): the loader accepts it or `pefixup` rewrites it.
+* `windres`/`windmc` could not derive the architecture from the `pe-shl`
+  target name; `sdk/tools/sh4/binutils-shl-arch.patch` fixes that and
+  `sdk/tools/sh4/build-sh4pe-binutils.sh` rebuilds the tools reproducibly.
+* Mandatory flags: `-ml -m4-single -matomic-model=soft-gusa -fshort-wchar`
+  plus `-include sdk/include/reactos/sh4/sh4gcc.h`, which supplies what MinGW
+  GCC predefines (`_WIN32`, `__stdcall`, `__declspec`...). See
+  `toolchain-sh4.cmake`.
+* sh-elf GCC aligns 64-bit integers to 4 bytes inside structures, MSVC to 8.
+  `LONGLONG`/`ULONGLONG` (ntbasedef.h) and `LONG64`/`INT64`/`ULONG64`/
+  `DWORD64`/`UINT64` (basetsd.h) carry `__aligned__(8)` on SH so the NT
+  structure layouts hold (`LARGE_INTEGER` inherits it). A macro on `__int64`
+  itself does not work: GCC rejects alignment attributes on parameters.
+* Building the root project:
+
+  ```
+  cmake -S . -B ../reactos-dc-build/sh4 -G Ninja \
+        -DCMAKE_TOOLCHAIN_FILE=$PWD/toolchain-sh4.cmake -DARCH=sh4 \
+        -DCDI4DC=<path to cdi4dc> -DDC_OUTPUT_DIR=<output folder>
+  ninja -C ../reactos-dc-build/sh4 dcldr       # boot stub
+  ninja -C ../reactos-dc-build/sh4 cdi         # bootable CDI
+  ```
+
+  With `ARCH=sh4` the root CMakeLists only adds the components ported so far.
+
+## Architecture references
+
+The ARM port of ReactOS is incomplete (its kernel is not even built by CI), so
+each area borrows from the closest existing design:
+
+* **i386**: memory manager, 2-level page tables with 4 KB pages, address-space
+  split at 0x80000000, frame-based SEH.
+* **amd64**: modern, GCC-maintained kernel code (`ke/`) for startup, context
+  switching and traps.
+* **ARM**: memory-mapped HAL without port I/O, IRQL 0-15.
+* **NT for MIPS** (outside ReactOS): software-refilled TLB, an unmapped cached
+  kernel segment, virtually indexed cache with page colors.
+
+## Key design decisions
+
+* **Address space.** Kernel images live in P1 (0x8C000000+, cached, no TLB
+  entries needed; the UTLB has only 64 entries). P3 (0xC0000000-0xDFFFFFFF,
+  512 MB) holds the mapped system space: the self-mapped page tables at
+  0xC0000000 (as on i386), pools and system PTEs. P4 (0xE0000000+) is control
+  registers, so everything i386 puts above 0xE0000000 moves into P3.
+* **TLB.** The SH-4 has no hardware page walker: a short assembly TLB-miss
+  handler walks the in-memory page tables.
+* **Cache aliasing.** The 16 KB operand cache is virtually indexed; with 4 KB
+  pages two virtual aliases of one physical page can disagree. ARM3 page colors
+  (`MmSecondaryColors`, `PageColor` in the PFN database) must keep virtual and
+  physical address bits 12-13 equal for shared mappings.
+* **IRQL.** `SR.IMASK` is the hardware IRQL: IRQL 3-15 map 1:1 to IMASK, and
+  PASSIVE/APC/DISPATCH run with IMASK 0 and pending software interrupts kept in
+  the PCR. Values follow ARM: CLOCK 13, IPI 14, PROFILE/HIGH 15. `SR.BL` is
+  never used for masking (a TLB miss with BL set resets the CPU).
+* **Atomics.** User-mode code uses GCC gUSA sequences
+  (`-matomic-model=soft-gusa`); the kernel rolls interrupted sequences back
+  and implements the 64-bit compare-exchange (`trapa #0x21`). Kernel-mode
+  code uses `-matomic-model=soft-imask` (interrupts masked around the
+  sequence), so R15 is always a valid stack pointer when a trap arrives.
+* **Kernel-mode ABI.** The kernel runs with the FPU disabled (SR.FD), so
+  user FPU state can be switched lazily and any stray FPU use traps. GCC
+  otherwise emits FPU instructions in integer code (FPU registers as spill
+  space, FPU argument registers saved by variadic functions, FPSCR precision
+  switches around calls), and this toolchain has no `-m4-nofpu` multilib.
+  Kernel modules are therefore built with
+  `-m4-single-only -mrenesas -ffixed-fr0 ... -ffixed-fr15 -ffixed-fpul`,
+  which leaves no FPU instruction at all (checked on the image). The kernel
+  and user mode never call each other directly, so their ABIs may differ;
+  `double` is 4 bytes in kernel mode, so structures shared with user mode
+  must not contain floating point fields.
+* **Traps** (`ntoskrnl/ke/sh4/trap.S`). Every vector saves a complete
+  `KTRAP_FRAME` (user traps switch to `KIPCR.InitialKernelStack`), returns to
+  register bank 0 with exceptions unblocked, IMASK 15 and FD set, and calls
+  `KiSh4ExceptionDispatch` or `KiSh4InterruptDispatch`. Interrupt routines
+  live in `KIPCR.InterruptRoutine[]` (as on NT/MIPS) and call
+  `HalBeginSystemInterrupt`/`HalEndSystemInterrupt`.
+* **Clock.** TMU0 at 100 Hz, CLOCK_LEVEL (13), calling `KeUpdateSystemTime`.
+* **Fixed addresses.** KPCR at 0x8C00F000 (P1, uniprocessor). Its first field
+  is the SR.IMASK value for the current IRQL, read by `_enable()`.
+  `KUSER_SHARED_DATA` must use a physical page whose bits 12-13 match its user
+  address 0x7FFE0000.
+* **TEB.** `GBR` points to the TEB in user mode, and keeps it in kernel mode
+  (0 in system threads).
+* **SEH.** Frame-based like i386 (`excpt.h`, `CONTEXT` without unwind
+  tables). Until it exists the build uses the dummy PSEH (`__try` runs the
+  body only).
+* **PTE format** (`sdk/include/ndk/sh4/mmtypes.h`). The low bits of a valid
+  PTE match the PTEL register so the TLB-miss handler copies it with one
+  mask; `Dirty` is the PTEL D bit, so the first write to a clean page traps
+  and gives dirty tracking. `Accessed` is maintained by the refill handler.
+  The Valid bit is bit 8 in every PTE format.
+* **KPRCB/KIPCR** (`sdk/include/ndk/sh4/ketypes.h`). The KPRCB follows the
+  i386 NT 5.2 layout the generic kernel code expects; KIPCR (public KPCR
+  plus PRCB, 0xA98 bytes) fits in the PCR page.
+* **CONTEXT** is modeled on the Windows CE SHx layout.
+* **Serial ports.** SCIF (the serial connector) carries debug output
+  (`DbgPrint`, later the kernel debugger); the SD card uses the SCI port.
+  The BBA is reserved for network loading (dcload-ip) and network debugging.
+* **Phase 1b image.** `boot/sh4` links the stub, `ntoskrnl/ke/sh4`,
+  `hal/halsh4` and the unchanged `lfbbvid` into one ELF. The stub fills a
+  `LOADER_PARAMETER_BLOCK` (memory map, ARC tree whose display controller
+  carries a `CM_FRAMEBUF_DEVICE_DATA`, initial thread/process, stacks,
+  `u.Sh4`). `ntoskrnl/ke/sh4/bringup.c` provides `DbgPrint` (SCIF),
+  `RtlAssert`, `MmMapIoSpace` through P1/P2 and early contiguous allocation
+  until the real services are ported; `bringup_vectors.S` reports any
+  unexpected exception or interrupt.
+* **Caches.** The boot ROM starts 1ST_READ.BIN with both caches disabled
+  (CCR = 0 on real hardware); `boot/sh4/startup.S` enables them from P2.
+* **trapa vectors.** 0x20 system call, 0x21 64-bit compare-exchange,
+  0x22 breakpoint, 0x23 debug service, 0x24 fast fail
+  (`sdk/include/vcruntime/mingw32/intrin_sh4.h`).
+
+## Source layout
+
+```
+toolchain-sh4.cmake                         CMake toolchain (sh-elf-gcc + sh-pe binutils)
+boot/sh4/                                   Dreamcast boot stub (1ST_READ.BIN) and CDI packaging
+sdk/include/reactos/sh4/dreamcast.h         SH7091 / Holly register definitions
+sdk/include/vcruntime/mingw32/intrin_sh4.h  MSVC intrinsics for SH-4
+sdk/include/reactos/sh4/sh4gcc.h            MinGW predefined macros for sh-elf GCC
+sdk/include/xdk/sh4/ke.h, mm.h              IRQL, KPCR, CONTEXT, memory layout (DDK)
+sdk/include/ndk/sh4/ketypes.h, mmtypes.h    KTRAP_FRAME, KPRCB, KIPCR, PTE formats
+sdk/tools/sh4/                              sh-pe binutils build script and patch
+```
+
+ntoskrnl/include/internal/sh4/              ke.h, mm.h (P3 system space layout), intrin_i.h
+```
+
+ntoskrnl/ke/sh4/                            boot.S (KiSystemStartup), kiinit.c, bring-up services
+hal/halsh4/                                 halinit.c, bus.c, display.c
+drivers/base/bootvid/framebuf/              reused unchanged (lfbbvid)
+```
+
+## Building and testing
+
+1. Build the sh-pe binutils once: `sdk/tools/sh4/build-sh4pe-binutils.sh`.
+2. Configure and build from the root (see "Building the root project"):
+
+   ```
+   ninja -C ../reactos-dc-build/sh4 cdi
+   ```
+
+The CDI boots in Flycast and on real hardware through a GDEMU. Debug output
+goes to the SCIF serial port at 115200 8N1 (Flycast: enable
+`Debug.SerialConsoleEnabled`). Flycast hides some hardware behavior (for
+example the boot ROM starts with the caches off on real hardware, which
+Flycast cannot show), so every phase must also be checked on a real console.

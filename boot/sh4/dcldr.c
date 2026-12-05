@@ -1,0 +1,192 @@
+/*
+ * PROJECT:     ReactOS SH-4 (Sega Dreamcast) port
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Boot stub main: hardware takeover and diagnostic screen
+ * COPYRIGHT:   Copyright 2026 ReactOS SH-4 port contributors
+ *
+ * Phase 1a: bring the machine to a known state, set up the 640x480x32
+ * framebuffer and print a diagnostic report. Phase 1b will build a
+ * LOADER_PARAMETER_BLOCK here and hand off to KiSystemStartup.
+ */
+
+#include "dcldr.h"
+
+#define COLOR_TEXT      DC_RGB(0xC0, 0xC0, 0xC0)
+#define COLOR_LABEL     DC_RGB(0x80, 0xC0, 0xFF)
+#define COLOR_VALUE     DC_RGB(0xFF, 0xFF, 0xFF)
+#define COLOR_OK        DC_RGB(0x60, 0xE0, 0x60)
+#define COLOR_BACK      DC_RGB(0x00, 0x00, 0x00)
+#define COLOR_BAR       DC_RGB(0x00, 0x30, 0x80)
+
+static uint32_t DcReadSr(void)
+{
+    uint32_t Value;
+    __asm__ __volatile__("stc sr, %0" : "=r" (Value));
+    return Value;
+}
+
+static uint32_t DcReadVbr(void)
+{
+    uint32_t Value;
+    __asm__ __volatile__("stc vbr, %0" : "=r" (Value));
+    return Value;
+}
+
+static uint32_t DcReadFpscr(void)
+{
+    uint32_t Value;
+    __asm__ __volatile__("sts fpscr, %0" : "=r" (Value));
+    return Value;
+}
+
+static uint32_t DcReadSp(void)
+{
+    uint32_t Value;
+    __asm__ __volatile__("mov r15, %0" : "=r" (Value));
+    return Value;
+}
+
+/* Mask and acknowledge every Holly ASIC interrupt source */
+static void DcAsicQuiesce(void)
+{
+    static const uintptr_t MaskRegisters[] =
+    {
+        ASIC_IRQD_A, ASIC_IRQD_B, ASIC_IRQD_C,
+        ASIC_IRQB_A, ASIC_IRQB_B, ASIC_IRQB_C,
+        ASIC_IRQ9_A, ASIC_IRQ9_B, ASIC_IRQ9_C,
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof(MaskRegisters) / sizeof(MaskRegisters[0]); i++)
+        DcWrite32(MaskRegisters[i], 0);
+
+    DcWrite32(ASIC_ACK_A, 0xFFFFFFFF);
+    DcWrite32(ASIC_ACK_B, 0xFFFFFFFF);
+    DcWrite32(ASIC_ACK_C, 0xFFFFFFFF);
+}
+
+/* Stop the watchdog in case a previous program left it running */
+static void DcWatchdogDisable(void)
+{
+    uint8_t Control = *(volatile uint8_t *)SH4_REG_WDT_WTCSR;
+
+    *(volatile uint16_t *)SH4_REG_WDT_WTCSR =
+        SH4_WDT_WTCSR_PASSWORD | (Control & (uint8_t)~SH4_WDT_WTCSR_TME);
+    *(volatile uint16_t *)SH4_REG_WDT_WTCNT = SH4_WDT_WTCNT_PASSWORD;
+}
+
+/*
+ * Retail units have 16 MB, mirrored at 0x0D000000; some development units
+ * have 32 MB. Probe through the uncached P2 alias, far away from the stub
+ * image and from the stack, and restore what was there.
+ */
+static uint32_t DcDetectMemorySize(void)
+{
+    volatile uint32_t *Low = (volatile uint32_t *)SH4_P2(DC_RAM_PHYS_BASE + 0x00400000);
+    volatile uint32_t *High = (volatile uint32_t *)SH4_P2(DC_RAM_PHYS_BASE + DC_RAM_SIZE_RETAIL + 0x00400000);
+    uint32_t SavedLow = *Low;
+    uint32_t SavedHigh = *High;
+    uint32_t Size;
+
+    *Low = 0x5A5AA5A5;
+    *High = 0x12345678;
+    Size = (*Low == 0x12345678) ? DC_RAM_SIZE_RETAIL : DC_RAM_SIZE_DEVKIT;
+
+    *High = SavedHigh;
+    *Low = SavedLow;
+    return Size;
+}
+
+static void DcLabel(const char *Label)
+{
+    DcConSetColors(COLOR_LABEL, COLOR_BACK);
+    DcPrintf("  %18s : ", Label);
+    DcConSetColors(COLOR_VALUE, COLOR_BACK);
+}
+
+static void DcHeader(void)
+{
+    DcConFillLine(0, COLOR_BAR);
+    DcConSetPosition(1, 0);
+    DcConSetColors(COLOR_VALUE, COLOR_BAR);
+    DcConPuts("ReactOS for Sega Dreamcast (SH-4) - boot stub " DCLDR_VERSION_STRING);
+    DcConSetPosition(0, 2);
+    DcConSetColors(COLOR_TEXT, COLOR_BACK);
+}
+
+void DcLdrMain(void)
+{
+    DC_VIDEO_MODE Mode;
+    uint32_t Sr, MemorySize;
+
+    DcWatchdogDisable();
+    DcAsicQuiesce();
+    DcVideoInit(&Mode);
+    DcConInit(&Mode, COLOR_TEXT, COLOR_BACK);
+    DcHeader();
+
+    Sr = DcReadSr();
+    MemorySize = DcDetectMemorySize();
+
+    DcConPuts("Hardware report\n\n");
+
+    DcLabel("Build");
+    DcPrintf("%s %s\n", __DATE__, __TIME__);
+
+    DcLabel("Video");
+    DcPrintf("%ux%u, %u bpp, %s, %s\n", Mode.Width, Mode.Height, Mode.BytesPerPixel * 8,
+             Mode.Interlaced ? "interlaced" : "progressive", DcVideoCableName(Mode.Cable));
+
+    DcLabel("Framebuffer");
+    DcPrintf("phys %08x, pitch %u bytes\n", Mode.FrameBufferPhys, Mode.Pitch);
+
+    DcLabel("Holly ID / rev");
+    DcPrintf("%08x / %08x\n", DcPvrRead(PVR_ID), DcPvrRead(PVR_REVISION));
+
+    DcLabel("Main memory");
+    DcPrintf("%u MB at phys %08x\n", MemorySize >> 20, DC_RAM_PHYS_BASE);
+
+    DcLabel("Stub image");
+    DcPrintf("%p - %p\n", (void *)DcImageStart, (void *)DcImageEnd);
+
+    DcLabel("Stack pointer");
+    DcPrintf("%08x\n", DcReadSp());
+
+    DcLabel("SR");
+    DcPrintf("%08x (MD=%u RB=%u BL=%u FD=%u IMASK=%u)\n", Sr,
+             (Sr & SH4_SR_MD) ? 1 : 0, (Sr & SH4_SR_RB) ? 1 : 0,
+             (Sr & SH4_SR_BL) ? 1 : 0, (Sr & SH4_SR_FD) ? 1 : 0,
+             (Sr & SH4_SR_IMASK) >> SH4_SR_IMASK_SHIFT);
+
+    DcLabel("VBR (boot ROM)");
+    DcPrintf("%08x\n", DcReadVbr());
+
+    DcLabel("FPSCR");
+    DcPrintf("%08x\n", DcReadFpscr());
+
+    DcLabel("CCR (caches)");
+    {
+        uint32_t Ccr = DcRead32(SH4_REG_CCR);
+        DcPrintf("%08x (I-cache %s, O-cache %s, P1 %s)\n", Ccr,
+                 (Ccr & SH4_CCR_ICE) ? "on" : "off",
+                 (Ccr & SH4_CCR_OCE) ? "on" : "off",
+                 (Ccr & SH4_CCR_CB) ? "copy-back" : "write-through");
+    }
+
+    DcLabel("MMUCR");
+    DcPrintf("%08x\n", DcRead32(SH4_REG_MMUCR));
+
+    DcConPuts("\n");
+    DcConSetColors(COLOR_OK, COLOR_BACK);
+    DcConPuts("  Starting ntoskrnl (KiSystemStartup)...\n");
+    DcConSetColors(COLOR_TEXT, COLOR_BACK);
+
+    /* Describe the machine to the kernel and jump to it; never returns */
+    DcLdrStartKernel(&Mode, MemorySize, DcReadVbr());
+
+    /* Interrupts stay masked: sleep until reset */
+    for (;;)
+        __asm__ __volatile__("sleep");
+}
+
+/* EOF */
