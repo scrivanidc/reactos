@@ -191,7 +191,7 @@ NtRaiseException(
     Thread->TrapFrame = KiGetLinkedTrapFrame(TrapFrame);
 
     /* Set exception list */
-#ifdef _M_IX86
+#if defined(_M_IX86) || defined(_M_SH)
     KeGetPcr()->NtTib.ExceptionList = TrapFrame->ExceptionList;
 #endif
 

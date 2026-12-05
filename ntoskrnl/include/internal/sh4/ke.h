@@ -165,3 +165,31 @@ KeFlushTb(
 
 #define KiGetPreviousMode(tf) \
     (((tf)->Ssr & SH4_SR_MD) ? KernelMode : UserMode)
+
+#define KiUserTrap(tf) \
+    (KiGetPreviousMode(tf) == UserMode)
+
+/*
+ * No cycle counter is readable on the SH7091: derive the cycle count of the
+ * 200 MHz CPU from the interrupt time (100 ns units, 20 cycles each)
+ */
+FORCEINLINE
+ULONG64
+KxQueryProcessorCycleTime(VOID)
+{
+    ULONG High, Low;
+
+    do
+    {
+        High = SharedUserData->InterruptTime.High1Time;
+        Low = SharedUserData->InterruptTime.LowPart;
+    } while (High != (ULONG)SharedUserData->InterruptTime.High2Time);
+
+    return ((((ULONG64)High << 32) | Low) * 20);
+}
+
+DECLSPEC_NORETURN
+VOID
+KiExceptionExit(
+    _In_ PKTRAP_FRAME TrapFrame,
+    _In_ PKEXCEPTION_FRAME ExceptionFrame);

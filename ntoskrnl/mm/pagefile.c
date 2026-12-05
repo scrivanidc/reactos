@@ -18,7 +18,7 @@
 #define MINIMUM_PAGEFILE_SIZE       (256ULL * PAGE_SIZE)
 
 /* Maximum pagefile sizes for different architectures */
-#if defined(_M_IX86) && !defined(_X86PAE_)
+#if (defined(_M_IX86) && !defined(_X86PAE_)) || defined(_M_SH)
 /* Around 4 GB */
     #define MAXIMUM_PAGEFILE_SIZE   ((1ULL * 1024 * 1024 - 1) * PAGE_SIZE)
                                  // PAGE_ROUND_DOWN(4ULL * GIGABYTE - 1)

@@ -147,6 +147,8 @@ typedef struct _KTRAP_FRAME
     KPROCESSOR_MODE PreviousMode;
     BOOLEAN ExceptionActive;
     UCHAR Reserved;
+    ULONG TrapFrame;    // Previous trap frame of the thread (callbacks)
+    ULONG Reserved2;
 } KTRAP_FRAME, *PKTRAP_FRAME;
 
 #ifndef NTOS_MODE_USER

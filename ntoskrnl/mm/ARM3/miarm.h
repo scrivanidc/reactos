@@ -150,6 +150,36 @@ C_ASSERT(SYSTEM_PD_SIZE == PAGE_SIZE);
 #define PTE_DISABLE_CACHE       0x10
 #define PTE_WRITECOMBINED_CACHE 0x10
 #define PTE_PROTECT_MASK        0x610
+#elif defined(_M_SH)
+//
+// SH-4 (see ndk/sh4/mmtypes.h): Write is PTEL.PR bit 0, the Dirty bit is the
+// hardware write enable (set on the first write to the page), the Cached bit
+// enables the cache (the opposite of x86), and there is no execute
+// protection. The TLB-miss handler forces the 4 KB page size bits.
+//
+#define PTE_READONLY            0
+#define PTE_EXECUTE             0
+#define PTE_EXECUTE_READ        0
+#define PTE_READWRITE           0x20
+#define PTE_WRITECOPY           0x800
+#define PTE_EXECUTE_READWRITE   0x20
+#define PTE_EXECUTE_WRITECOPY   0x800
+#define PTE_PROTOTYPE           0x400
+
+//
+// State Flags
+//
+#define PTE_VALID               0x100
+#define PTE_ACCESSED            0x200
+#define PTE_DIRTY               0x4
+
+//
+// Cache flags
+//
+#define PTE_ENABLE_CACHE        0x8
+#define PTE_DISABLE_CACHE       0
+#define PTE_WRITECOMBINED_CACHE 0
+#define PTE_PROTECT_MASK        0xC29
 #else
 #error Define these please!
 #endif
@@ -952,11 +982,16 @@ FORCEINLINE
 BOOLEAN
 MI_IS_PHYSICAL_ADDRESS(IN PVOID Address)
 {
+#if defined(_M_SH)
+    /* P1 and P2 map physical memory without translation */
+    return ((ULONG_PTR)Address >= 0x80000000) && ((ULONG_PTR)Address < 0xC0000000);
+#else
     PMMPDE PointerPde;
 
     /* Large pages are never paged out, always physically resident */
     PointerPde = MiAddressToPde(Address);
     return ((PointerPde->u.Hard.LargePage) && (PointerPde->u.Hard.Valid));
+#endif
 }
 
 //

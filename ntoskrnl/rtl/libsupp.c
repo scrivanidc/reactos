@@ -340,7 +340,7 @@ RtlpCaptureStackLimits(IN ULONG_PTR Ebp,
     else
     {
         /* Now we're going to assume we're on the DPC stack */
-        *StackEnd = (ULONG_PTR)(KeGetPcr()->Prcb->DpcStack);
+        *StackEnd = (ULONG_PTR)(KeGetCurrentPrcb()->DpcStack);
         *StackBegin = *StackEnd - KERNEL_STACK_SIZE;
 
         /* Check if we seem to be on the DPC stack */
@@ -391,6 +391,8 @@ RtlWalkFrameChain(OUT PVOID *Callers,
     __asm__("mr %0,1" : "=r" (Stack) : );
 #elif defined(_M_ARM)
     __asm__("mov sp, %0" : "=r"(Stack) : );
+#elif defined(_M_SH)
+    __asm__("mov r15, %0" : "=r"(Stack) : );
 #else
 #error Unknown architecture
 #endif
@@ -434,6 +436,8 @@ RtlWalkFrameChain(OUT PVOID *Callers,
             Stack = TrapFrame->Ebp;
 #elif defined(_M_PPC)
             Stack = TrapFrame->Gpr1;
+#elif defined(_M_SH)
+            Stack = TrapFrame->R15;
 #else
 #error Unknown architecture
 #endif

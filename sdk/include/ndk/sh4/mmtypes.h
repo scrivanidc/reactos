@@ -80,7 +80,8 @@ typedef struct _HARDWARE_PTE_SH4
     ULONG Prototype:1;      // Software
     ULONG CopyOnWrite:1;    // Software
     ULONG PageFrameNumber:17; // PTEL.PPN bits 28:12
-    ULONG Reserved:3;       // Software
+    ULONG LargePage:1;      // Software: always 0, no large pages on SH-4
+    ULONG Reserved:2;       // Software
 } HARDWARE_PTE_SH4, *PHARDWARE_PTE_SH4;
 
 typedef HARDWARE_PTE_SH4 MMPTE_HARDWARE, *PMMPTE_HARDWARE;

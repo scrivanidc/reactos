@@ -18,7 +18,7 @@
  */
 
 /* KTRAP_FRAME layout (checked in trapc.c) */
-#define KTRAP_FRAME_LENGTH          0x70
+#define KTRAP_FRAME_LENGTH          0x78
 #define TF_R0                       0x00
 #define TF_R8                       0x20
 #define TF_R15                      0x3C
@@ -38,8 +38,9 @@
 /* KIP0PCRADDRESS + FIELD_OFFSET(KIPCR, PrcbData.KeFirstLevelTbFills) */
 #define PCR_FIRST_LEVEL_TB_FILLS    0x8C00F664
 
-/* PTE bits the hardware uses (ndk/sh4/mmtypes.h SH4_PTEL_HARDWARE_MASK) */
-#define PTEL_HARDWARE_MASK          0x1FFFF1FF
+/* PTE bits copied to PTEL, without the page size bits SZ0 (4) and SZ1 (7),
+   which the handler forces to 4 KB */
+#define PTEL_HARDWARE_MASK          0x1FFFF16F
 
 #define SH4_PTEL                    0xFF000004
 #define SH4_TTB                     0xFF000008
@@ -120,6 +121,8 @@ Vector100Entry:
 1:
     mov.l   TlbPtelMask, r6
     and     r6, r3
+    mov     #0x10, r6
+    or      r6, r3                  /* SZ0 = 1, SZ1 = 0: 4 KB page */
     mov.l   TlbPtelAddress, r1
     mov.l   r3, @r1                 /* PTEL = hardware bits of the PTE */
     ldtlb
@@ -325,6 +328,17 @@ _KiSh4TrapExit:
     /* SR <- SSR, PC <- SPC */
     rte
     nop
+
+/*
+ * VOID KiExceptionExit(PKTRAP_FRAME TrapFrame, PKEXCEPTION_FRAME ExceptionFrame)
+ * Leave an exception through its trap frame. SH-4 trap frames hold every
+ * register, so the exception frame carries nothing extra. (Placed after the
+ * exit path: the trap entry falls through into _KiSh4TrapExit.)
+ */
+    .global _KiExceptionExit
+_KiExceptionExit:
+    bra     _KiSh4TrapExit
+    mov     r4, r15
 
     .align  2
 PcrInitialKernelStack:

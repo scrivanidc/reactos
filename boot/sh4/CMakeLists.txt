@@ -29,6 +29,7 @@ set(DC_OUTPUT_DIR "${CMAKE_BINARY_DIR}/cdi" CACHE PATH "Directory receiving the 
 set(SH4_KERNEL_NO_FPU_OPTIONS -m4-single-only -mrenesas -ffixed-fr0 -ffixed-fr1 -ffixed-fr2 -ffixed-fr3 -ffixed-fr4 -ffixed-fr5 -ffixed-fr6 -ffixed-fr7 -ffixed-fr8 -ffixed-fr9 -ffixed-fr10 -ffixed-fr11 -ffixed-fr12 -ffixed-fr13 -ffixed-fr14 -ffixed-fr15 -ffixed-fpul)
 set(SH4_IMAGE_OPTIONS
     ${SH4_KERNEL_NO_FPU_OPTIONS}
+    -Wno-dangling-pointer
     -matomic-model=soft-imask
     -ffunction-sections
     -fdata-sections
@@ -139,3 +140,6 @@ add_custom_target(cdi
     DEPENDS dcldr
     USES_TERMINAL
     COMMENT "Building the self-boot CDI")
+
+# Generic kernel sources (phase 2c)
+add_subdirectory(ntos)
