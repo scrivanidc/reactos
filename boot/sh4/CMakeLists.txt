@@ -18,19 +18,9 @@ set(MAKEIP "$ENV{HOME}/bin/makeip" CACHE FILEPATH "Dreamcast IP.BIN generator")
 set(CDI4DC "" CACHE FILEPATH "ISO to self-boot CDI converter (cdi4dc)")
 set(DC_OUTPUT_DIR "${CMAKE_BINARY_DIR}/cdi" CACHE PATH "Directory receiving the CDI images")
 
-# Everything in this image runs in kernel mode: atomics mask interrupts
-# (soft-imask) instead of using gUSA sequences (see intrin_sh4.h)
-# and no FPU code at all: GCC otherwise uses FPU registers as spill space
-# and saves the FPU argument registers in variadic functions, which would
-# trap with SR.FD set and clobber user FPU state. The Renesas calling
-# convention passes variadic arguments on the stack, and single-only mode
-# removes the FPSCR precision switches around calls; with every FPU register
-# reserved, kernel code contains no FPU instruction at all.
-set(SH4_KERNEL_NO_FPU_OPTIONS -m4-single-only -mrenesas -ffixed-fr0 -ffixed-fr1 -ffixed-fr2 -ffixed-fr3 -ffixed-fr4 -ffixed-fr5 -ffixed-fr6 -ffixed-fr7 -ffixed-fr8 -ffixed-fr9 -ffixed-fr10 -ffixed-fr11 -ffixed-fr12 -ffixed-fr13 -ffixed-fr14 -ffixed-fr15 -ffixed-fpul)
+# Everything in this image runs in kernel mode; sdk/cmake/gcc.cmake applies
+# the kernel-mode ABI (no FPU code, soft-imask atomics) to every target
 set(SH4_IMAGE_OPTIONS
-    ${SH4_KERNEL_NO_FPU_OPTIONS}
-    -Wno-dangling-pointer
-    -matomic-model=soft-imask
     -ffunction-sections
     -fdata-sections
     -fno-asynchronous-unwind-tables)
@@ -115,7 +105,6 @@ set_source_files_properties(startup.S dcldr.c video.c fbcon.c rtl.c
 target_compile_options(dcldr PRIVATE ${SH4_IMAGE_OPTIONS} -fno-ident)
 
 target_link_options(dcldr PRIVATE
-    -m4-single-only
     -nostdlib
     "-T${CMAKE_CURRENT_SOURCE_DIR}/dcldr.ld"
     -Wl,--gc-sections

@@ -50,6 +50,11 @@ elseif(${ARCH} STREQUAL "arm64")
     list(APPEND VCRT_SETJMP_ASM_SOURCES
         arm64/_setjmp.s
     )
+elseif(${ARCH} STREQUAL "sh4")
+    list(APPEND VCRT_SETJMP_SOURCES
+        sh4/longjmp.c
+        sh4/setjmp.S
+    )
 endif()
 add_asm_files(vcrt_setjmp_asm ${VCRT_SETJMP_ASM_SOURCES})
 

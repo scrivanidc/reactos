@@ -370,6 +370,19 @@ Enable this if the module uses typeid or dynamic_cast. You will probably need to
     if(ARCH STREQUAL "sh4")
         # Bring-up subset of the SH-4 port (see PORTING-SH4.md): only the
         # components ported so far are built.
+        add_subdirectory(sdk/lib/pseh)
+        add_subdirectory(sdk/lib/rtl)
+        add_subdirectory(sdk/lib/crt)
+        add_subdirectory(sdk/lib/vcruntime)
+        add_subdirectory(sdk/lib/cmlib)
+        add_subdirectory(sdk/lib/cportlib)
+        add_subdirectory(sdk/lib/drivers/arbiter)
+        add_subdirectory(sdk/lib/drivers/csq)
+        add_subdirectory(sdk/lib/drivers/ntoskrnl_vista)
+        add_subdirectory(sdk/lib/ioevent)
+        add_subdirectory(sdk/lib/lsalib)
+        add_subdirectory(sdk/lib/poguid)
+        add_subdirectory(sdk/lib/wdmguid)
         add_subdirectory(boot/sh4)
     else()
         #begin with boot so reactos_cab target is defined before all other modules

@@ -209,6 +209,27 @@ endif()
 if(ARCH STREQUAL "sh4")
     # sh-elf GCC builtins use a 32-bit wint_t; NT uses a 16-bit one
     add_compile_options(-Wno-builtin-declaration-mismatch)
+
+    # GCC 15 reports false positives on ReactOS list heads
+    add_compile_options(-Wno-dangling-pointer)
+
+    # Kernel-mode ABI, the default (see PORTING-SH4.md): no FPU instruction
+    # at all (FPU registers reserved, Renesas variadic convention, single-only
+    # mode) and interrupt-masking atomics. Targets with the SH4_USER_MODE
+    # property use the user-mode ABI instead: FPU available, gUSA atomics.
+    set(SH4_KERNEL_MODE_OPTIONS -m4-single-only -mrenesas -matomic-model=soft-imask -ffixed-fpul)
+    foreach(_reg RANGE 15)
+        list(APPEND SH4_KERNEL_MODE_OPTIONS -ffixed-fr${_reg})
+    endforeach()
+    set(SH4_USER_MODE_OPTIONS -m4-single -matomic-model=soft-gusa)
+
+    foreach(_opt ${SH4_KERNEL_MODE_OPTIONS})
+        add_compile_options("$<$<NOT:$<BOOL:$<TARGET_PROPERTY:SH4_USER_MODE>>>:${_opt}>")
+    endforeach()
+    foreach(_opt ${SH4_USER_MODE_OPTIONS})
+        add_compile_options("$<$<BOOL:$<TARGET_PROPERTY:SH4_USER_MODE>>:${_opt}>")
+    endforeach()
+    add_link_options("$<IF:$<BOOL:$<TARGET_PROPERTY:SH4_USER_MODE>>,-m4-single,-m4-single-only>")
 endif()
 
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU")

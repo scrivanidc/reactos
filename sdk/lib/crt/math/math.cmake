@@ -33,6 +33,12 @@ list(APPEND LIBCNTPR_MATH_SOURCE
     math/sincos.c
 )
 
+if(ARCH STREQUAL "sh4")
+    # The SH-4 kernel-mode ABI has no floating point: keep the integer
+    # routines in the kernel CRT
+    set(LIBCNTPR_MATH_SOURCE math/abs.c math/div.c math/labs.c)
+endif()
+
 if(ARCH STREQUAL "i386")
     list(APPEND LIBCNTPR_MATH_SOURCE
         math/fabs.c
@@ -340,9 +346,15 @@ elseif(ARCH STREQUAL "arm")
     list(APPEND ATAN2_ASM_SOURCE math/arm/atan2.s)
 elseif(ARCH STREQUAL "arm64")
     list(APPEND ATAN2_ASM_SOURCE math/arm64/atan2.s)
+elseif(ARCH STREQUAL "sh4")
+    # Portable C implementation; floating point is user mode only on SH-4
+    list(APPEND ATAN2_SOURCE math/_invoke_matherr.c math/libm_sse2/_handle_error.c math/libm_sse2/atan2.c)
 endif()
 
 add_asm_files(atan2_asm ${ATAN2_ASM_SOURCE})
 add_library(atan2 ${ATAN2_SOURCE} ${atan2_asm})
+if(ARCH STREQUAL "sh4")
+    set_target_properties(atan2 PROPERTIES SH4_USER_MODE TRUE)
+endif()
 set_target_properties(atan2 PROPERTIES LINKER_LANGUAGE "C")
 add_dependencies(atan2 asm)

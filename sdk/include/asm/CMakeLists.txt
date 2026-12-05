@@ -1,4 +1,11 @@
 
+if(ARCH STREQUAL "sh4")
+    # The SH-4 assembly code checks its offsets with C_ASSERTs instead of
+    # generated include files
+    add_custom_target(asm)
+    return()
+endif()
+
 add_library(genincdata MODULE genincdata.c)
 
 set_entrypoint(genincdata 0)

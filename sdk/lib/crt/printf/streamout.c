@@ -73,6 +73,31 @@ enum
 
 #ifndef _USER32_WSPRINTF
 
+#if defined(_LIBCNT_) && defined(_M_SH)
+/* SH-4 kernel-mode code contains no FPU instruction at all (see
+   PORTING-SH4.md), so no floating point value can reach the kernel printf:
+   write a marker and leave the argument list alone */
+void
+format_float(
+    _TCHAR chr,
+    unsigned int flags,
+    int precision,
+    _TCHAR **string,
+    const _TCHAR **prefix,
+    va_list *argptr)
+{
+    static const _TCHAR marker[] = _T("#FLOAT");
+
+    (void)chr;
+    (void)flags;
+    (void)precision;
+    (void)prefix;
+    (void)argptr;
+
+    (*string) -= sizeof(marker) / sizeof(_TCHAR) - 1;
+    _tcscpy((*string), marker);
+}
+#else
 void
 #ifdef _LIBCNT_
 /* Due to restrictions in kernel mode regarding the use of floating point,
@@ -222,6 +247,7 @@ format_float(
     while ((unsigned __int64)fpval2);
 
 }
+#endif /* _LIBCNT_ && _M_SH */
 #endif
 
 static

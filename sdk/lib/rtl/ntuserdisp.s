@@ -125,4 +125,6 @@ ENDR
 
 #endif
 
+#ifndef _M_SH
     END
+#endif
