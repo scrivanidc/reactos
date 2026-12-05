@@ -833,7 +833,7 @@ KiSh4BringupMmuTest(VOID)
         Success = FALSE;
     }
 
-    KiSh4Print(TRUE, "MMU              %s: P3 page %08lX -> %08lX, user page %08lX -> %08lX\r\n",
+    KiSh4Print(TRUE, "MMU              %s: P3 %08lX->%08lX, user %08lX->%08lX\r\n",
                Success ? "on" : "FAILED",
                (ULONG_PTR)KI_SH4_TEST_SYSTEM_VA, SystemPfn << PAGE_SHIFT,
                (ULONG_PTR)KI_SH4_TEST_USER_VA, UserPfn << PAGE_SHIFT);
