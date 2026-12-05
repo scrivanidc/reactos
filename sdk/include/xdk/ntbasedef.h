@@ -68,7 +68,7 @@
  #pragma strict_gs_check(push, on)
 #endif
 
-#if defined(_M_MRX000) || defined(_M_ALPHA) || defined(_M_PPC) || defined(_M_IA64) || defined(_M_AMD64) || defined(_M_ARM) || defined(_M_ARM64)
+#if defined(_M_MRX000) || defined(_M_ALPHA) || defined(_M_PPC) || defined(_M_IA64) || defined(_M_AMD64) || defined(_M_ARM) || defined(_M_ARM64) || defined(_M_SH)
  #define ALIGNMENT_MACHINE
  #define UNALIGNED __unaligned
  #if defined(_WIN64)
@@ -119,7 +119,7 @@
 
 #if defined(_AMD64_) || defined(_X86_)
  #define PROBE_ALIGNMENT(_s) TYPE_ALIGNMENT($ULONG)
-#elif defined(_IA64_) || defined(_ARM_) || defined(_ARM64_)
+#elif defined(_IA64_) || defined(_ARM_) || defined(_ARM64_) || defined(_SH4_)
  #define PROBE_ALIGNMENT(_s) max((TYPE_ALIGNMENT(_s), TYPE_ALIGNMENT($ULONG))
 #elif !defined(RC_INVOKED)
  #error "Unknown architecture"
@@ -391,8 +391,17 @@ $endif(_NTDEF_)
 
 /* 64-bit types */
 #define _ULONGLONG_
+#if defined(_M_SH) && defined(__GNUC__)
+/* sh-elf GCC aligns 64-bit integers to 4 bytes inside structures; MSVC and
+   the NT structure layouts use 8 (see PORTING-SH4.md) */
+__GNU_EXTENSION typedef __int64 LONGLONG __attribute__((__aligned__(8)));
+__GNU_EXTENSION typedef unsigned __int64 ULONGLONG __attribute__((__aligned__(8)));
+typedef LONGLONG *PLONGLONG;
+typedef ULONGLONG *PULONGLONG;
+#else
 __GNU_EXTENSION typedef __int64 LONGLONG, *PLONGLONG;
 __GNU_EXTENSION typedef unsigned __int64 ULONGLONG, *PULONGLONG;
+#endif
 #define _DWORDLONG_
 typedef ULONGLONG DWORDLONG, *PDWORDLONG;
 
@@ -775,7 +784,7 @@ $endif(_WINNT_)
  #define UInt32x32To64(a,b) ((unsigned __int64)(unsigned int)(a)*(unsigned __int64)(unsigned int)(b))
 #endif
 
-#if defined(MIDL_PASS)|| defined(RC_INVOKED) || defined(_M_CEE_PURE) || defined(_M_ARM) || defined(_M_ARM64)
+#if defined(MIDL_PASS)|| defined(RC_INVOKED) || defined(_M_CEE_PURE) || defined(_M_ARM) || defined(_M_ARM64) || defined(_M_SH)
 /* Use native math */
  #define Int64ShllMod32(a,b) ((unsigned __int64)(a)<<(b))
  #define Int64ShraMod32(a,b) (((__int64)(a))>>(b))

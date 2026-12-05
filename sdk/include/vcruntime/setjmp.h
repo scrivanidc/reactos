@@ -178,6 +178,31 @@ typedef struct __JUMP_BUFFER {
     double D[8];
   } _JUMP_BUFFER;
 
+#elif defined(_M_SH)
+
+#define _JBLEN  24
+#define _JBTYPE int
+
+  typedef struct _JUMP_BUFFER {
+    unsigned long Frame;
+    unsigned long R8;
+    unsigned long R9;
+    unsigned long R10;
+    unsigned long R11;
+    unsigned long R12;
+    unsigned long R13;
+    unsigned long R14;
+    unsigned long R15;
+    unsigned long Pr;
+    unsigned long Gbr;
+    unsigned long Fpscr;
+    unsigned long Fr12;
+    unsigned long Fr13;
+    unsigned long Fr14;
+    unsigned long Fr15;
+    unsigned long Reserved[8];
+  } _JUMP_BUFFER;
+
 #else
 
 #error Define Setjmp for this architecture!

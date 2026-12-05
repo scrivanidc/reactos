@@ -474,6 +474,9 @@ FORCEINLINE struct _TEB * NtCurrentTeb(VOID)
 #elif defined (_M_ARM64)
     /* x18 is the PCR here, the context switch keeps its NtTib.Self on the TEB */
     return (struct _TEB *)__readx18qword(FIELD_OFFSET(NT_TIB, Self));
+#elif defined(_M_SH)
+    /* GBR holds the TEB in user and kernel mode (0 in system threads) */
+    return (struct _TEB *)__sh4_read_gbr();
 // #elif defined(_M_PPC)
 //     return (struct _TEB *)_read_teb_dword(0x18);
 #else

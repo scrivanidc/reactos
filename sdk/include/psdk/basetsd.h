@@ -174,11 +174,25 @@ typedef unsigned long UINT_PTR, *PUINT_PTR;
 typedef ULONG_PTR SIZE_T, *PSIZE_T;
 typedef LONG_PTR SSIZE_T, *PSSIZE_T;
 typedef ULONG_PTR DWORD_PTR, *PDWORD_PTR;
+#if defined(_M_SH) && defined(__GNUC__)
+/* Keep the MSVC 8-byte alignment of 64-bit integers on SH-4 (see ntbasedef.h) */
+typedef __int64 LONG64 __attribute__((__aligned__(8)));
+typedef __int64 INT64 __attribute__((__aligned__(8)));
+typedef unsigned __int64 ULONG64 __attribute__((__aligned__(8)));
+typedef unsigned __int64 DWORD64 __attribute__((__aligned__(8)));
+typedef unsigned __int64 UINT64 __attribute__((__aligned__(8)));
+typedef LONG64 *PLONG64;
+typedef INT64 *PINT64;
+typedef ULONG64 *PULONG64;
+typedef DWORD64 *PDWORD64;
+typedef UINT64 *PUINT64;
+#else
 typedef __int64 LONG64, *PLONG64;
 typedef __int64 INT64,  *PINT64;
 typedef unsigned __int64 ULONG64, *PULONG64;
 typedef unsigned __int64 DWORD64, *PDWORD64;
 typedef unsigned __int64 UINT64,  *PUINT64;
+#endif
 
 typedef signed char INT8, *PINT8;
 typedef unsigned char UINT8, *PUINT8;

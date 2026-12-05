@@ -47,6 +47,13 @@
  #if !defined(_M_ALPHA)
   #define _M_ALPHA 1
  #endif
+#elif defined(__sh__)
+ #if !defined(_SH4_)
+  #define _SH4_ 1
+ #endif
+ #if !defined(_M_SH)
+  #define _M_SH 4
+ #endif
 #elif defined(__powerpc__)
  #if !defined(_PPC_)
   #define _PPC_ 1

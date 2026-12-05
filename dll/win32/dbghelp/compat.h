@@ -690,6 +690,54 @@ BOOLEAN CDECL            RtlAddFunctionTable(RUNTIME_FUNCTION*,DWORD,DWORD);
 BOOLEAN CDECL            RtlDeleteFunctionTable(RUNTIME_FUNCTION*);
 PRUNTIME_FUNCTION WINAPI RtlLookupFunctionEntry(ULONG_PTR,DWORD*,UNWIND_HISTORY_TABLE*);
 
+#elif defined TARGET_sh4
+
+/* Hitachi SH-4, modeled on the Windows CE SHx CONTEXT (see PORTING-SH4.md) */
+#define CONTEXT_SH4             0x000000C0L
+#define CONTEXT_CONTROL         (CONTEXT_SH4 | 0x00000001L)
+#define CONTEXT_INTEGER         (CONTEXT_SH4 | 0x00000002L)
+#define CONTEXT_FLOATING_POINT  (CONTEXT_SH4 | 0x00000004L)
+#define CONTEXT_DEBUG_REGISTERS (CONTEXT_SH4 | 0x00000008L)
+#define CONTEXT_FULL (CONTEXT_CONTROL | CONTEXT_INTEGER | CONTEXT_FLOATING_POINT)
+
+typedef struct _CONTEXT
+{
+    DWORD ContextFlags;
+
+    /* CONTEXT_INTEGER */
+    DWORD R0, R1, R2, R3, R4, R5, R6, R7;
+    DWORD R8, R9, R10, R11, R12, R13;
+    DWORD MACH;
+    DWORD MACL;
+    DWORD GBR;
+
+    /* CONTEXT_CONTROL */
+    DWORD R14;  /* Frame pointer */
+    DWORD R15;  /* Stack pointer */
+    DWORD PR;   /* Procedure (return) register */
+    DWORD Fir;  /* Program counter */
+    DWORD Psr;  /* Status register */
+
+    /* CONTEXT_FLOATING_POINT */
+    DWORD Fpscr;
+    DWORD Fpul;
+    DWORD FRegs[16];
+    DWORD xFRegs[16];
+
+    /* CONTEXT_DEBUG_REGISTERS (user break controller channels A and B) */
+    DWORD BarA;
+    DWORD BasrA;
+    DWORD BamrA;
+    DWORD BbrA;
+    DWORD BarB;
+    DWORD BasrB;
+    DWORD BamrB;
+    DWORD BbrB;
+    DWORD BdrB;
+    DWORD BdmrB;
+    DWORD Brcr;
+} CONTEXT;
+
 #else
 
 #error "Unknown target platform"

@@ -31,6 +31,8 @@
 #include <internal/amd64/mm.h>
 #elif defined(_M_ARM64)
 #include <internal/arm64/mm.h>
+#elif defined(_M_SH)
+#include <internal/sh4/mm.h>
 #else
 #error "Unknown processor"
 #endif

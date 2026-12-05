@@ -26,7 +26,7 @@ typedef enum _EXCEPTION_DISPOSITION
     ExceptionCollidedUnwind,
 } EXCEPTION_DISPOSITION;
 
-#if (defined(_X86_) && !defined(__x86_64))
+#if (defined(_X86_) && !defined(__x86_64)) || defined(_SH4_)
   struct _EXCEPTION_RECORD;
   struct _CONTEXT;
 
@@ -130,7 +130,7 @@ typedef enum _EXCEPTION_DISPOSITION
   typedef PEXCEPTION_REGISTRATION PEXCEPTION_REGISTRATION_RECORD;
 #endif
 
-#if (defined(_X86_) && !defined(__x86_64))
+#if (defined(_X86_) && !defined(__x86_64)) || defined(_SH4_)
 #define __try1(pHandler) \
   __asm__ ("pushl %0;pushl %%fs:0;movl %%esp,%%fs:0;" : : "g" (pHandler));
 

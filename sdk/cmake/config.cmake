@@ -10,6 +10,10 @@ elseif(ARCH STREQUAL "arm")
     set(SARCH "omap3-zoom2" CACHE STRING
     "Sub-architecture (board) to build for. Specify one of:
      kurobox versatile omap3-zoom2 omap3-beagle")
+elseif(ARCH STREQUAL "sh4")
+    set(SARCH "dreamcast" CACHE STRING
+    "Sub-architecture (board) to build for. Specify one of:
+     dreamcast")
 elseif(ARCH STREQUAL "arm64")
     # By design, arm64 kernels and OSes should be intercompatible, but
     # due to SoC vendors seemingly not being able to follow ARM design guidelines

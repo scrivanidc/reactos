@@ -312,7 +312,7 @@ extern "C" {
 #define _ALLOCA_S_MARKER_SIZE 8
 #elif defined(__ia64__) || defined(__x86_64) || defined(__arm64__)
 #define _ALLOCA_S_MARKER_SIZE 16
-#elif defined(__arm__)
+#elif defined(__arm__) || defined(__sh__)
 #define _ALLOCA_S_MARKER_SIZE 8
 #endif
 

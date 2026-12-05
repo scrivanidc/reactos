@@ -21,7 +21,13 @@ elseif(NOT DEFINED NO_ROSSYM)
 endif()
 
 if(NOT DEFINED USE_PSEH3)
-    set(USE_PSEH3 1)
+    if(ARCH STREQUAL "sh4")
+        # No SEH implementation for SH-4 yet: __try runs the body only
+        set(USE_PSEH3 0)
+        set(USE_DUMMY_PSEH 1)
+    else()
+        set(USE_PSEH3 1)
+    endif()
 endif()
 
 if(USE_PSEH3)
@@ -44,8 +50,10 @@ endif()
 # note: -fno-common is default since GCC 10
 add_compile_options(-pipe -fms-extensions -fno-strict-aliasing -fno-common)
 
-# A long double is 64 bits
-add_compile_options(-mlong-double-64)
+# A long double is 64 bits (already the case on SH-4)
+if(NOT ARCH STREQUAL "sh4")
+    add_compile_options(-mlong-double-64)
+endif()
 
 # Prevent GCC from searching any of the default directories.
 # The case for C++ is handled through the reactos_c++ INTERFACE library
@@ -164,8 +172,10 @@ if(NOT CMAKE_BUILD_TYPE STREQUAL "Release")
     endif()
 endif()
 
-# Tuning
-add_compile_options(-march=${OARCH} -mtune=${TUNE})
+# Tuning (SH-4 code generation flags come from toolchain-sh4.cmake)
+if(NOT ARCH STREQUAL "sh4")
+    add_compile_options(-march=${OARCH} -mtune=${TUNE})
+endif()
 
 # Warnings, errors
 if(NOT CMAKE_C_COMPILER_ID STREQUAL "Clang" AND
@@ -192,8 +202,13 @@ add_compile_options(
     -Wno-nonnull-compare
 )
 
-if(ARCH STREQUAL "arm")
+if(ARCH STREQUAL "arm" OR ARCH STREQUAL "sh4")
     add_compile_options(-Wno-attributes)
+endif()
+
+if(ARCH STREQUAL "sh4")
+    # sh-elf GCC builtins use a 32-bit wint_t; NT uses a 16-bit one
+    add_compile_options(-Wno-builtin-declaration-mismatch)
 endif()
 
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
@@ -351,9 +366,16 @@ set(CMAKE_C_CREATE_SHARED_MODULE ${CMAKE_C_CREATE_SHARED_LIBRARY})
 set(CMAKE_CXX_CREATE_SHARED_MODULE ${CMAKE_CXX_CREATE_SHARED_LIBRARY})
 set(CMAKE_RC_CREATE_SHARED_MODULE ${CMAKE_RC_CREATE_SHARED_LIBRARY})
 
-set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS_INIT} -Wl,--disable-stdcall-fixup,--gc-sections")
-set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS_INIT} -Wl,--disable-stdcall-fixup")
-set(CMAKE_MODULE_LINKER_FLAGS "${CMAKE_MODULE_LINKER_FLAGS_INIT} -Wl,--disable-stdcall-fixup")
+if(ARCH STREQUAL "sh4")
+    # Phase 1 links ELF images with sh-elf ld, which has no PE options
+    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS_INIT} -Wl,--gc-sections")
+    set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS_INIT}")
+    set(CMAKE_MODULE_LINKER_FLAGS "${CMAKE_MODULE_LINKER_FLAGS_INIT}")
+else()
+    set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS_INIT} -Wl,--disable-stdcall-fixup,--gc-sections")
+    set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS_INIT} -Wl,--disable-stdcall-fixup")
+    set(CMAKE_MODULE_LINKER_FLAGS "${CMAKE_MODULE_LINKER_FLAGS_INIT} -Wl,--disable-stdcall-fixup")
+endif()
 
 set(CMAKE_C_COMPILE_OBJECT "<CMAKE_C_COMPILER> <DEFINES> ${_compress_debug_sections_flag} <INCLUDES> <FLAGS> -o <OBJECT> -c <SOURCE>")
 # FIXME: Once the GCC toolchain bugs are fixed, add _compress_debug_sections_flag to CXX too

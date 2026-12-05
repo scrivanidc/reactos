@@ -1,0 +1,26 @@
+--- a/bfd/targets.c	2026-12-05 00:44:06.860514200 -0300
++++ b/bfd/targets.c	2026-12-05 00:44:06.931323900 -0300
+@@ -1689,6 +1689,23 @@
+ 			break;
+ 		    }
+ 		}
++
++	      /* Little-endian targets such as "pe-shl" and "pei-shl" carry
++		 an "l" suffix after the architecture name: retry without
++		 it so tools like windres and windmc can find "sh".  */
++	      if (*def_target_arch == NULL)
++		{
++		  char new_tname[50];
++		  size_t len = strlen (tname);
++
++		  if (len > 1 && len < sizeof (new_tname)
++		      && tname[len - 1] == 'l')
++		    {
++		      memcpy (new_tname, tname, len - 1);
++		      new_tname[len - 1] = 0;
++		      _bfd_find_arch_match (new_tname, arches, def_target_arch);
++		    }
++		}
+ 	    }
+ 	  else
+ 	    _bfd_find_arch_match (tname, arches, def_target_arch);

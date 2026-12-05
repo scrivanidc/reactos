@@ -743,6 +743,22 @@ typedef struct _ARM_LOADER_BLOCK
 } ARM_LOADER_BLOCK, *PARM_LOADER_BLOCK;
 
 //
+// SH-4 (Sega Dreamcast) loader block, filled by boot/sh4
+//
+typedef struct _SH4_LOADER_BLOCK
+{
+    ULONG InterruptStack;           // Top of the interrupt stack (P1)
+    ULONG PanicStack;               // Top of the double-fault stack (P1)
+    ULONG FirstLevelDcacheSize;     // 16 KB operand cache
+    ULONG FirstLevelDcacheFillSize; // 32-byte lines
+    ULONG FirstLevelIcacheSize;     // 8 KB instruction cache
+    ULONG FirstLevelIcacheFillSize; // 32-byte lines
+    ULONG PhysicalMemorySize;       // Main RAM size in bytes
+    ULONG VideoCable;               // DC_CABLE_* from the cable detection
+    ULONG BootRomVbr;               // VBR set by the boot ROM
+} SH4_LOADER_BLOCK, *PSH4_LOADER_BLOCK;
+
+//
 // Firmware information block (NT6+)
 //
 
@@ -863,6 +879,7 @@ typedef struct _LOADER_PARAMETER_BLOCK
         IA64_LOADER_BLOCK IA64;
         PPC_LOADER_BLOCK PowerPC;
         ARM_LOADER_BLOCK Arm;
+        SH4_LOADER_BLOCK Sh4;
     } u;
 #if (NTDDI_VERSION >= NTDDI_LONGHORN)
     FIRMWARE_INFORMATION_LOADER_BLOCK FirmwareInformation;

@@ -22,6 +22,12 @@ $endif()
 #define PF_TEMPORAL_LEVEL_3         2
 #define PF_NON_TEMPORAL_LEVEL_ALL   3
 #define ReadForWriteAccess(p)                (*(p))
+#elif defined(_M_SH)
+#define PreFetchCacheLine(l,a)               __sh4_pref((const void *) (a))
+#define PF_TEMPORAL_LEVEL_1         0
+#define PF_TEMPORAL_LEVEL_2         1
+#define PF_TEMPORAL_LEVEL_3         2
+#define PF_NON_TEMPORAL_LEVEL_ALL   3
 #endif
 
 #if !defined(RC_INVOKED)
@@ -53,6 +59,13 @@ MemoryBarrier (
 # define _ReleaseBarrier()                    __dmb(_ARM64_BARRIER_ISH)
 # define _DataSynchronizationBarrier()        __dsb(_ARM64_BARRIER_SY)
 # define _InstructionSynchronizationBarrier() __isb(_ARM64_BARRIER_SY)
+#elif defined(_M_SH)
+/* Uniprocessor, in-order memory accesses: compiler barriers are enough */
+# define MemoryBarrier()                      _ReadWriteBarrier()
+# define _AcquireBarrier()                    _ReadWriteBarrier()
+# define _ReleaseBarrier()                    _ReadWriteBarrier()
+# define PrefetchForWrite(p)                  __sh4_pref((const void *) (p))
+# define ReadForWriteAccess(p)                (*(p))
 #else
 #error Unsupported architecture
 #endif /* _M_ARM */

@@ -33,6 +33,8 @@
 #include <internal/x86x64/ke.h>
 #elif defined(_M_ARM64)
 #include <internal/arm64/ke.h>
+#elif defined(_M_SH)
+#include <internal/sh4/ke.h>
 #else
 #error "Unknown processor"
 #endif

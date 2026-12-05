@@ -2387,6 +2387,71 @@ typedef struct _KNONVOLATILE_CONTEXT_POINTERS_ARM64 {
     PDWORD64 D15;
 } KNONVOLATILE_CONTEXT_POINTERS_ARM64, *PKNONVOLATILE_CONTEXT_POINTERS_ARM64;
 typedef KNONVOLATILE_CONTEXT_POINTERS_ARM64 KNONVOLATILE_CONTEXT_POINTERS, *PKNONVOLATILE_CONTEXT_POINTERS;
+#elif defined(_SH4_)
+
+#ifndef PAGE_SIZE
+#define PAGE_SIZE                         0x1000
+#endif
+
+/* SH-4 uses frame-based SEH like i386; the CONTEXT layout is modeled on the
+   Windows CE SHx CONTEXT (keep in sync with xdk/sh4/ke.h) */
+#define CONTEXT_SH4             0x000000C0L
+#define CONTEXT_CONTROL         (CONTEXT_SH4 | 0x00000001L)
+#define CONTEXT_INTEGER         (CONTEXT_SH4 | 0x00000002L)
+#define CONTEXT_FLOATING_POINT  (CONTEXT_SH4 | 0x00000004L)
+#define CONTEXT_DEBUG_REGISTERS (CONTEXT_SH4 | 0x00000008L)
+#define CONTEXT_FULL            (CONTEXT_CONTROL | CONTEXT_INTEGER | CONTEXT_FLOATING_POINT)
+
+typedef struct _CONTEXT
+{
+    DWORD ContextFlags;
+
+    /* CONTEXT_INTEGER */
+    DWORD R0;
+    DWORD R1;
+    DWORD R2;
+    DWORD R3;
+    DWORD R4;
+    DWORD R5;
+    DWORD R6;
+    DWORD R7;
+    DWORD R8;
+    DWORD R9;
+    DWORD R10;
+    DWORD R11;
+    DWORD R12;
+    DWORD R13;
+    DWORD MACH;
+    DWORD MACL;
+    DWORD GBR;
+
+    /* CONTEXT_CONTROL */
+    DWORD R14;
+    DWORD R15;
+    DWORD PR;
+    DWORD Fir;
+    DWORD Psr;
+
+    /* CONTEXT_FLOATING_POINT */
+    DWORD Fpscr;
+    DWORD Fpul;
+    DWORD FRegs[16];
+    DWORD xFRegs[16];
+
+    /* CONTEXT_DEBUG_REGISTERS */
+    DWORD BarA;
+    DWORD BasrA;
+    DWORD BamrA;
+    DWORD BbrA;
+    DWORD BarB;
+    DWORD BasrB;
+    DWORD BamrB;
+    DWORD BbrB;
+    DWORD BdrB;
+    DWORD BdmrB;
+    DWORD Brcr;
+} CONTEXT, *PCONTEXT;
+
 #else
 #error "undefined processor type"
 #endif
@@ -4731,6 +4796,20 @@ FORCEINLINE PVOID GetCurrentFiber(VOID)
     //UNIMPLEMENTED;
     return 0;
 }
+#elif defined(_M_SH)
+/* GBR holds the TEB address in user mode (see PORTING-SH4.md) */
+FORCEINLINE struct _TEB * NtCurrentTeb(VOID)
+{
+    return (struct _TEB *)__sh4_read_gbr();
+}
+FORCEINLINE PVOID GetCurrentFiber(VOID)
+{
+#ifdef NONAMELESSUNION
+    return ((PNT_TIB)__sh4_read_gbr())->DUMMYUNIONNAME.FiberData;
+#else
+    return ((PNT_TIB)__sh4_read_gbr())->FiberData;
+#endif
+}
 #elif defined(_M_PPC)
 FORCEINLINE unsigned long _read_teb_dword(const unsigned long Offset)
 {
@@ -4778,6 +4857,8 @@ DbgRaiseAssertionFailure(VOID)
 #elif defined(_M_ARM)
 #define YieldProcessor __yield
 #elif defined(_M_ARM64)
+#define YieldProcessor __yield
+#elif defined(_M_SH)
 #define YieldProcessor __yield
 #else
 #error Unknown architecture

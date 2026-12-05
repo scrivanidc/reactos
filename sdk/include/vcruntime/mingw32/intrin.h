@@ -93,6 +93,8 @@
 #include "intrin_mips.h"
 #elif defined(_M_ARM)
 #include "intrin_arm.h"
+#elif defined(_M_SH) || defined(__sh__)
+#include "intrin_sh4.h"
 #elif defined(_M_ARM64) || defined(__aarch64__)
 #include "intrin_arm64.h"
 #elif defined(__x86_64__)
