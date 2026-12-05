@@ -57,6 +57,9 @@ static EPROCESS DcInitialProcess;
 static UCHAR DcKernelStack[DC_STACK_SIZE] __attribute__((aligned(PAGE_SIZE)));
 static UCHAR DcInterruptStack[DC_STACK_SIZE] __attribute__((aligned(PAGE_SIZE)));
 static UCHAR DcPanicStack[DC_STACK_SIZE] __attribute__((aligned(PAGE_SIZE)));
+/* 16 KB alignment gives the page directory cache color 0, the color of its
+   self-mapped address PDE_BASE (0xC0300000) */
+static MMPTE DcPageDirectory[PAGE_SIZE / sizeof(MMPTE)] __attribute__((aligned(4 * PAGE_SIZE)));
 
 static CHAR DcSystemIdentifier[] = "Sega Dreamcast";
 static CHAR DcDisplayIdentifier[] = "PowerVR2 (Holly) framebuffer";
@@ -94,6 +97,30 @@ DcBuildMemoryMap(
     DcAddMemoryDescriptor(1, LoaderStartupPcrPage, FirstPage + DC_FIRMWARE_PAGES, DC_PCR_PAGES);
     DcAddMemoryDescriptor(2, LoaderSystemCode, ImageFirstPage, ImageEndPage - ImageFirstPage);
     DcAddMemoryDescriptor(3, LoaderFree, ImageEndPage, EndPage - ImageEndPage);
+}
+
+/*
+ * Initial page directory, as NT loaders provide it: empty except for the
+ * self map, so the page tables appear at PTE_BASE (0xC0000000) once the
+ * kernel turns translation on. Kernel images stay in untranslated P1.
+ */
+static
+ULONG
+DcBuildPageDirectory(VOID)
+{
+    ULONG Physical = (ULONG)(ULONG_PTR)DcPageDirectory & SH4_PHYS_MASK;
+    PMMPTE SelfMap = &DcPageDirectory[PTE_BASE >> PDI_SHIFT];
+
+    SelfMap->u.Long = 0;
+    SelfMap->u.Hard.Valid = 1;
+    SelfMap->u.Hard.Write = 1;          /* Kernel read/write, no user access */
+    SelfMap->u.Hard.Dirty = 1;
+    SelfMap->u.Hard.Cached = 1;
+    SelfMap->u.Hard.Global = 1;         /* Same in every address space */
+    SelfMap->u.Hard.Size0 = 1;          /* 4 KB page */
+    SelfMap->u.Hard.PageFrameNumber = Physical >> PAGE_SHIFT;
+
+    return Physical;
 }
 
 static
@@ -190,6 +217,7 @@ void DcLdrStartKernel(const DC_VIDEO_MODE *Mode, uint32_t MemorySize, uint32_t B
     LoaderBlock->u.Sh4.PhysicalMemorySize = MemorySize;
     LoaderBlock->u.Sh4.VideoCable = (ULONG)Mode->Cable;
     LoaderBlock->u.Sh4.BootRomVbr = BootRomVbr;
+    LoaderBlock->u.Sh4.PageDirectory = DcBuildPageDirectory();
 
     KiSystemStartup(LoaderBlock);
 }

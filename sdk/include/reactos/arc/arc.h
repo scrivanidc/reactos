@@ -756,6 +756,8 @@ typedef struct _SH4_LOADER_BLOCK
     ULONG PhysicalMemorySize;       // Main RAM size in bytes
     ULONG VideoCable;               // DC_CABLE_* from the cable detection
     ULONG BootRomVbr;               // VBR set by the boot ROM
+    ULONG PageDirectory;            // Physical address of the initial page
+                                    // directory, self-mapped at 0xC0000000
 } SH4_LOADER_BLOCK, *PSH4_LOADER_BLOCK;
 
 //

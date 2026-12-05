@@ -31,6 +31,10 @@ C_ASSERT(FIELD_OFFSET(KTRAP_FRAME, EventCode) == 0x58);
 C_ASSERT(FIELD_OFFSET(KTRAP_FRAME, FaultAddress) == 0x5C);
 C_ASSERT(FIELD_OFFSET(KTRAP_FRAME, TrapaCode) == 0x60);
 C_ASSERT(KIP0PCRADDRESS + FIELD_OFFSET(KIPCR, InitialKernelStack) == 0x8C00F104);
+C_ASSERT(KIP0PCRADDRESS + FIELD_OFFSET(KIPCR, PrcbData.KeFirstLevelTbFills) == 0x8C00F664);
+C_ASSERT(SH4_PTEL_HARDWARE_MASK == 0x1FFFF1FF);
+
+ULONG KiSh4InitialPageWrites;
 
 /* EXPEVT codes */
 #define SH4_EXC_TLB_MISS_READ       0x040
@@ -169,11 +173,55 @@ KiSh4CompareExchange64(
     TrapFrame->R1 = High;
 }
 
+/* PTE mapping an address in the current page directory (P1 walk), or NULL */
+static
+PMMPTE
+KiSh4LookupPte(
+    _In_ ULONG_PTR Address)
+{
+    PMMPTE PageDirectory = (PMMPTE)KeSh4ReadControlRegister(SH4_REG_TTB);
+    PMMPTE Pde = &PageDirectory[Address >> PDI_SHIFT];
+    PMMPTE PageTable;
+
+    if (!Pde->u.Hard.Valid)
+        return NULL;
+
+    PageTable = (PMMPTE)SH4_P1((ULONG_PTR)Pde->u.Hard.PageFrameNumber << PAGE_SHIFT);
+    return &PageTable[(Address >> PTI_SHIFT) & (PTE_PER_PAGE - 1)];
+}
+
+/*
+ * First write to a clean page (PTEL.D = 0). The PTE Dirty bit doubles as
+ * the hardware write enable: if the page is writable, mark it dirty, drop
+ * the stale TLB entry and let the store run again.
+ */
+static
+BOOLEAN
+KiSh4HandleInitialPageWrite(
+    _In_ PKTRAP_FRAME TrapFrame)
+{
+    PMMPTE Pte = KiSh4LookupPte(TrapFrame->FaultAddress);
+
+    if (!Pte || !Pte->u.Hard.Valid || !Pte->u.Hard.Write)
+        return FALSE;
+
+    Pte->u.Hard.Dirty = 1;
+    KiSh4FlushTlbEntry((PVOID)TrapFrame->FaultAddress);
+    KiSh4InitialPageWrites++;
+    return TRUE;
+}
+
 VOID
 NTAPI
 KiSh4ExceptionDispatch(
     _Inout_ PKTRAP_FRAME TrapFrame)
 {
+    if ((TrapFrame->EventCode == SH4_EXC_INITIAL_PAGE_WRITE) &&
+        KiSh4HandleInitialPageWrite(TrapFrame))
+    {
+        return;
+    }
+
     if (TrapFrame->EventCode == SH4_EXC_TRAPA)
     {
         /* SPC already points after the trapa instruction */

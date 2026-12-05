@@ -107,6 +107,11 @@ KiInitializeSystem(
     __sh4_write_vbr((ULONG_PTR)KiSh4VectorBase);
     __sh4_write_sr(__sh4_read_sr() | SH4_SR_FD);
 
+    /* Address translation on: P0/U0 and P3 now go through the page tables
+       of the loader's page directory (TTB), refilled by the TLB-miss
+       vector; the kernel keeps running from untranslated P1 */
+    KiSh4EnableMmu((PVOID)SH4_P1(LoaderBlock->u.Sh4.PageDirectory));
+
     KeLoaderBlock = LoaderBlock;
 
     /* Initialize the PCR and the PRCB of the boot processor */
@@ -121,6 +126,7 @@ KiInitializeSystem(
     InitializeListHead(&InitialThread->ApcState.ApcListHead[KernelMode]);
     InitializeListHead(&InitialThread->ApcState.ApcListHead[UserMode]);
     InitialThread->ApcState.Process = InitialProcess;
+    InitialProcess->DirectoryTableBase[0] = LoaderBlock->u.Sh4.PageDirectory;
 
     /* Bring up the HAL */
     HalInitializeProcessor(0, LoaderBlock);

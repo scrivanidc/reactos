@@ -55,7 +55,13 @@ KeSh4GetFaultAddress(VOID)
     return KeSh4ReadControlRegister(SH4_REG_TEA);
 }
 
-/* Operations implemented in ke/sh4/cache.S (they run from P2) */
+/* Operations implemented in ke/sh4/cache.c and cachea.S (from P2) */
+
+/* Load TTB with the page directory (P1 address) and turn translation on */
+VOID
+NTAPI
+KiSh4EnableMmu(
+    _In_ PVOID PageDirectory);
 
 /* Invalidate the whole instruction cache */
 VOID

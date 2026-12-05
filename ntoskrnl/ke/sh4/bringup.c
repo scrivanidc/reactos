@@ -682,6 +682,173 @@ KiSh4MemoryTypeName(
 /* hal/halsh4/generic/timer.c */
 extern volatile KIRQL HalpClockInterruptIrql;
 
+/* MMU checks ****************************************************************/
+
+/*
+ * Take one page of the given cache color from the top of the free loader
+ * memory and zero it. Pages of other colors met on the way are skipped
+ * (at most three); the memory manager replaces this allocator.
+ */
+static
+PFN_NUMBER
+KiSh4AllocatePageEarly(
+    _In_ ULONG Color)
+{
+    PLIST_ENTRY Entry;
+
+    for (Entry = KeLoaderBlock->MemoryDescriptorListHead.Flink;
+         Entry != &KeLoaderBlock->MemoryDescriptorListHead;
+         Entry = Entry->Flink)
+    {
+        PMEMORY_ALLOCATION_DESCRIPTOR Descriptor =
+            CONTAINING_RECORD(Entry, MEMORY_ALLOCATION_DESCRIPTOR, ListEntry);
+
+        if (Descriptor->MemoryType != LoaderFree)
+            continue;
+
+        while (Descriptor->PageCount)
+        {
+            PFN_NUMBER Pfn = Descriptor->BasePage + Descriptor->PageCount - 1;
+
+            Descriptor->PageCount--;
+            if ((Pfn & (MI_SH4_CACHE_COLORS - 1)) == Color)
+            {
+                RtlZeroMemory((PVOID)SH4_P1(Pfn << PAGE_SHIFT), PAGE_SIZE);
+                return Pfn;
+            }
+        }
+    }
+
+    return 0;
+}
+
+/* PTE of an address, read through P1 without the self map */
+static
+PMMPTE
+KiSh4LookupPteEarly(
+    _In_ PVOID Address)
+{
+    PMMPTE PageDirectory = (PMMPTE)SH4_P1(KeLoaderBlock->u.Sh4.PageDirectory);
+    PMMPTE Pde = &PageDirectory[(ULONG_PTR)Address >> PDI_SHIFT];
+    PMMPTE PageTable = (PMMPTE)SH4_P1((ULONG_PTR)Pde->u.Hard.PageFrameNumber << PAGE_SHIFT);
+
+    return &PageTable[((ULONG_PTR)Address >> PTI_SHIFT) & (PTE_PER_PAGE - 1)];
+}
+
+/* Map one test page; page tables get the color of their self-mapped address */
+static
+PFN_NUMBER
+KiSh4MapPageEarly(
+    _In_ PVOID Address,
+    _In_ BOOLEAN UserPage,
+    _In_ BOOLEAN Dirty)
+{
+    PMMPTE PageDirectory = (PMMPTE)SH4_P1(KeLoaderBlock->u.Sh4.PageDirectory);
+    ULONG PdeIndex = (ULONG_PTR)Address >> PDI_SHIFT;
+    PMMPTE Pde = &PageDirectory[PdeIndex];
+    PMMPTE PageTable;
+    PMMPTE Pte;
+    PFN_NUMBER Pfn;
+
+    if (!Pde->u.Hard.Valid)
+    {
+        Pfn = KiSh4AllocatePageEarly(PdeIndex & (MI_SH4_CACHE_COLORS - 1));
+        if (!Pfn)
+            return 0;
+
+        Pde->u.Long = 0;
+        Pde->u.Hard.Valid = 1;
+        Pde->u.Hard.Write = 1;
+        Pde->u.Hard.Dirty = 1;
+        Pde->u.Hard.Cached = 1;
+        Pde->u.Hard.Global = 1;
+        Pde->u.Hard.Size0 = 1;
+        Pde->u.Hard.PageFrameNumber = Pfn;
+    }
+
+    PageTable = (PMMPTE)SH4_P1((ULONG_PTR)Pde->u.Hard.PageFrameNumber << PAGE_SHIFT);
+    Pte = &PageTable[((ULONG_PTR)Address >> PTI_SHIFT) & (PTE_PER_PAGE - 1)];
+
+    Pfn = KiSh4AllocatePageEarly(MI_SH4_CACHE_COLOR(Address));
+    if (!Pfn)
+        return 0;
+
+    Pte->u.Long = 0;
+    Pte->u.Hard.Valid = 1;
+    Pte->u.Hard.Write = 1;
+    Pte->u.Hard.Owner = UserPage;
+    Pte->u.Hard.Dirty = Dirty;
+    Pte->u.Hard.Cached = 1;
+    Pte->u.Hard.Global = !UserPage;
+    Pte->u.Hard.Size0 = 1;
+    Pte->u.Hard.PageFrameNumber = Pfn;
+
+    return Pfn;
+}
+
+#define KI_SH4_TEST_SYSTEM_VA   ((PVOID)0xC0800000)
+#define KI_SH4_TEST_USER_VA     ((PVOID)0x00010000)
+
+static
+BOOLEAN
+KiSh4BringupMmuTest(VOID)
+{
+    PKPRCB Prcb = KeGetCurrentPrcb();
+    volatile ULONG *SystemPage = (volatile ULONG *)KI_SH4_TEST_SYSTEM_VA;
+    volatile ULONG *UserPage = (volatile ULONG *)KI_SH4_TEST_USER_VA;
+    ULONG FillsBefore = Prcb->KeFirstLevelTbFills;
+    PFN_NUMBER SystemPfn, UserPfn;
+    ULONG PteViaSelfMap, PteDirect;
+    BOOLEAN Success = TRUE;
+
+    /* A clean kernel page in P3: the first store raises an initial page
+       write exception, which marks the PTE dirty */
+    SystemPfn = KiSh4MapPageEarly(KI_SH4_TEST_SYSTEM_VA, FALSE, FALSE);
+    UserPfn = KiSh4MapPageEarly(KI_SH4_TEST_USER_VA, TRUE, TRUE);
+    if (!SystemPfn || !UserPfn)
+    {
+        KiSh4Print(TRUE, "MMU test         no free pages\r\n");
+        return FALSE;
+    }
+
+    SystemPage[0] = 0x5A5A1234;
+    SystemPage[1023] = 0xC0DE0042;
+    UserPage[0] = 0x12345678;
+
+    /* The same memory through the untranslated P1 alias */
+    if ((((volatile ULONG *)SH4_P1(SystemPfn << PAGE_SHIFT))[0] != 0x5A5A1234) ||
+        (((volatile ULONG *)SH4_P1(SystemPfn << PAGE_SHIFT))[1023] != 0xC0DE0042) ||
+        (((volatile ULONG *)SH4_P1(UserPfn << PAGE_SHIFT))[0] != 0x12345678))
+    {
+        Success = FALSE;
+    }
+
+    /* The page tables through the self map at PTE_BASE */
+    PteViaSelfMap = MiAddressToPte(KI_SH4_TEST_SYSTEM_VA)->u.Long;
+    PteDirect = KiSh4LookupPteEarly(KI_SH4_TEST_SYSTEM_VA)->u.Long;
+    if ((PteViaSelfMap != PteDirect) ||
+        !((PMMPTE)&PteDirect)->u.Hard.Dirty ||
+        !((PMMPTE)&PteDirect)->u.Hard.Accessed)
+    {
+        Success = FALSE;
+    }
+
+    KiSh4Print(TRUE, "MMU              %s: P3 page %08lX -> %08lX, user page %08lX -> %08lX\r\n",
+               Success ? "on" : "FAILED",
+               (ULONG_PTR)KI_SH4_TEST_SYSTEM_VA, SystemPfn << PAGE_SHIFT,
+               (ULONG_PTR)KI_SH4_TEST_USER_VA, UserPfn << PAGE_SHIFT);
+    KiSh4Print(TRUE, "                 PTE %08lX via self map at %p\r\n",
+               PteViaSelfMap, MiAddressToPte(KI_SH4_TEST_SYSTEM_VA));
+    KiSh4Print(TRUE, "                 %lu TLB refills, %lu initial page write(s)\r\n",
+               Prcb->KeFirstLevelTbFills - FillsBefore, KiSh4InitialPageWrites);
+    KiSh4Print(TRUE, "                 MMUCR %08lX, TTB %08lX, self-map PDE %08lX\r\n",
+               KeSh4ReadControlRegister(SH4_REG_MMUCR),
+               KeSh4ReadControlRegister(SH4_REG_TTB),
+               ((PMMPTE)SH4_P1(KeLoaderBlock->u.Sh4.PageDirectory))[PTE_BASE >> PDI_SHIFT].u.Long);
+
+    return Success;
+}
+
 /* Idle at PASSIVE_LEVEL, redrawing the uptime once per second */
 DECLSPEC_NORETURN
 static
@@ -730,6 +897,7 @@ KiSh4BringupReport(
     PCONFIGURATION_COMPONENT_DATA Display = NULL;
     PLIST_ENTRY Entry;
     ULONG FreePages = 0;
+    BOOLEAN MmuWorks;
 
     /* The display comes back through the ReactOS boot video driver, which
        finds the framebuffer in the ARC configuration tree */
@@ -745,7 +913,7 @@ KiSh4BringupReport(
     VidSetScrollRegion(0, 0, 639, 479);
     VidSetTextColor(BV_COLOR_WHITE);
 
-    KiSh4Print(TRUE, "ReactOS for Sega Dreamcast (SH-4) - kernel phase 2a\r\n\r\n");
+    KiSh4Print(TRUE, "ReactOS for Sega Dreamcast (SH-4) - kernel phase 2b\r\n\r\n");
     KiSh4Print(TRUE, "This text is drawn by the ReactOS boot video driver (lfbbvid)\r\n");
     KiSh4Print(TRUE, "from the framebuffer described in the ARC configuration tree.\r\n\r\n");
 
@@ -773,7 +941,7 @@ KiSh4BringupReport(
     KiSh4Print(TRUE, "Display          %s\r\n",
                Display ? Display->ComponentEntry.Identifier : "(not found)");
 
-    KiSh4Print(TRUE, "\r\nPhysical memory map (%lu MB):\r\n",
+    KiSh4Print(TRUE, "Physical memory map (%lu MB):\r\n",
                LoaderBlock->u.Sh4.PhysicalMemorySize >> 20);
     for (Entry = LoaderBlock->MemoryDescriptorListHead.Flink;
          Entry != &LoaderBlock->MemoryDescriptorListHead;
@@ -798,13 +966,27 @@ KiSh4BringupReport(
     KiSh4Print(TRUE, "\r\nBreakpoint trap  %s\r\n",
                (KiSh4BreakpointCount == 1) ? "taken and resumed" : "NOT taken");
 
+    /* Memory management unit: page tables, TLB refill, dirty tracking */
+    MmuWorks = KiSh4BringupMmuTest();
+
     /* Interrupt path: start the HAL clock and watch it tick */
     HalInitSystem(1, LoaderBlock);
 
-    VidSetTextColor(BV_COLOR_LIGHT_GREEN);
-    KiSh4Print(TRUE, "\r\nPhase 2a: traps, IRQL and the TMU clock interrupt work.\r\n");
-    VidSetTextColor(BV_COLOR_WHITE);
-    KiSh4Print(TRUE, "Next: MMU and TLB refill, then KiInitializeKernel.\r\n");
+    if (MmuWorks)
+    {
+        VidSetTextColor(BV_COLOR_LIGHT_GREEN);
+        KiSh4Print(TRUE, "\r\nPhase 2b: traps, IRQL, clock and the MMU work.\r\n");
+        VidSetTextColor(BV_COLOR_WHITE);
+        KiSh4Print(TRUE, "Next: link the generic kernel and run KiInitializeKernel.\r\n");
+    }
+    else
+    {
+        VidSetTextColor(BV_COLOR_LIGHT_RED);
+        KiSh4Print(TRUE, "\r\nPhase 2b: the MMU test FAILED (traps, IRQL and clock work).\r\n");
+        VidSetTextColor(BV_COLOR_WHITE);
+        if (KeGetCurrentPrcb()->KeFirstLevelTbFills == 0)
+            KiSh4Print(TRUE, "No TLB refill happened: is the MMU emulated? (Flycast: no)\r\n");
+    }
 
     KiSh4BringupClockLoop();
 }

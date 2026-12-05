@@ -35,6 +35,14 @@
 /* KIP0PCRADDRESS + FIELD_OFFSET(KIPCR, InitialKernelStack) */
 #define PCR_INITIAL_KERNEL_STACK    0x8C00F104
 
+/* KIP0PCRADDRESS + FIELD_OFFSET(KIPCR, PrcbData.KeFirstLevelTbFills) */
+#define PCR_FIRST_LEVEL_TB_FILLS    0x8C00F664
+
+/* PTE bits the hardware uses (ndk/sh4/mmtypes.h SH4_PTEL_HARDWARE_MASK) */
+#define PTEL_HARDWARE_MASK          0x1FFFF1FF
+
+#define SH4_PTEL                    0xFF000004
+#define SH4_TTB                     0xFF000008
 #define SH4_EXPEVT                  0xFF000024
 #define SH4_INTEVT                  0xFF000028
 #define SH4_TEA                     0xFF00000C
@@ -69,8 +77,61 @@ Vector100Dispatch:
 Vector100Entry:
     .long   KiSh4TrapEntry
 
-    /* VBR + 0x400: TLB miss (the MMU is not enabled yet) */
+    /*
+     * VBR + 0x400: TLB miss. Fast refill entirely in bank 1 registers
+     * (r0-r7), without a trap frame: walk the two-level tables of the page
+     * directory in TTB (P1 addresses, no TLB needed), mark the PTE
+     * accessed, load it with ldtlb (PTEH already holds the faulting VPN and
+     * the ASID) and return. An invalid PDE or PTE takes the general path,
+     * where the memory manager resolves the fault.
+     */
     .org    0x400
+    mov.l   TlbTeaAddress, r1
+    mov.l   @r1, r2                 /* r2 = faulting address */
+    mov.l   TlbTtbAddress, r1
+    mov.l   @r1, r1                 /* r1 = page directory */
+    mov     r2, r0
+    shlr16  r0
+    shlr2   r0
+    shlr2   r0                      /* r0 = VA >> 20 */
+    mov     #-4, r3
+    and     r3, r0                  /* r0 = PDE index * 4 */
+    mov.l   @(r0, r1), r4           /* r4 = PDE */
+    mov.w   TlbValidBit, r5
+    tst     r5, r4
+    bt      TlbSlowPath             /* Page table not present */
+    mov.l   TlbFrameMask, r6
+    and     r6, r4
+    mov.l   TlbP1Base, r7
+    or      r7, r4                  /* r4 = page table (P1) */
+    mov     r2, r0
+    shlr8   r0
+    shlr2   r0                      /* r0 = VA >> 10 */
+    mov.w   TlbPteIndexMask, r3
+    and     r3, r0                  /* r0 = PTE index * 4 */
+    mov.l   @(r0, r4), r3           /* r3 = PTE */
+    tst     r5, r3
+    bt      TlbSlowPath             /* Page not present */
+    mov.w   TlbAccessedBit, r6
+    tst     r6, r3
+    bf      1f
+    or      r6, r3
+    mov.l   r3, @(r0, r4)           /* Record the access in the PTE */
+1:
+    mov.l   TlbPtelMask, r6
+    and     r6, r3
+    mov.l   TlbPtelAddress, r1
+    mov.l   r3, @r1                 /* PTEL = hardware bits of the PTE */
+    ldtlb
+    nop
+    mov.l   TlbFillCounter, r1      /* Prcb->KeFirstLevelTbFills++ */
+    mov.l   @r1, r0
+    add     #1, r0
+    mov.l   r0, @r1
+    rte
+    nop
+
+TlbSlowPath:
     mov.l   Vector400Event, r2
     mov.l   Vector400Dispatch, r3
     mov.l   Vector400Entry, r1
@@ -78,12 +139,32 @@ Vector100Entry:
     mov.l   @r2, r2
 
     .align  2
+TlbTeaAddress:
+    .long   SH4_TEA
+TlbTtbAddress:
+    .long   SH4_TTB
+TlbFrameMask:
+    .long   0x1FFFF000
+TlbP1Base:
+    .long   0x80000000
+TlbPtelMask:
+    .long   PTEL_HARDWARE_MASK
+TlbPtelAddress:
+    .long   SH4_PTEL
+TlbFillCounter:
+    .long   PCR_FIRST_LEVEL_TB_FILLS
 Vector400Event:
     .long   SH4_EXPEVT
 Vector400Dispatch:
     .long   _KiSh4ExceptionDispatch
 Vector400Entry:
     .long   KiSh4TrapEntry
+TlbValidBit:
+    .word   0x0100
+TlbAccessedBit:
+    .word   0x0200
+TlbPteIndexMask:
+    .word   0x0FFC
 
     /* VBR + 0x600: interrupts */
     .org    0x600

@@ -47,6 +47,7 @@ KiSh4FatalTrap(
  * replaced by the generic kernel code as it gets linked in.
  */
 extern BOOLEAN KiSh4VideoReady;
+extern ULONG KiSh4InitialPageWrites;
 extern ULONG KiSh4BreakpointCount;
 
 VOID

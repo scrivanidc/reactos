@@ -183,3 +183,10 @@ goes to the SCIF serial port at 115200 8N1 (Flycast: enable
 `Debug.SerialConsoleEnabled`). Flycast hides some hardware behavior (for
 example the boot ROM starts with the caches off on real hardware, which
 Flycast cannot show), so every phase must also be checked on a real console.
+
+Flycast does not emulate address translation for this disc: its full MMU
+emulation only turns on for some Windows CE titles, and neither the
+Windows CE peripherals flag nor a 0WINCEOS.BIN boot file nor the
+interpreter enables it (MMUCR.AT reads back as 1, but no TLB refill ever
+happens). Everything that depends on the MMU is tested on a real console
+only.

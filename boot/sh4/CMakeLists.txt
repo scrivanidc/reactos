@@ -50,6 +50,8 @@ add_library(sh4_ntos OBJECT
     ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/kiinit.c
     ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/trap.S
     ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/trapc.c
+    ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/cache.c
+    ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/cachea.S
     ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/bringup.c
     ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/config.c)
 target_include_directories(sh4_ntos PRIVATE
