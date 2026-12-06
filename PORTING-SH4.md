@@ -222,8 +222,8 @@ drivers/base/bootvid/framebuf/              reused unchanged (lfbbvid)
   the console.
 * MAME (driver dc, with the console's own BIOS and flash) emulates the
   whole SH-4 MMU and has a debugger. Its BIOS does not boot our discs
-  ( makes a GD-ROM image, the BIOS still finds no
-  game), but a debugger script can load  at 0x0C010000 and set
+  (`boot/sh4/mkgdi.sh` makes a GD-ROM image, the BIOS still finds no
+  game), but a debugger script can load `dcldr.bin` at 0x0C010000 and set
   PC = 0x8C010000 (numbers are hexadecimal unless prefixed with #). With the
   debugger it runs at about 5% of real speed, and the stub's video setup did
   not show on its screen yet: kept for later, for bugs that need
