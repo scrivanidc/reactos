@@ -519,6 +519,35 @@ KiDispatchException(IN PEXCEPTION_RECORD ExceptionRecord,
         /* User mode exception, was it first-chance? */
         if (FirstChance)
         {
+            /* Bring-up: the registers of every user-mode exception (but
+               the debug services: DbgPrint, breakpoints) */
+            if ((ExceptionRecord->ExceptionCode != STATUS_BREAKPOINT) &&
+                (ExceptionRecord->ExceptionCode != STATUS_SINGLE_STEP))
+            {
+                DbgPrint("User exception %08lx at %08lx (PR %08lx), info %08lx %08lx\n"
+                         " r0 %08lx r1 %08lx r2 %08lx r3 %08lx r4 %08lx r5 %08lx r6 %08lx r7 %08lx\n"
+                         " r8 %08lx r9 %08lx r10 %08lx r11 %08lx r12 %08lx r13 %08lx r14 %08lx r15 %08lx\n"
+                         " gbr %08lx sr %08lx\n",
+                         ExceptionRecord->ExceptionCode, Context.Fir, Context.PR,
+                         ExceptionRecord->ExceptionInformation[0],
+                         ExceptionRecord->ExceptionInformation[1],
+                         Context.R0, Context.R1, Context.R2, Context.R3,
+                         Context.R4, Context.R5, Context.R6, Context.R7,
+                         Context.R8, Context.R9, Context.R10, Context.R11,
+                         Context.R12, Context.R13, Context.R14, Context.R15,
+                         Context.Gbr, Context.Psr);
+                if (!(Context.R8 & 3) && (Context.R8 < (ULONG_PTR)MmUserProbeAddress) &&
+                    MmIsAddressValid((PVOID)Context.R8) &&
+                    MmIsAddressValid((PVOID)(Context.R8 + 47)))
+                {
+                    PULONG Words = (PULONG)Context.R8;
+
+                    DbgPrint(" @r8: %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx\n",
+                             Words[0], Words[1], Words[2], Words[3], Words[4], Words[5],
+                             Words[6], Words[7], Words[8], Words[9], Words[10], Words[11]);
+                }
+            }
+
             /*
              * Break into the kernel debugger unless a user mode debugger
              * is present or user mode exceptions are ignored, except if this
