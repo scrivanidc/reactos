@@ -25,6 +25,9 @@ C_ASSERT(KIP0PCRADDRESS == __SH4_PCR_ADDRESS);
 /* The boot stack must hold a normal kernel stack */
 C_ASSERT(KI_SH4_BOOT_STACK_RESERVE < KERNEL_STACK_SIZE);
 
+/* Bring-up milestones on the serial port and the early screen console */
+#define KI_SH4_TRACE(Text) KiSh4EarlyPrint("[sh4] " Text "\n")
+
 /* GLOBALS *******************************************************************/
 
 static const CHAR KiSh4VendorString[] = "Hitachi SH4";
@@ -80,8 +83,12 @@ KiInitializePcr(
     Pcr->MinorVersion = PCR_MINOR_VERSION;
     Pcr->LockArray = Prcb->LockQueue;
     Pcr->NtTib.ExceptionList = EXCEPTION_CHAIN_END;
-    Pcr->CurrentIrql = HIGH_LEVEL;
-    Pcr->IrqlSrImask = SH4_SR_IMASK;
+
+    /* Start at PASSIVE_LEVEL with interrupts disabled (SR.IMASK stays 15,
+       above the mask of the IRQL: the HAL keeps them disabled across IRQL
+       changes), as on i386 where IF is clear until the idle loop */
+    Pcr->CurrentIrql = PASSIVE_LEVEL;
+    Pcr->IrqlSrImask = 0;
     Pcr->StallScaleFactor = INITIAL_STALL_COUNT;
 
     /* PRCB */
@@ -126,6 +133,7 @@ KiInitializeKernel(IN PKPROCESS InitProcess,
     KIRQL DummyIrql;
 
     /* Initialize the Power Management Support for this PRCB */
+    KI_SH4_TRACE("K1 PoInitializePrcb");
     PoInitializePrcb(Prcb);
 
     /* The SH-4 cannot prevent execution from data pages */
@@ -150,9 +158,11 @@ KiInitializeKernel(IN PKPROCESS InitProcess,
     /* Lower to APC_LEVEL. Every interrupt source is still masked at its
        controller (HalInitSystem phase 0 masks them, phase 1 starts the
        clock), so this does not let interrupts in yet. */
+    KI_SH4_TRACE("K2 lower to APC");
     KeLowerIrql(APC_LEVEL);
 
     /* Initialize portable parts of the OS */
+    KI_SH4_TRACE("K3 KiInitSystem");
     KiInitSystem();
 
     /* Initialize the Idle Process and the Process Listhead */
@@ -168,6 +178,7 @@ KiInitializeKernel(IN PKPROCESS InitProcess,
 
     /* Setup the Idle Thread: its initial frame goes in the space boot.S
        left at the top of the boot stack */
+    KI_SH4_TRACE("K4 idle thread");
     KeInitializeThread(InitProcess,
                        InitThread,
                        NULL,
@@ -192,6 +203,7 @@ KiInitializeKernel(IN PKPROCESS InitProcess,
     Prcb->IdleThread = InitThread;
 
     /* Initialize the Kernel Executive */
+    KI_SH4_TRACE("K5 ExpInitializeExecutive");
     ExpInitializeExecutive(Number, LoaderBlock);
 
     /* Calculate the time reciprocal */
@@ -283,12 +295,15 @@ KiInitializeSystem(
     KeNumberProcessors++;
 
     /* Initialize the debugging system */
+    KI_SH4_TRACE("S1 KdInitSystem");
     KdInitSystem(0, KeLoaderBlock);
 
     /* Check for break-in */
+    KI_SH4_TRACE("S2 break-in poll");
     if (KdPollBreakIn()) DbgBreakPointWithStatus(DBG_STATUS_CONTROL_C);
 
     /* Raise to HIGH_LEVEL */
+    KI_SH4_TRACE("S3 raise to HIGH");
     KfRaiseIrql(HIGH_LEVEL);
 
     /* Initialize the rest of the kernel now */
@@ -311,6 +326,7 @@ KiInitializeSystem(
     Thread->WaitIrql = DISPATCH_LEVEL;
 
     /* Jump into the idle loop */
+    KI_SH4_TRACE("S4 idle loop");
     KiIdleLoop();
 }
 

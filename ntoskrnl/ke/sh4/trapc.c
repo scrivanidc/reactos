@@ -458,6 +458,7 @@ KiSh4DebugService(
 {
     KiSh4EnableInterruptsFromTrap(TrapFrame);
 
+
     /* KiDispatchException moves the context PC back to the trapa */
     KiSh4DispatchException(TrapFrame,
                            STATUS_BREAKPOINT,

@@ -32,6 +32,46 @@
 /* sdk/lib/rtl/sh4/debug_asm.S: the trapa of DbgBreakPointWithStatus */
 VOID NTAPI RtlpBreakWithStatusInstruction(VOID);
 
+#if KI_SH4_CONTINUE_AFTER_BREAKPOINT
+/* Print the preserved registers, and the strings they point to */
+static
+VOID
+KiSh4ReportAssertion(
+    _In_ PCONTEXT Context)
+{
+    PULONG Registers = &Context->R8;
+    CHAR Buffer[128];
+    PCSTR String;
+    ULONG i, j;
+
+    KiSh4EarlyPrint("*** Assertion failed, RtlAssert registers:\n");
+    for (i = 0; i <= 6; i++)
+    {
+        ULONG Value = (i < 6) ? Registers[i] : Context->R14;
+
+        j = sprintf(Buffer, "  R%lu %08lx", (i < 6) ? i + 8 : 14, Value);
+
+        /* Strings live in the kernel image or the stub, in P1 RAM */
+        String = (PCSTR)Value;
+        if ((Value >= 0x8C010000) && (Value < 0x8D000000) &&
+            (String[0] >= ' ') && (String[0] < 0x7F))
+        {
+            ULONG k;
+
+            Buffer[j++] = ' ';
+            Buffer[j++] = '"';
+            for (k = 0; (k < 90) && (String[k] >= ' ') && (String[k] < 0x7F); k++)
+                Buffer[j++] = String[k];
+            Buffer[j++] = '"';
+        }
+        Buffer[j++] = '\n';
+        Buffer[j] = ANSI_NULL;
+        KiSh4EarlyPrint(Buffer);
+    }
+    KiSh4EarlyPrint("*** System halted\n");
+}
+#endif
+
 /* SR bits user code may change: T, S, Q, M */
 #define KI_SH4_SR_USER_FLAGS    (SH4_SR_T | SH4_SR_S | SH4_SR_Q | SH4_SR_M)
 
@@ -257,6 +297,9 @@ KiDispatchException(IN PEXCEPTION_RECORD ExceptionRecord,
 {
     CONTEXT Context;
     EXCEPTION_RECORD LocalExceptRecord;
+#if KI_SH4_CONTINUE_AFTER_BREAKPOINT
+    CHAR Buffer[96];
+#endif
 
     /* Increase number of Exception Dispatches */
     KeGetCurrentPrcb()->KeExceptionDispatchCount++;
@@ -292,8 +335,17 @@ KiDispatchException(IN PEXCEPTION_RECORD ExceptionRecord,
                R4) before and after displaying: stay on its screen */
             if (Context.Fir == (ULONG_PTR)RtlpBreakWithStatusInstruction)
             {
+                if ((Context.R4 == DBG_STATUS_BUGCHECK_FIRST) ||
+                    (Context.R4 == DBG_STATUS_BUGCHECK_SECOND))
+                {
+                    sprintf(Buffer, "*** STOP: 0x%08lx (0x%08lx, 0x%08lx, 0x%08lx, 0x%08lx)\n",
+                            KiBugCheckData[0], KiBugCheckData[1], KiBugCheckData[2],
+                            KiBugCheckData[3], KiBugCheckData[4]);
+                    KiSh4EarlyPrint(Buffer);
+                }
                 if (Context.R4 == DBG_STATUS_BUGCHECK_SECOND)
                 {
+                    KiSh4EarlyPrint("*** System halted\n");
                     _disable();
                     for (;;);
                 }
@@ -304,8 +356,23 @@ KiDispatchException(IN PEXCEPTION_RECORD ExceptionRecord,
                 }
             }
 
-            DbgPrint("*** Breakpoint at %08lx, called from %08lx (R4 %08lx): continuing\n",
-                     Context.Fir, Context.PR, Context.R4);
+            /* Straight to the debug port: the debugger itself may be the
+               code that broke */
+            sprintf(Buffer, "*** Breakpoint at %08lx, called from %08lx (R4 %08lx): continuing\n",
+                    Context.Fir, Context.PR, Context.R4);
+            KiSh4EarlyPrint(Buffer);
+
+            /* A failed assertion: RtlAssert keeps its arguments (expression,
+               file, line, message) in preserved registers. Debugger output
+               is buffered, so show them here, then stop on the first one. */
+            if ((Context.PR >= (ULONG_PTR)RtlAssert) &&
+                (Context.PR < (ULONG_PTR)RtlAssert + 0x200))
+            {
+                KiSh4ReportAssertion(&Context);
+                _disable();
+                for (;;);
+            }
+
             Context.Fir += KD_BREAKPOINT_SIZE;
             goto Handled;
         }
