@@ -13,7 +13,8 @@
 # The compiler stays the sh-elf GCC (KallistiOS toolchain); these binutils
 # (ld, as, objcopy, windres, windmc) link its ELF objects into PE images.
 # binutils-shl-arch.patch lets windres/windmc detect the "sh" architecture
-# from the "pe-shl" target name.
+# from the "pe-shl" target name; binutils-sh-rva.patch lets gas emit .rva
+# (image-relative) relocations, used by the PE import and export tables.
 #
 
 set -e
@@ -30,7 +31,9 @@ if [ ! -d "binutils-$VERSION" ]; then
     [ -f "binutils-$VERSION.tar.xz" ] || \
         curl -sSLO "https://ftp.gnu.org/gnu/binutils/binutils-$VERSION.tar.xz"
     tar xf "binutils-$VERSION.tar.xz"
-    (cd "binutils-$VERSION" && patch -p1 < "$PATCH_DIR/binutils-shl-arch.patch")
+    for PATCH in "$PATCH_DIR"/binutils-*.patch; do
+        (cd "binutils-$VERSION" && patch -p1 < "$PATCH")
+    done
 fi
 
 rm -rf build

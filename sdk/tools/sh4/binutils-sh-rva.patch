@@ -1,0 +1,17 @@
+gas: let the SH assembler emit image-relative (.rva) relocations
+
+PE import and export tables hold RVAs. The SH COFF back end has the
+relocation (R_SH_IMAGEBASE, mapped from BFD_RELOC_RVA in coff-sh.c) and
+the assembler already keeps the fix-up, but md_apply_fix aborted on it
+("Internal error in md_apply_fix"). Apply it like a 32-bit field.
+
+--- a/gas/config/tc-sh.c
++++ b/gas/config/tc-sh.c
+@@ -3600,6 +3600,7 @@
+       break;
+
+     case BFD_RELOC_32:
++    case BFD_RELOC_RVA:
+     case BFD_RELOC_32_PCREL:
+       apply_full_field_fix (fixP, buf, val, 4);
+       break;
