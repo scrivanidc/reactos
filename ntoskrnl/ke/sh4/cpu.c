@@ -16,6 +16,9 @@
 /* 32-byte cache lines in both caches */
 ULONG KeLargestCacheLine = SH4_CACHE_LINE_SIZE;
 
+/* DMA is not coherent with the caches (see KeFlushIoBuffers) */
+ULONG KiDmaIoCoherency;
+
 /* FUNCTIONS *****************************************************************/
 
 VOID

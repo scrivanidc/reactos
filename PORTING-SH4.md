@@ -15,8 +15,8 @@ paging file. The G1 ATA driver will use DMA only.
 | 1a | Boot stub: takeover, 640x480x32 framebuffer, diagnostic text | done (Flycast) |
 | 1b | Port the NT headers to SH-4; stub hands a `LOADER_PARAMETER_BLOCK` to `KiSystemStartup`; the stock `lfbbvid` boot video driver prints | done (Flycast); SCIF debug output at 115200 |
 | 2a | Exceptions and interrupts (trap frames), IRQL in the HAL, TMU clock | done (Flycast) |
-| 2b | MMU on: page tables, TLB refill, cache colors | |
-| 2c | Link the generic kernel (Ke, Rtl, Ex, Mm, Ob...) and run KiInitializeKernel | |
+| 2b | MMU on: page tables, TLB refill, cache colors | done (console only: Flycast has no MMU emulation here) |
+| 2c | Link the generic kernel (Ke, Rtl, Ex, Mm, Ob...) and run KiInitializeKernel | kernel links as a PE image, the stub loads it; reaches the KD banner in Flycast, the rest needs the console |
 | 3a | SD card on the SCI port (hardware SPI + DMA), disk class stack, FAT; FreeLoader for SH-4 loading PE images | |
 | 3b | G1 ATA DMA driver (IDE disk or SSD) under the same disk stack | |
 | 4 | Paging file on the disk, native user mode (smss, a shell) | |
@@ -27,8 +27,15 @@ paging file. The G1 ATA driver will use DMA only.
 * Compiler: `sh-elf-gcc` (the KallistiOS toolchain, GCC 15).
 * PE linking: binutils built with `--target=sh-pe --enable-targets=sh-elf`.
   Its `ld` links the ELF objects from `sh-elf-gcc` into valid `pei-shl` images
-  with import tables, export tables and base relocations (verified).
+  with base relocations. Input archives are ELF: pass `-b elf32-shl` before
+  them, or `ld` does not search them.
 * Known gaps:
+  * `ld` has no DLL support for SH: it ignores `.def` files and builds no
+    export table. `boot/sh4/ntos/gen-edata.cmake` writes the export directory
+    as an assembly `.edata` section, which `ld` points the PE export data
+    directory to.
+  * Archive members holding only weak definitions (the GUID libraries, where
+    `selectany` becomes `weak`) are not pulled in: link them whole.
   * `dlltool` has no SH machine: import libraries come from
     `ld --out-implib` instead.
   * `sh-elf-gcc` ignores `__declspec(dllimport)`, so data imports need a GCC
@@ -82,10 +89,23 @@ each area borrows from the closest existing design:
   registers, so everything i386 puts above 0xE0000000 moves into P3.
 * **TLB.** The SH-4 has no hardware page walker: a short assembly TLB-miss
   handler walks the in-memory page tables.
-* **Cache aliasing.** The 16 KB operand cache is virtually indexed; with 4 KB
-  pages two virtual aliases of one physical page can disagree. ARM3 page colors
-  (`MmSecondaryColors`, `PageColor` in the PFN database) must keep virtual and
-  physical address bits 12-13 equal for shared mappings.
+* **Cache aliasing.** The 16 KB operand cache is indexed with virtual address
+  bits 13:5 and tagged with physical addresses: mappings of one page share
+  their lines only if they agree on bits 13:12, the cache color (P1 uses the
+  physical color). Page tables are always accessed uncached: every PDE (which
+  maps a page table into the self map) is written with Cached = 0, and the
+  TLB-miss handler walks the tables through P2 (TTB holds the P2 address of
+  the page directory). Any other mapping whose color differs from its page's
+  is made uncached after the page's lines are written back and dropped
+  (`MiSh4PrepareValidPte`, called by `MI_WRITE_VALID_PTE` and friends). ARM3
+  runs with 4 page colors, and allocations whose address is known ask for its
+  color (more call sites to convert later), so this fallback stays rare.
+* **Kernel stacks in P1.** The exception entry writes the trap frame on the
+  kernel stack with SR.BL set, where a TLB miss resets the CPU, so kernel
+  stacks are physically contiguous pages used through P1 (the KSEG0 idea of
+  NT on MIPS; `mm/ARM3/procsup.c`). Large (GUI) stacks are committed in full;
+  there is no guard page. `KeSwitchKernelStack` copies the stack for GUI
+  threads; the system service dispatcher reloads its trap frame afterwards.
 * **IRQL.** `SR.IMASK` is the hardware IRQL: IRQL 3-15 map 1:1 to IMASK, and
   PASSIVE/APC/DISPATCH run with IMASK 0 and pending software interrupts kept in
   the PCR. Values follow ARM: CLOCK 13, IPI 14, PROFILE/HIGH 15. `SR.BL` is
@@ -117,11 +137,25 @@ each area borrows from the closest existing design:
   is the SR.IMASK value for the current IRQL, read by `_enable()`.
   `KUSER_SHARED_DATA` must use a physical page whose bits 12-13 match its user
   address 0x7FFE0000.
-* **TEB.** `GBR` points to the TEB in user mode, and keeps it in kernel mode
-  (0 in system threads).
+* **GBR.** Points to an `NT_TIB` in both modes, like `fs` on i386: the TEB in
+  user mode, the PCR `NtTib` in kernel mode (loaded by the trap entry). The
+  SEH registration list is `((PNT_TIB)GBR)->ExceptionList` everywhere and
+  kernel `NtCurrentTeb()` reads `PCR->NtTib.Self`.
 * **SEH.** Frame-based like i386 (`excpt.h`, `CONTEXT` without unwind
-  tables). Until it exists the build uses the dummy PSEH (`__try` runs the
-  body only).
+  tables); `RtlDispatchException`/`RtlUnwind` come from `rtl/i386/except.c`
+  (`RtlUnwind` gets its context from an assembly wrapper). The build still
+  uses the dummy PSEH (`__try` runs the body only).
+* **Context switch** (`ke/sh4/ctxswitch.S`, `thrdini.c`). As on i386: the
+  preserved registers (R8-R14, MACH, MACL, PR) go in a switch frame, C code
+  does the rest. The FPU is switched lazily: the first FPU instruction of a
+  user thread traps (SR.FD) and loads its state (`exp.c`).
+* **System services.** `trapa #0x20` with the service number in R0; R4-R7
+  and the caller's stack hold the arguments (Renesas ABI). Kernel `Zw*`
+  stubs (`ke/sh4/zw.S`) use the same path.
+* **Breakpoints without a debugger.** There is no kernel debugger transport
+  for SH-4 yet: a kernel-mode breakpoint (failed ASSERT) is printed with its
+  caller and execution continues (`KI_SH4_CONTINUE_AFTER_BREAKPOINT`); a bug
+  check stays on its screen.
 * **PTE format** (`sdk/include/ndk/sh4/mmtypes.h`). The low bits of a valid
   PTE match the PTEL register so the TLB-miss handler copies it with one
   mask; `Dirty` is the PTEL D bit, so the first write to a clean page traps
@@ -134,14 +168,22 @@ each area borrows from the closest existing design:
 * **Serial ports.** SCIF (the serial connector) carries debug output
   (`DbgPrint`, later the kernel debugger); the SD card uses the SCI port.
   The BBA is reserved for network loading (dcload-ip) and network debugging.
-* **Phase 1b image.** `boot/sh4` links the stub, `ntoskrnl/ke/sh4`,
-  `hal/halsh4` and the unchanged `lfbbvid` into one ELF. The stub fills a
-  `LOADER_PARAMETER_BLOCK` (memory map, ARC tree whose display controller
-  carries a `CM_FRAMEBUF_DEVICE_DATA`, initial thread/process, stacks,
-  `u.Sh4`). `ntoskrnl/ke/sh4/bringup.c` provides `DbgPrint` (SCIF),
-  `RtlAssert`, `MmMapIoSpace` through P1/P2 and early contiguous allocation
-  until the real services are ported; `bringup_vectors.S` reports any
-  unexpected exception or interrupt.
+* **Kernel image** (`boot/sh4/ntos`). The generic kernel, `ke/sh4`, the HAL
+  and the unchanged `lfbbvid` are linked by the sh-pe `ld` into one PE image,
+  `ntoskrnl.exe`, at 0x8C400000 (P1), with the exports of the three modules
+  (one image avoids data imports between them for now). The loaded module
+  list names it twice, as `ntoskrnl.exe` and `hal.dll`.
+* **Boot stub** (`boot/sh4`). An ELF loaded by the boot ROM at 0x8C010000.
+  It carries `ntoskrnl.exe`, the NLS tables (generated by `txt2nls`) and a
+  SYSTEM hive (`mkhive`, from `hivesys.inf` and `livecd.inf`) at the end of
+  its image (`payload.S`), loads the kernel at its base, copies the NLS
+  tables and the hive after it, and fills the `LOADER_PARAMETER_BLOCK`
+  (memory map, ARC tree whose display controller carries a
+  `CM_FRAMEBUF_DEVICE_DATA`, loaded modules, initial thread/process, stacks,
+  `u.Sh4`). The memory the stub's payload occupies goes back to the system.
+  Until the boot video driver owns the display, the kernel's serial output
+  is echoed on the stub's framebuffer console (`u.Sh4.EarlyConsolePutChar`),
+  so early messages and bug checks show without a serial cable.
 * **Caches.** The boot ROM starts 1ST_READ.BIN with both caches disabled
   (CCR = 0 on real hardware); `boot/sh4/startup.S` enables them from P2.
 * **trapa vectors.** 0x20 system call, 0x21 64-bit compare-exchange,
@@ -164,8 +206,11 @@ sdk/tools/sh4/                              sh-pe binutils build script and patc
 ntoskrnl/include/internal/sh4/              ke.h, mm.h (P3 system space layout), intrin_i.h
 ```
 
-ntoskrnl/ke/sh4/                            boot.S (KiSystemStartup), kiinit.c, bring-up services
-hal/halsh4/                                 halinit.c, bus.c, display.c
+ntoskrnl/ke/sh4/                            entry, traps, context switch, exceptions, system services
+ntoskrnl/mm/ARM3/sh4/, ntoskrnl/mm/sh4/      memory manager initialization, cache coherency, address spaces
+ntoskrnl/kd/sh4/, ntoskrnl/kd64/sh4/         SCIF debug port, KD support routines
+hal/halsh4/                                 IRQL, clock and performance counter (TMU), RTC (AICA), spinlocks
+boot/sh4/ntos/                              kernel image build (PE link, export directory)
 drivers/base/bootvid/framebuf/              reused unchanged (lfbbvid)
 ```
 

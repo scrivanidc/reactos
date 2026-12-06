@@ -8,9 +8,9 @@
 #   ninja dcldr   -> boot/sh4/dcldr.elf and dcldr.bin
 #   ninja cdi     -> reactosYYYYMMDD_HHMM.cdi in DC_OUTPUT_DIR
 #
-# Phase 2c image: the boot stub, the kernel (ntoskrnl with ke/sh4), the HAL
-# (hal/halsh4) and the generic framebuffer boot video driver linked together.
-# Loading them as separate PE images comes with the SH-4 boot loader.
+# Phase 2c image: the boot stub (ELF, loaded by the boot ROM) carrying the
+# kernel image ntoskrnl.exe (PE: ntoskrnl with ke/sh4, the HAL hal/halsh4 and
+# the generic framebuffer boot video driver), which it loads and starts.
 #
 
 set(SCRAMBLE "$ENV{HOME}/bin/scramble" CACHE FILEPATH "Dreamcast 1ST_READ.BIN scrambler")
@@ -18,12 +18,23 @@ set(MAKEIP "$ENV{HOME}/bin/makeip" CACHE FILEPATH "Dreamcast IP.BIN generator")
 set(CDI4DC "" CACHE FILEPATH "ISO to self-boot CDI converter (cdi4dc)")
 set(DC_OUTPUT_DIR "${CMAKE_BINARY_DIR}/cdi" CACHE PATH "Directory receiving the CDI images")
 
-# Everything in this image runs in kernel mode; sdk/cmake/gcc.cmake applies
-# the kernel-mode ABI (no FPU code, soft-imask atomics) to every target
+# Everything here runs in kernel mode; sdk/cmake/gcc.cmake applies the
+# kernel-mode ABI (no FPU code, soft-imask atomics) to every target.
+# The boot stub (ELF) drops unused code with --gc-sections:
 set(SH4_IMAGE_OPTIONS
     -ffunction-sections
     -fdata-sections
     -fno-asynchronous-unwind-tables)
+
+# The kernel image (PE): one PE section per function or variable would
+# waste a page each, so no -ffunction-sections/-fdata-sections there
+set(SH4_KERNEL_OPTIONS
+    -fno-asynchronous-unwind-tables
+    -fno-ident)
+
+# Where the boot stub loads ntoskrnl.exe (P1, 4 MB into main memory, above
+# the boot stub and the images it carries)
+set(SH4_KERNEL_IMAGE_BASE 0x8C400000)
 
 # Reuse the FreeLoader 8x16 VGA font: drop its includes and NT type names
 set(FONT_SOURCE_FILE "${REACTOS_SOURCE_DIR}/boot/freeldr/freeldr/arch/vgafont.c")
@@ -40,6 +51,7 @@ add_library(sh4_hal OBJECT
     ${REACTOS_SOURCE_DIR}/hal/halsh4/generic/halinit.c
     ${REACTOS_SOURCE_DIR}/hal/halsh4/generic/bus.c
     ${REACTOS_SOURCE_DIR}/hal/halsh4/generic/display.c
+    ${REACTOS_SOURCE_DIR}/hal/halsh4/generic/dma.c
     ${REACTOS_SOURCE_DIR}/hal/halsh4/generic/irql.c
     ${REACTOS_SOURCE_DIR}/hal/halsh4/generic/misc.c
     ${REACTOS_SOURCE_DIR}/hal/halsh4/generic/rtc.c
@@ -50,7 +62,7 @@ target_include_directories(sh4_hal PRIVATE
     ${REACTOS_SOURCE_DIR}/hal/halsh4/include
     ${REACTOS_SOURCE_DIR}/ntoskrnl/include)
 target_compile_definitions(sh4_hal PRIVATE _NTHALDLL_ _NTHAL_)
-target_compile_options(sh4_hal PRIVATE ${SH4_IMAGE_OPTIONS})
+target_compile_options(sh4_hal PRIVATE ${SH4_KERNEL_OPTIONS})
 add_dependencies(sh4_hal xdk psdk bugcodes)
 
 # Generic linear framebuffer boot video driver, unchanged
@@ -62,8 +74,54 @@ add_library(sh4_bootvid OBJECT
     ${BOOTVID_DIR}/fontdata.c)
 target_include_directories(sh4_bootvid PRIVATE ${BOOTVID_DIR})
 target_compile_definitions(sh4_bootvid PRIVATE "MODULE_HEADER=\"framebuf/framebuf.h\"")
-target_compile_options(sh4_bootvid PRIVATE ${SH4_IMAGE_OPTIONS})
+target_compile_options(sh4_bootvid PRIVATE ${SH4_KERNEL_OPTIONS})
 add_dependencies(sh4_bootvid xdk psdk bugcodes)
+
+# The kernel image: generic ntoskrnl sources, ke/sh4, the HAL and the boot
+# video driver linked into ntoskrnl.exe (sets NTOSKRNL_PE_STRIPPED)
+add_subdirectory(ntos)
+
+# NLS tables: ANSI (1252) and OEM (437) code pages, and the case table
+set(DC_NLS_DIR ${CMAKE_CURRENT_BINARY_DIR}/nls)
+set(DC_NLS_ANSI ${DC_NLS_DIR}/c_1252.nls)
+set(DC_NLS_OEM ${DC_NLS_DIR}/c_437.nls)
+set(DC_NLS_CASE ${REACTOS_SOURCE_DIR}/media/nls/l_intl.nls)
+add_custom_command(
+    OUTPUT ${DC_NLS_ANSI} ${DC_NLS_OEM}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_NLS_DIR}
+    COMMAND native-txt2nls ${REACTOS_SOURCE_DIR}/media/nls/src/c_1252.txt ${DC_NLS_ANSI}
+    COMMAND native-txt2nls ${REACTOS_SOURCE_DIR}/media/nls/src/c_437.txt ${DC_NLS_OEM}
+    DEPENDS native-txt2nls
+            ${REACTOS_SOURCE_DIR}/media/nls/src/c_1252.txt
+            ${REACTOS_SOURCE_DIR}/media/nls/src/c_437.txt)
+
+# SYSTEM registry hive (minimal for now: hivesys.inf and livecd.inf)
+set(DC_HIVE_DIR ${CMAKE_CURRENT_BINARY_DIR}/hive)
+set(DC_HIVE_SYSTEM ${DC_HIVE_DIR}/system)
+set(DC_HIVE_INFS
+    ${REACTOS_SOURCE_DIR}/boot/bootdata/hivesys.inf
+    ${REACTOS_SOURCE_DIR}/boot/bootdata/livecd.inf)
+set(DC_HIVE_INFS_UTF16)
+set(DC_HIVE_COMMANDS)
+foreach(INF ${DC_HIVE_INFS})
+    get_filename_component(NAME ${INF} NAME_WE)
+    list(APPEND DC_HIVE_INFS_UTF16 ${DC_HIVE_DIR}/${NAME}_utf16.inf)
+    list(APPEND DC_HIVE_COMMANDS COMMAND native-utf16le ${INF} ${DC_HIVE_DIR}/${NAME}_utf16.inf)
+endforeach()
+add_custom_command(
+    OUTPUT ${DC_HIVE_SYSTEM}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_HIVE_DIR}
+    ${DC_HIVE_COMMANDS}
+    COMMAND native-mkhive -h:SYSTEM -d:${DC_HIVE_DIR} ${DC_HIVE_INFS_UTF16}
+    DEPENDS native-utf16le native-mkhive ${DC_HIVE_INFS})
+
+add_custom_target(dc_boot_data DEPENDS ${DC_NLS_ANSI} ${DC_NLS_OEM} ${DC_HIVE_SYSTEM})
+
+# The images the boot stub carries
+configure_file(payload.S.in ${CMAKE_CURRENT_BINARY_DIR}/payload.S @ONLY)
+set_source_files_properties(${CMAKE_CURRENT_BINARY_DIR}/payload.S
+    PROPERTIES OBJECT_DEPENDS
+    "${NTOSKRNL_PE_STRIPPED};${DC_NLS_ANSI};${DC_NLS_OEM};${DC_NLS_CASE};${DC_HIVE_SYSTEM}")
 
 # Boot stub and final image
 add_executable(dcldr
@@ -74,10 +132,8 @@ add_executable(dcldr
     rtl.c
     loader.c
     "${CMAKE_CURRENT_BINARY_DIR}/vgafont_data.c"
-    $<TARGET_OBJECTS:sh4_ntos_full>
-    $<TARGET_OBJECTS:sh4_hal>
-    $<TARGET_OBJECTS:sh4_bootvid>)
-add_dependencies(dcldr xdk psdk bugcodes)
+    "${CMAKE_CURRENT_BINARY_DIR}/payload.S")
+add_dependencies(dcldr xdk psdk bugcodes ntoskrnl_pe dc_boot_data)
 
 set_target_properties(dcldr PROPERTIES SUFFIX ".elf")
 
@@ -98,9 +154,7 @@ target_link_options(dcldr PRIVATE
 
 set_property(TARGET dcldr APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/dcldr.ld")
 
-target_link_libraries(dcldr PRIVATE
-    -Wl,--start-group rtl rtl_vista libcntpr cmlib cportlib arbiter csq
-    ntoskrnl_vista ioevent ntlsalib poguid wdmguid sdbread_km setjmp gcc -Wl,--end-group)
+target_link_libraries(dcldr PRIVATE gcc)
 
 add_custom_command(TARGET dcldr POST_BUILD
     COMMAND "${CMAKE_OBJCOPY}" -O binary "$<TARGET_FILE:dcldr>" "${CMAKE_CURRENT_BINARY_DIR}/dcldr.bin"
@@ -116,6 +170,3 @@ add_custom_target(cdi
     DEPENDS dcldr
     USES_TERMINAL
     COMMENT "Building the self-boot CDI")
-
-# The kernel: generic ntoskrnl sources and ke/sh4
-add_subdirectory(ntos)

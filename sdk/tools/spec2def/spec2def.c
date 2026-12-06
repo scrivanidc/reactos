@@ -58,7 +58,8 @@ enum _ARCH
     ARCH_IA64,
     ARCH_ARM,
     ARCH_ARM64,
-    ARCH_PPC
+    ARCH_PPC,
+    ARCH_SH4
 };
 
 typedef int (*PFNOUTLINE)(FILE *, EXPORT *);
@@ -1523,7 +1524,7 @@ void usage(void)
            "  --version=<version>     Sets the version to create exports for\n"
            "  --implib                generate a def file for an import library\n"
            "  --no-private-warnings   suppress warnings about symbols that should be -private\n"
-           "  -a=<arch>               set architecture to <arch> (i386, x86_64, arm, arm64)\n"
+           "  -a=<arch>               set architecture to <arch> (i386, x86_64, arm, arm64, sh4)\n"
            "  --with-tracing          generate wine-like \"+relay\" trace trampolines (needs -s)\n");
 }
 
@@ -1623,6 +1624,7 @@ int main(int argc, char *argv[])
     else if (strcasecmp(pszArchString, "arm") == 0) giArch = ARCH_ARM;
     else if (strcasecmp(pszArchString, "arm64") == 0) giArch = ARCH_ARM64;
     else if (strcasecmp(pszArchString, "ppc") == 0) giArch = ARCH_PPC;
+    else if (strcasecmp(pszArchString, "sh4") == 0) giArch = ARCH_SH4;
 
     if ((giArch == ARCH_AMD64) || (giArch == ARCH_IA64) || (giArch == ARCH_ARM64))
     {

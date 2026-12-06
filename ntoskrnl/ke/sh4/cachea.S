@@ -31,8 +31,8 @@
     .align  2
 
 /* VOID KiSh4EnableMmuUncached(ULONG PageDirectory)
-   TTB holds the P1 address of the current page directory for the TLB-miss
-   handler; ASID 0; translation on with an empty TLB. */
+   TTB holds the P2 (uncached) address of the current page directory for
+   the TLB-miss handler; ASID 0; translation on with an empty TLB. */
     .global _KiSh4EnableMmuUncached
 _KiSh4EnableMmuUncached:
     mov.l   TtbAddress, r1

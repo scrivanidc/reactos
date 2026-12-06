@@ -4,11 +4,23 @@
  * PURPOSE:     Build the LOADER_PARAMETER_BLOCK and start the kernel
  * COPYRIGHT:   Copyright 2026 ReactOS SH-4 port contributors
  *
- * Phase 1b links the kernel into the boot image, so "loading" it only means
- * describing the machine the way FreeLoader does on other platforms: the
- * physical memory map, the ARC configuration tree (here just the display
- * controller with its framebuffer), the initial thread and process, and
- * the boot stacks.
+ * Does what FreeLoader does on other platforms: loads the kernel image
+ * (ntoskrnl.exe, a PE image carried by the stub, see payload.S.in) at its
+ * image base, lists it in the loaded module list, and describes the
+ * machine: the physical memory map, the ARC configuration tree (here just
+ * the display controller with its framebuffer), the initial thread and
+ * process, and the boot stacks.
+ *
+ * Physical memory layout handed to the kernel:
+ *   0x0C000000  boot ROM work area, IP.BIN        LoaderFirmwarePermanent
+ *   0x0C00C000  shared user data .. PCR            LoaderStartupPcrPage
+ *   0x0C010000  boot stub (loader block, stacks)   LoaderMemoryData
+ *   ...         images carried by the stub         LoaderFirmwareTemporary
+ *   ...         free                               LoaderFree
+ *   0x0C400000  ntoskrnl.exe                       LoaderSystemCode
+ *   ...         NLS tables (ANSI, OEM, case)       LoaderNlsData
+ *   ...         SYSTEM hive                        LoaderRegistryData
+ *   ...         free                               LoaderFree
  */
 
 #include <ntifs.h>
@@ -17,12 +29,26 @@
 #include <drivers/bootvid/framebuf.h>
 #include "dcldr.h"
 
-/* ntoskrnl/ke/sh4/boot.S */
+/* Kernel entry point: KiSystemStartup (ntoskrnl/ke/sh4/boot.S) */
+typedef
 DECLSPEC_NORETURN
 VOID
-NTAPI
-KiSystemStartup(
+(NTAPI *PDC_KERNEL_ENTRY)(
     _In_ PLOADER_PARAMETER_BLOCK LoaderBlock);
+
+/* payload.S and dcldr.ld */
+extern UCHAR DcKernelImage[];
+extern UCHAR DcKernelImageEnd[];
+extern UCHAR DcNlsAnsi[];
+extern UCHAR DcNlsAnsiEnd[];
+extern UCHAR DcNlsOem[];
+extern UCHAR DcNlsOemEnd[];
+extern UCHAR DcNlsCase[];
+extern UCHAR DcNlsCaseEnd[];
+extern UCHAR DcSystemHive[];
+extern UCHAR DcSystemHiveEnd[];
+extern UCHAR DcPayloadStart[] __asm__("__payload_start");
+extern UCHAR DcPayloadEnd[] __asm__("__payload_end");
 
 #define DC_STACK_SIZE   KERNEL_STACK_SIZE
 #define DC_PAGE(Physical) ((ULONG)(Physical) >> PAGE_SHIFT)
@@ -48,7 +74,10 @@ C_ASSERT(FIELD_OFFSET(DC_DISPLAY_CONFIGURATION_DATA, DeviceSpecific) ==
 
 static LOADER_PARAMETER_BLOCK DcLoaderBlock;
 static LOADER_PARAMETER_EXTENSION DcLoaderExtension;
-static MEMORY_ALLOCATION_DESCRIPTOR DcMemoryDescriptors[4];
+static MEMORY_ALLOCATION_DESCRIPTOR DcMemoryDescriptors[10];
+static NLS_DATA_BLOCK DcNlsData;
+static LDR_DATA_TABLE_ENTRY DcKernelEntry;
+static LDR_DATA_TABLE_ENTRY DcHalEntry;
 static CONFIGURATION_COMPONENT_DATA DcSystemComponent;
 static CONFIGURATION_COMPONENT_DATA DcDisplayComponent;
 static DC_DISPLAY_CONFIGURATION_DATA DcDisplayData;
@@ -65,7 +94,35 @@ static CHAR DcSystemIdentifier[] = "Sega Dreamcast";
 static CHAR DcDisplayIdentifier[] = "PowerVR2 (Holly) framebuffer";
 static CHAR DcArcBootDevice[] = "multi(0)disk(0)cdrom(0)";
 static CHAR DcNtBootPath[] = "\\ReactOS\\";
-static CHAR DcLoadOptions[] = "";
+/* Kernel debugger output on the screen and on the SCIF */
+static CHAR DcLoadOptions[] = "DEBUG DEBUGPORT=SCREEN DEBUGPORT=COM1 BAUDRATE=115200 SOS";
+
+static WCHAR DcKernelFullName[] = L"\\SystemRoot\\system32\\ntoskrnl.exe";
+static WCHAR DcKernelBaseName[] = L"ntoskrnl.exe";
+static WCHAR DcHalFullName[] = L"\\SystemRoot\\system32\\hal.dll";
+static WCHAR DcHalBaseName[] = L"hal.dll";
+
+/* Where the kernel image was loaded */
+static PUCHAR DcKernelBase;
+static ULONG DcKernelSize;
+static PDC_KERNEL_ENTRY DcKernelEntryPoint;
+
+/* Where the NLS tables and the SYSTEM hive were copied */
+static PUCHAR DcNlsBase;
+static ULONG DcNlsSize;
+static PUCHAR DcHiveBase;
+static ULONG DcHiveSize;
+
+DECLSPEC_NORETURN
+static
+VOID
+DcFatal(
+    _In_z_ PCSTR Message)
+{
+    DcConSetColors(DC_RGB(255, 255, 255), DC_RGB(160, 0, 0));
+    DcPrintf("\nBoot loader error: %s\n", Message);
+    for (;;);
+}
 
 static
 VOID
@@ -89,14 +146,207 @@ DcBuildMemoryMap(
     _In_ ULONG MemorySize)
 {
     ULONG FirstPage = DC_PAGE(DC_RAM_PHYS_BASE);
-    ULONG ImageFirstPage = DC_PAGE(DcImageStart - (PCHAR)SH4_P1_BASE);
-    ULONG ImageEndPage = DC_PAGE((DcImageEnd - (PCHAR)SH4_P1_BASE) + PAGE_SIZE - 1);
+    ULONG StubFirstPage = DC_PAGE(DcImageStart - (PCHAR)SH4_P1_BASE);
+    ULONG PayloadFirstPage = DC_PAGE((PCHAR)DcPayloadStart - (PCHAR)SH4_P1_BASE);
+    ULONG PayloadEndPage = DC_PAGE((PCHAR)DcPayloadEnd - (PCHAR)SH4_P1_BASE);
+    ULONG KernelFirstPage = DC_PAGE(DcKernelBase - (PUCHAR)SH4_P1_BASE);
+    ULONG KernelEndPage = DC_PAGE((DcKernelBase - (PUCHAR)SH4_P1_BASE) + DcKernelSize + PAGE_SIZE - 1);
+    ULONG NlsFirstPage = DC_PAGE(DcNlsBase - (PUCHAR)SH4_P1_BASE);
+    ULONG HiveFirstPage = DC_PAGE(DcHiveBase - (PUCHAR)SH4_P1_BASE);
+    ULONG HiveEndPage = DC_PAGE((DcHiveBase - (PUCHAR)SH4_P1_BASE) + DcHiveSize + PAGE_SIZE - 1);
     ULONG EndPage = DC_PAGE(DC_RAM_PHYS_BASE + MemorySize);
 
+    /* In ascending order, as the kernel expects */
     DcAddMemoryDescriptor(0, LoaderFirmwarePermanent, FirstPage, DC_FIRMWARE_PAGES);
     DcAddMemoryDescriptor(1, LoaderStartupPcrPage, FirstPage + DC_FIRMWARE_PAGES, DC_PCR_PAGES);
-    DcAddMemoryDescriptor(2, LoaderSystemCode, ImageFirstPage, ImageEndPage - ImageFirstPage);
-    DcAddMemoryDescriptor(3, LoaderFree, ImageEndPage, EndPage - ImageEndPage);
+    DcAddMemoryDescriptor(2, LoaderMemoryData, StubFirstPage, PayloadFirstPage - StubFirstPage);
+    DcAddMemoryDescriptor(3, LoaderFirmwareTemporary, PayloadFirstPage, PayloadEndPage - PayloadFirstPage);
+    DcAddMemoryDescriptor(4, LoaderFree, PayloadEndPage, KernelFirstPage - PayloadEndPage);
+    DcAddMemoryDescriptor(5, LoaderSystemCode, KernelFirstPage, KernelEndPage - KernelFirstPage);
+    DcAddMemoryDescriptor(6, LoaderNlsData, NlsFirstPage, HiveFirstPage - NlsFirstPage);
+    DcAddMemoryDescriptor(7, LoaderRegistryData, HiveFirstPage, HiveEndPage - HiveFirstPage);
+    DcAddMemoryDescriptor(8, LoaderFree, HiveEndPage, EndPage - HiveEndPage);
+}
+
+static
+PIMAGE_NT_HEADERS
+DcImageNtHeaders(
+    _In_ PVOID Image)
+{
+    PIMAGE_DOS_HEADER DosHeader = Image;
+    PIMAGE_NT_HEADERS NtHeaders;
+
+    if (DosHeader->e_magic != IMAGE_DOS_SIGNATURE)
+        return NULL;
+
+    NtHeaders = (PIMAGE_NT_HEADERS)((PUCHAR)Image + DosHeader->e_lfanew);
+    if (NtHeaders->Signature != IMAGE_NT_SIGNATURE)
+        return NULL;
+
+    return NtHeaders;
+}
+
+/* Runs from uncached P2: the instruction cache cannot be invalidated by code
+   it holds */
+__attribute__((noinline))
+static
+VOID
+DcInvalidateIcacheUncached(VOID)
+{
+    *(volatile ULONG *)SH4_REG_CCR |= SH4_CCR_ICI;
+
+    /* At least 8 instructions before going back to P1 */
+    __asm__ __volatile__("nop; nop; nop; nop; nop; nop; nop; nop");
+}
+
+/* Write the loaded code to memory and drop stale instructions */
+static
+VOID
+DcSyncInstructionCache(
+    _In_ PVOID Start,
+    _In_ ULONG Size)
+{
+    ULONG_PTR Line = (ULONG_PTR)Start & ~(SH4_CACHE_LINE_SIZE - 1);
+    ULONG_PTR End = (ULONG_PTR)Start + Size;
+
+    for (; Line < End; Line += SH4_CACHE_LINE_SIZE)
+        __asm__ __volatile__("ocbwb @%0" : : "r"(Line) : "memory");
+
+    ((VOID (*)(VOID))SH4_P2((ULONG_PTR)DcInvalidateIcacheUncached))();
+}
+
+/*
+ * Load ntoskrnl.exe at its image base. The image is linked there, so its
+ * base relocations are not needed.
+ */
+static
+VOID
+DcLoadKernelImage(VOID)
+{
+    PUCHAR File = DcKernelImage;
+    PIMAGE_NT_HEADERS NtHeaders = DcImageNtHeaders(File);
+    PIMAGE_SECTION_HEADER Section;
+    PUCHAR Base;
+    ULONG Size, Length, i;
+
+    if (!NtHeaders)
+        DcFatal("ntoskrnl.exe is not a PE image");
+    if ((NtHeaders->FileHeader.Machine != IMAGE_FILE_MACHINE_SH3) &&
+        (NtHeaders->FileHeader.Machine != IMAGE_FILE_MACHINE_SH4))
+        DcFatal("ntoskrnl.exe is not an SH image");
+
+    Base = (PUCHAR)NtHeaders->OptionalHeader.ImageBase;
+    Size = NtHeaders->OptionalHeader.SizeOfImage;
+    if ((Base < DcPayloadEnd) ||
+        (Base + Size > (PUCHAR)SH4_P1(DC_RAM_PHYS_BASE + DcLoaderBlock.u.Sh4.PhysicalMemorySize)))
+        DcFatal("ntoskrnl.exe image base overlaps the boot stub");
+
+    DcPrintf("Loading ntoskrnl.exe at %p (%u KB)...\n", Base, Size / 1024);
+
+    /* Headers, then each section; uninitialized data stays zero */
+    memset(Base, 0, Size);
+    memcpy(Base, File, NtHeaders->OptionalHeader.SizeOfHeaders);
+    Section = IMAGE_FIRST_SECTION(NtHeaders);
+    for (i = 0; i < NtHeaders->FileHeader.NumberOfSections; i++, Section++)
+    {
+        Length = Section->SizeOfRawData;
+        if (Section->Misc.VirtualSize && (Length > Section->Misc.VirtualSize))
+            Length = Section->Misc.VirtualSize;
+        if (Section->VirtualAddress + Length > Size)
+            DcFatal("ntoskrnl.exe has a section outside its image");
+        if (Length)
+            memcpy(Base + Section->VirtualAddress, File + Section->PointerToRawData, Length);
+    }
+
+    DcSyncInstructionCache(Base, Size);
+
+    DcKernelBase = Base;
+    DcKernelSize = Size;
+    DcKernelEntryPoint = (PDC_KERNEL_ENTRY)(Base + NtHeaders->OptionalHeader.AddressOfEntryPoint);
+}
+
+/* Copy a carried file to page-aligned memory, return the next free page */
+static
+PUCHAR
+DcCopyFile(
+    _In_ PUCHAR Destination,
+    _In_ PUCHAR Start,
+    _In_ PUCHAR End,
+    _Out_ PVOID *Copy)
+{
+    ULONG Size = (ULONG)(End - Start);
+
+    memcpy(Destination, Start, Size);
+    *Copy = Destination;
+    return Destination + ROUND_TO_PAGES(Size);
+}
+
+/*
+ * The NLS tables go right after the kernel image in one LoaderNlsData
+ * block (as with NTLDR: ANSI, OEM and case tables, each page-aligned), the
+ * SYSTEM hive after them.
+ */
+static
+VOID
+DcLoadBootData(VOID)
+{
+    PUCHAR Next = DcKernelBase + ROUND_TO_PAGES(DcKernelSize);
+    PVOID Hive;
+
+    DcNlsBase = Next;
+    Next = DcCopyFile(Next, DcNlsAnsi, DcNlsAnsiEnd, &DcNlsData.AnsiCodePageData);
+    Next = DcCopyFile(Next, DcNlsOem, DcNlsOemEnd, &DcNlsData.OemCodePageData);
+    Next = DcCopyFile(Next, DcNlsCase, DcNlsCaseEnd, &DcNlsData.UnicodeCodePageData);
+    DcNlsSize = (ULONG)(Next - DcNlsBase);
+
+    DcHiveBase = Next;
+    DcHiveSize = (ULONG)(DcSystemHiveEnd - DcSystemHive);
+    Next = DcCopyFile(Next, DcSystemHive, DcSystemHiveEnd, &Hive);
+
+    if (Next > (PUCHAR)SH4_P1(DC_RAM_PHYS_BASE + DcLoaderBlock.u.Sh4.PhysicalMemorySize))
+        DcFatal("not enough memory for the boot data");
+
+    DcPrintf("NLS tables: %u KB, SYSTEM hive: %u KB\n", DcNlsSize / 1024, DcHiveSize / 1024);
+
+    DcLoaderBlock.NlsData = &DcNlsData;
+    DcLoaderBlock.RegistryBase = DcHiveBase;
+    DcLoaderBlock.RegistryLength = DcHiveSize;
+}
+
+static
+VOID
+DcInitUnicodeString(
+    _Out_ PUNICODE_STRING String,
+    _In_ PWSTR Buffer,
+    _In_ ULONG Size)
+{
+    String->Buffer = Buffer;
+    String->MaximumLength = (USHORT)Size;
+    String->Length = (USHORT)(Size - sizeof(WCHAR));
+}
+
+/* List an image in the loaded module list */
+static
+VOID
+DcAddLoadedModule(
+    _Out_ PLDR_DATA_TABLE_ENTRY Entry,
+    _In_ PWSTR FullName,
+    _In_ ULONG FullNameSize,
+    _In_ PWSTR BaseName,
+    _In_ ULONG BaseNameSize,
+    _In_ ULONG Flags)
+{
+    PIMAGE_NT_HEADERS NtHeaders = DcImageNtHeaders(DcKernelBase);
+
+    Entry->DllBase = DcKernelBase;
+    Entry->EntryPoint = (PVOID)DcKernelEntryPoint;
+    Entry->SizeOfImage = DcKernelSize;
+    Entry->CheckSum = NtHeaders->OptionalHeader.CheckSum;
+    Entry->Flags = Flags;
+    Entry->LoadCount = 1;
+    DcInitUnicodeString(&Entry->FullDllName, FullName, FullNameSize);
+    DcInitUnicodeString(&Entry->BaseDllName, BaseName, BaseNameSize);
+    InsertTailList(&DcLoaderBlock.LoadOrderListHead, &Entry->InLoadOrderLinks);
 }
 
 /*
@@ -188,6 +438,19 @@ void DcLdrStartKernel(const DC_VIDEO_MODE *Mode, uint32_t MemorySize, uint32_t B
     InitializeListHead(&LoaderBlock->LoadOrderListHead);
     InitializeListHead(&LoaderBlock->MemoryDescriptorListHead);
     InitializeListHead(&LoaderBlock->BootDriverListHead);
+    LoaderBlock->u.Sh4.PhysicalMemorySize = MemorySize;
+
+    /* The kernel image holds the HAL as well (one image for now) */
+    DcLoadKernelImage();
+    DcAddLoadedModule(&DcKernelEntry,
+                      DcKernelFullName, sizeof(DcKernelFullName),
+                      DcKernelBaseName, sizeof(DcKernelBaseName),
+                      LDRP_ENTRY_PROCESSED);
+    DcAddLoadedModule(&DcHalEntry,
+                      DcHalFullName, sizeof(DcHalFullName),
+                      DcHalBaseName, sizeof(DcHalBaseName),
+                      LDRP_IMAGE_DLL | LDRP_ENTRY_PROCESSED);
+    DcLoadBootData();
 
     DcBuildMemoryMap(MemorySize);
     DcBuildConfigurationTree(Mode);
@@ -218,8 +481,10 @@ void DcLdrStartKernel(const DC_VIDEO_MODE *Mode, uint32_t MemorySize, uint32_t B
     LoaderBlock->u.Sh4.VideoCable = (ULONG)Mode->Cable;
     LoaderBlock->u.Sh4.BootRomVbr = BootRomVbr;
     LoaderBlock->u.Sh4.PageDirectory = DcBuildPageDirectory();
+    LoaderBlock->u.Sh4.EarlyConsolePutChar = (ULONG)(ULONG_PTR)DcConPutChar;
 
-    KiSystemStartup(LoaderBlock);
+    DcPrintf("Starting the kernel at %p\n", DcKernelEntryPoint);
+    DcKernelEntryPoint(LoaderBlock);
 }
 
 /* EOF */

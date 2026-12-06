@@ -43,6 +43,7 @@ find_program(CMAKE_DLLTOOL sh-pe-dlltool PATHS "${SH4_PE_ROOT}/bin" NO_DEFAULT_P
 find_program(CMAKE_RC_COMPILER sh-pe-windres PATHS "${SH4_PE_ROOT}/bin" NO_DEFAULT_PATH)
 find_program(CMAKE_MC_COMPILER sh-pe-windmc PATHS "${SH4_PE_ROOT}/bin" NO_DEFAULT_PATH)
 find_program(SH4_PE_OBJCOPY sh-pe-objcopy PATHS "${SH4_PE_ROOT}/bin" NO_DEFAULT_PATH)
+find_program(SH4_PE_LD sh-pe-ld PATHS "${SH4_PE_ROOT}/bin" NO_DEFAULT_PATH)
 
 # Code generation flags shared by every SH-4 module:
 #  -ml                        little endian (the Dreamcast runs the SH-4 in LE mode)

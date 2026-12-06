@@ -758,6 +758,9 @@ typedef struct _SH4_LOADER_BLOCK
     ULONG BootRomVbr;               // VBR set by the boot ROM
     ULONG PageDirectory;            // Physical address of the initial page
                                     // directory, self-mapped at 0xC0000000
+    ULONG EarlyConsolePutChar;      // VOID (*)(CHAR): the boot stub's
+                                    // framebuffer console, usable until the
+                                    // boot video driver takes the display
 } SH4_LOADER_BLOCK, *PSH4_LOADER_BLOCK;
 
 //

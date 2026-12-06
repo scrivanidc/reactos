@@ -14,6 +14,10 @@
 
 #include <sh4/dreamcast.h>
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 FORCEINLINE
 ULONG
 KeSh4ReadControlRegister(
@@ -92,3 +96,7 @@ VOID
 NTAPI
 KiSh4FlushTlbEntry(
     _In_ PVOID Address);
+
+#ifdef __cplusplus
+} // extern "C"
+#endif

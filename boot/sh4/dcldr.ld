@@ -50,6 +50,16 @@ SECTIONS
         __bss_end = .;
     } > ram
 
+    /* Images carried by the stub (payload.S). Last, so the memory they
+       occupy can be given back once the stub has loaded them. */
+    .payload : ALIGN(4096)
+    {
+        __payload_start = .;
+        KEEP(*(.payload))
+        . = ALIGN(4096);
+        __payload_end = .;
+    } > ram
+
     __image_end = .;
 
     /* Top of the 16 MB of main memory, in P1 */

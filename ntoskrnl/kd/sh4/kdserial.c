@@ -48,13 +48,21 @@ KdPortInitializeEx(
     IN PCPPORT PortInformation,
     IN ULONG ComPortNumber)
 {
-    ULONG BaudRate;
+    ULONG BaudRate, i;
 
     UNREFERENCED_PARAMETER(ComPortNumber);
 
     BaudRate = PortInformation->BaudRate;
     if (BaudRate == 0)
         BaudRate = SCIF_DEFAULT_BAUD_RATE;
+
+    /* Let earlier output (the kernel's early messages) leave the transmit
+       FIFO before it gets reset */
+    for (i = 0; i < 1000000; i++)
+    {
+        if (READ_REGISTER_USHORT((PUSHORT)SH4_REG_SCIF_SCFSR2) & SH4_SCIF_SCFSR2_TEND)
+            break;
+    }
 
     /* 8N1, no flow control, FIFOs reset then enabled (as in the boot stub) */
     WRITE_REGISTER_USHORT((PUSHORT)SH4_REG_SCIF_SCSCR2, 0);
@@ -112,6 +120,26 @@ KdPortGetByteEx(
     return TRUE;
 }
 
+/*
+ * Until the boot video driver owns the display, show the serial output on
+ * the screen as well, through the boot stub's console: early messages and
+ * early bug checks are visible without a serial cable.
+ */
+static
+VOID
+KdpSh4EchoToScreen(
+    IN UCHAR Character)
+{
+    VOID (*EarlyConsolePutChar)(CHAR);
+
+    if (!KeLoaderBlock || InbvIsBootDriverInstalled())
+        return;
+
+    EarlyConsolePutChar = (PVOID)KeLoaderBlock->u.Sh4.EarlyConsolePutChar;
+    if (EarlyConsolePutChar)
+        EarlyConsolePutChar((CHAR)Character);
+}
+
 VOID
 NTAPI
 KdPortPutByteEx(
@@ -119,6 +147,8 @@ KdPortPutByteEx(
     IN UCHAR ByteToSend)
 {
     UNREFERENCED_PARAMETER(PortInformation);
+
+    KdpSh4EchoToScreen(ByteToSend);
 
     while (!(READ_REGISTER_USHORT((PUSHORT)SH4_REG_SCIF_SCFSR2) & SCFSR2_TDFE))
         ;

@@ -147,4 +147,103 @@ KeFlushWriteBuffer(VOID)
        which bypass the cache */
 }
 
+/*
+ * Interrupt sources are enabled by their drivers for now: the INTC
+ * priorities and the Holly interrupt masks get managed here when the
+ * first Dreamcast device drivers arrive.
+ */
+BOOLEAN
+NTAPI
+HalEnableSystemInterrupt(
+    _In_ ULONG Vector,
+    _In_ KIRQL Irql,
+    _In_ KINTERRUPT_MODE InterruptMode)
+{
+    UNREFERENCED_PARAMETER(Vector);
+    UNREFERENCED_PARAMETER(Irql);
+    UNREFERENCED_PARAMETER(InterruptMode);
+    return TRUE;
+}
+
+VOID
+NTAPI
+HalDisableSystemInterrupt(
+    _In_ ULONG Vector,
+    _In_ KIRQL Irql)
+{
+    UNREFERENCED_PARAMETER(Vector);
+    UNREFERENCED_PARAMETER(Irql);
+}
+
+ULONG
+NTAPI
+HalGetBusData(IN BUS_DATA_TYPE BusDataType,
+              IN ULONG BusNumber,
+              IN ULONG SlotNumber,
+              IN PVOID Buffer,
+              IN ULONG Length)
+{
+    return 0;
+}
+
+ULONG
+NTAPI
+HalSetBusData(IN BUS_DATA_TYPE BusDataType,
+              IN ULONG BusNumber,
+              IN ULONG SlotNumber,
+              IN PVOID Buffer,
+              IN ULONG Length)
+{
+    return 0;
+}
+
+NTSTATUS
+NTAPI
+HalAssignSlotResources(IN PUNICODE_STRING RegistryPath,
+                       IN PUNICODE_STRING DriverClassName,
+                       IN PDRIVER_OBJECT DriverObject,
+                       IN PDEVICE_OBJECT DeviceObject,
+                       IN INTERFACE_TYPE BusType,
+                       IN ULONG BusNumber,
+                       IN ULONG SlotNumber,
+                       IN OUT PCM_RESOURCE_LIST *AllocatedResources)
+{
+    /* No slot-based bus */
+    return STATUS_NOT_SUPPORTED;
+}
+
+UCHAR
+FASTCALL
+HalSystemVectorDispatchEntry(IN ULONG Vector,
+                             OUT PKINTERRUPT_ROUTINE **FlatDispatch,
+                             OUT PKINTERRUPT_ROUTINE *NoConnection)
+{
+    /* No x86-style IDT dispatch entries */
+    return 0;
+}
+
+BOOLEAN
+NTAPI
+HalMakeBeep(IN ULONG Frequency)
+{
+    /* The AICA could beep, later */
+    return FALSE;
+}
+
+BOOLEAN
+NTAPI
+HalStartNextProcessor(IN PLOADER_PARAMETER_BLOCK LoaderBlock,
+                      IN PKPROCESSOR_STATE ProcessorState)
+{
+    /* There is no other processor */
+    return FALSE;
+}
+
+VOID
+NTAPI
+HalRequestIpi(KAFFINITY TargetProcessors)
+{
+    /* Uniprocessor: never needed */
+}
+
 /* EOF */

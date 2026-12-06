@@ -21,6 +21,17 @@
 #define NDEBUG
 #include <debug.h>
 
+/*
+ * Bring-up policy: there is no kernel debugger transport for SH-4 yet, so a
+ * kernel-mode breakpoint (failed ASSERT, DbgBreakPoint) is reported with the
+ * caller's address and execution continues after it, instead of ending in
+ * a KMODE_EXCEPTION_NOT_HANDLED bug check.
+ */
+#define KI_SH4_CONTINUE_AFTER_BREAKPOINT 1
+
+/* sdk/lib/rtl/sh4/debug_asm.S: the trapa of DbgBreakPointWithStatus */
+VOID NTAPI RtlpBreakWithStatusInstruction(VOID);
+
 /* SR bits user code may change: T, S, Q, M */
 #define KI_SH4_SR_USER_FLAGS    (SH4_SR_T | SH4_SR_S | SH4_SR_Q | SH4_SR_M)
 
@@ -273,6 +284,33 @@ KiDispatchException(IN PEXCEPTION_RECORD ExceptionRecord,
     /* Handle kernel-mode first, it's simpler */
     if (PreviousMode == KernelMode)
     {
+#if KI_SH4_CONTINUE_AFTER_BREAKPOINT
+        if ((ExceptionRecord->ExceptionCode == STATUS_BREAKPOINT) &&
+            (ExceptionRecord->ExceptionInformation[0] == BREAKPOINT_BREAK))
+        {
+            /* The bug check breaks with DbgBreakPointWithStatus (status in
+               R4) before and after displaying: stay on its screen */
+            if (Context.Fir == (ULONG_PTR)RtlpBreakWithStatusInstruction)
+            {
+                if (Context.R4 == DBG_STATUS_BUGCHECK_SECOND)
+                {
+                    _disable();
+                    for (;;);
+                }
+                if (Context.R4 == DBG_STATUS_BUGCHECK_FIRST)
+                {
+                    Context.Fir += KD_BREAKPOINT_SIZE;
+                    goto Handled;
+                }
+            }
+
+            DbgPrint("*** Breakpoint at %08lx, called from %08lx (R4 %08lx): continuing\n",
+                     Context.Fir, Context.PR, Context.R4);
+            Context.Fir += KD_BREAKPOINT_SIZE;
+            goto Handled;
+        }
+#endif
+
         /* Check if this is a first-chance exception */
         if (FirstChance != FALSE)
         {
