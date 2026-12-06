@@ -102,6 +102,7 @@ PspLookupKernelUserEntryPoints(VOID)
                                           &KeRaiseUserExceptionDispatcher);
     if (!NT_SUCCESS(Status)) return Status;
 
+#if !defined(_M_SH)
     /* Get user-mode SLIST exception functions for page fault rollback race hack */
     Status = PspLookupSystemDllEntryPoint("ExpInterlockedPopEntrySListEnd",
                                           &KeUserPopEntrySListEnd);
@@ -112,6 +113,7 @@ PspLookupKernelUserEntryPoints(VOID)
     Status = PspLookupSystemDllEntryPoint("ExpInterlockedPopEntrySListResume",
                                           &KeUserPopEntrySListResume);
     if (!NT_SUCCESS(Status)) { DPRINT1("this not found\n"); return Status; }
+#endif /* SH-4: the generic C SList pop, which handles the fault with SEH */
 
     /* On x86, there are multiple ways to do a system call, find the right stubs */
 #if defined(_X86_)
