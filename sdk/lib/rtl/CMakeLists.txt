@@ -132,6 +132,16 @@ elseif(ARCH STREQUAL "arm")
         arm/except.c
         byteswap.c
         mem.c)
+elseif(ARCH STREQUAL "sh4")
+    list(APPEND ASM_SOURCE
+        sh4/debug_asm.S
+        sh4/except_asm.S)
+    list(APPEND SOURCE
+        i386/except.c
+        sh4/except.c
+        sh4/thread.c
+        byteswap.c
+        mem.c)
 endif()
 
 add_asm_files(rtl_asm ${ASM_SOURCE})

@@ -1,0 +1,469 @@
+/*
+ * PROJECT:     ReactOS SH-4 (Sega Dreamcast) port
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Exception dispatching and context conversion
+ * COPYRIGHT:   Copyright 2026 ReactOS SH-4 port contributors
+ *
+ * Follows ke/i386/exp.c (frame-based SEH, user-mode dispatch through
+ * KeUserExceptionDispatcher). The KTRAP_FRAME holds every integer
+ * register, so the exception frame is never needed. The FPU state lives in
+ * the registers while its owner (Prcb->FpuThread) runs, and in the thread's
+ * KSH4_FPU_STATE at the top of the kernel stack otherwise.
+ *
+ * User-mode exception dispatcher interface: R15 points to the exception
+ * record, which is followed by the CONTEXT; R4 = ExceptionRecord,
+ * R5 = Context.
+ */
+
+#include <ntoskrnl.h>
+#include "ki_sh4.h"
+
+#define NDEBUG
+#include <debug.h>
+
+/* SR bits user code may change: T, S, Q, M */
+#define KI_SH4_SR_USER_FLAGS    (SH4_SR_T | SH4_SR_S | SH4_SR_Q | SH4_SR_M)
+
+/* fpu.S */
+VOID KiSh4SaveFpuState(_Out_ PKSH4_FPU_STATE State);
+VOID KiSh4LoadFpuState(_In_ PKSH4_FPU_STATE State);
+
+/* FUNCTIONS *****************************************************************/
+
+/* Make the FPU save area of the current thread up to date */
+VOID
+NTAPI
+KiSh4FlushFpuState(
+    _In_ PKTHREAD Thread)
+{
+    PKPRCB Prcb = KeGetCurrentPrcb();
+    BOOLEAN Enable = KeDisableInterrupts();
+
+    if (Prcb->FpuThread == Thread)
+        KiSh4SaveFpuState(KeGetFpuState(Thread));
+
+    KeRestoreInterrupts(Enable);
+}
+
+/* Give up the FPU registers of a thread whose save area was changed: its
+   next FPU instruction reloads the save area */
+static
+VOID
+KiSh4DiscardFpuState(
+    _In_ PKTHREAD Thread)
+{
+    PKPRCB Prcb = KeGetCurrentPrcb();
+    BOOLEAN Enable = KeDisableInterrupts();
+
+    if (Prcb->FpuThread == Thread)
+    {
+        Prcb->FpuThread = NULL;
+        KeGetTrapFrame(Thread)->Ssr |= SH4_SR_FD;
+    }
+
+    KeRestoreInterrupts(Enable);
+}
+
+/*
+ * FPU disabled exception from user mode: hand the FPU registers to the
+ * current thread, saving the state of their previous owner.
+ */
+VOID
+NTAPI
+KiSh4FpuDisabledTrap(
+    _Inout_ PKTRAP_FRAME TrapFrame)
+{
+    PKPRCB Prcb = KeGetCurrentPrcb();
+    PKTHREAD Thread = Prcb->CurrentThread;
+    PKTHREAD Owner = Prcb->FpuThread;
+
+    ASSERT(KiUserTrap(TrapFrame));
+
+    if (Owner != Thread)
+    {
+        if (Owner)
+        {
+            KiSh4SaveFpuState(KeGetFpuState(Owner));
+            KeGetTrapFrame(Owner)->Ssr |= SH4_SR_FD;
+        }
+
+        KiSh4LoadFpuState(KeGetFpuState(Thread));
+        Prcb->FpuThread = Thread;
+    }
+
+    /* Run the instruction again with the FPU enabled */
+    TrapFrame->Ssr &= ~SH4_SR_FD;
+}
+
+VOID
+NTAPI
+KeContextToTrapFrame(IN PCONTEXT Context,
+                     IN OUT PKEXCEPTION_FRAME ExceptionFrame,
+                     IN OUT PKTRAP_FRAME TrapFrame,
+                     IN ULONG ContextFlags,
+                     IN KPROCESSOR_MODE PreviousMode)
+{
+    PKTHREAD Thread = KeGetCurrentThread();
+    PKSH4_FPU_STATE FpuState;
+    BOOLEAN Enable;
+
+    UNREFERENCED_PARAMETER(ExceptionFrame);
+
+    /* Do this at APC_LEVEL like the other architectures */
+    Enable = KeDisableInterrupts();
+
+    if ((ContextFlags & CONTEXT_CONTROL) == CONTEXT_CONTROL)
+    {
+        TrapFrame->Spc = Context->Fir & ~1;
+        TrapFrame->PR = Context->PR;
+        TrapFrame->R14 = Context->R14;
+        TrapFrame->R15 = Context->R15;
+
+        /* Only the condition flags come from the context: the mode, the
+           register bank, the interrupt mask and the FPU enable stay */
+        TrapFrame->Ssr = (TrapFrame->Ssr & ~KI_SH4_SR_USER_FLAGS) |
+                         (Context->Psr & KI_SH4_SR_USER_FLAGS);
+    }
+
+    if ((ContextFlags & CONTEXT_INTEGER) == CONTEXT_INTEGER)
+    {
+        TrapFrame->R0 = Context->R0;
+        TrapFrame->R1 = Context->R1;
+        TrapFrame->R2 = Context->R2;
+        TrapFrame->R3 = Context->R3;
+        TrapFrame->R4 = Context->R4;
+        TrapFrame->R5 = Context->R5;
+        TrapFrame->R6 = Context->R6;
+        TrapFrame->R7 = Context->R7;
+        TrapFrame->R8 = Context->R8;
+        TrapFrame->R9 = Context->R9;
+        TrapFrame->R10 = Context->R10;
+        TrapFrame->R11 = Context->R11;
+        TrapFrame->R12 = Context->R12;
+        TrapFrame->R13 = Context->R13;
+        TrapFrame->MACH = Context->MACH;
+        TrapFrame->MACL = Context->MACL;
+
+        /* GBR is the TEB in user mode; kernel mode keeps the PCR NT_TIB */
+        if (PreviousMode == UserMode)
+            TrapFrame->GBR = Context->GBR;
+    }
+
+    if (((ContextFlags & CONTEXT_FLOATING_POINT) == CONTEXT_FLOATING_POINT) &&
+        (PreviousMode == UserMode))
+    {
+        FpuState = KeGetFpuState(Thread);
+        FpuState->Fpscr = Context->Fpscr;
+        FpuState->Fpul = Context->Fpul;
+        RtlCopyMemory(FpuState->FRegs, Context->FRegs, sizeof(FpuState->FRegs));
+        RtlCopyMemory(FpuState->XFRegs, Context->xFRegs, sizeof(FpuState->XFRegs));
+        KiSh4DiscardFpuState(Thread);
+    }
+
+    /* The user break controller is not supported: ignore debug registers */
+
+    KeRestoreInterrupts(Enable);
+}
+
+VOID
+NTAPI
+KeTrapFrameToContext(IN PKTRAP_FRAME TrapFrame,
+                     IN PKEXCEPTION_FRAME ExceptionFrame,
+                     IN OUT PCONTEXT Context)
+{
+    PKTHREAD Thread = KeGetCurrentThread();
+    PKSH4_FPU_STATE FpuState;
+
+    UNREFERENCED_PARAMETER(ExceptionFrame);
+
+    if ((Context->ContextFlags & CONTEXT_CONTROL) == CONTEXT_CONTROL)
+    {
+        Context->Fir = TrapFrame->Spc;
+        Context->Psr = TrapFrame->Ssr;
+        Context->PR = TrapFrame->PR;
+        Context->R14 = TrapFrame->R14;
+        Context->R15 = TrapFrame->R15;
+    }
+
+    if ((Context->ContextFlags & CONTEXT_INTEGER) == CONTEXT_INTEGER)
+    {
+        Context->R0 = TrapFrame->R0;
+        Context->R1 = TrapFrame->R1;
+        Context->R2 = TrapFrame->R2;
+        Context->R3 = TrapFrame->R3;
+        Context->R4 = TrapFrame->R4;
+        Context->R5 = TrapFrame->R5;
+        Context->R6 = TrapFrame->R6;
+        Context->R7 = TrapFrame->R7;
+        Context->R8 = TrapFrame->R8;
+        Context->R9 = TrapFrame->R9;
+        Context->R10 = TrapFrame->R10;
+        Context->R11 = TrapFrame->R11;
+        Context->R12 = TrapFrame->R12;
+        Context->R13 = TrapFrame->R13;
+        Context->MACH = TrapFrame->MACH;
+        Context->MACL = TrapFrame->MACL;
+        Context->GBR = TrapFrame->GBR;
+    }
+
+    if ((Context->ContextFlags & CONTEXT_FLOATING_POINT) == CONTEXT_FLOATING_POINT)
+    {
+        if (KiUserTrap(TrapFrame))
+        {
+            /* The registers may hold a newer state than the save area */
+            KiSh4FlushFpuState(Thread);
+            FpuState = KeGetFpuState(Thread);
+            Context->Fpscr = FpuState->Fpscr;
+            Context->Fpul = FpuState->Fpul;
+            RtlCopyMemory(Context->FRegs, FpuState->FRegs, sizeof(Context->FRegs));
+            RtlCopyMemory(Context->xFRegs, FpuState->XFRegs, sizeof(Context->xFRegs));
+        }
+        else
+        {
+            /* Kernel mode has no FPU state */
+            Context->Fpscr = KI_SH4_FPSCR_INITIAL;
+            Context->Fpul = 0;
+            RtlZeroMemory(Context->FRegs, sizeof(Context->FRegs));
+            RtlZeroMemory(Context->xFRegs, sizeof(Context->xFRegs));
+        }
+    }
+
+    if ((Context->ContextFlags & CONTEXT_DEBUG_REGISTERS) == CONTEXT_DEBUG_REGISTERS)
+    {
+        Context->BarA = Context->BasrA = Context->BamrA = Context->BbrA = 0;
+        Context->BarB = Context->BasrB = Context->BamrB = Context->BbrB = 0;
+        Context->BdrB = Context->BdmrB = Context->Brcr = 0;
+    }
+}
+
+VOID
+NTAPI
+KiDispatchException(IN PEXCEPTION_RECORD ExceptionRecord,
+                    IN PKEXCEPTION_FRAME ExceptionFrame,
+                    IN PKTRAP_FRAME TrapFrame,
+                    IN KPROCESSOR_MODE PreviousMode,
+                    IN BOOLEAN FirstChance)
+{
+    CONTEXT Context;
+    EXCEPTION_RECORD LocalExceptRecord;
+
+    /* Increase number of Exception Dispatches */
+    KeGetCurrentPrcb()->KeExceptionDispatchCount++;
+
+    /* Set the context flags */
+    Context.ContextFlags = CONTEXT_FULL | CONTEXT_DEBUG_REGISTERS;
+
+    /* Get a Context */
+    KeTrapFrameToContext(TrapFrame, ExceptionFrame, &Context);
+
+    /* Look at our exception code */
+    switch (ExceptionRecord->ExceptionCode)
+    {
+        /* Breakpoint: report the address of the trapa instruction */
+        case STATUS_BREAKPOINT:
+            Context.Fir -= KD_BREAKPOINT_SIZE;
+            break;
+
+        /* Internal exception */
+        case KI_EXCEPTION_ACCESS_VIOLATION:
+            ExceptionRecord->ExceptionCode = STATUS_ACCESS_VIOLATION;
+            break;
+    }
+
+    /* Handle kernel-mode first, it's simpler */
+    if (PreviousMode == KernelMode)
+    {
+        /* Check if this is a first-chance exception */
+        if (FirstChance != FALSE)
+        {
+            /* Break into the debugger for the first time */
+            if (KiDebugRoutine(TrapFrame,
+                               ExceptionFrame,
+                               ExceptionRecord,
+                               &Context,
+                               PreviousMode,
+                               FALSE))
+            {
+                /* Exception was handled */
+                goto Handled;
+            }
+
+            /* If the Debugger couldn't handle it, dispatch the exception */
+            if (RtlDispatchException(ExceptionRecord, &Context)) goto Handled;
+        }
+
+        /* This is a second-chance exception, only for the debugger */
+        if (KiDebugRoutine(TrapFrame,
+                           ExceptionFrame,
+                           ExceptionRecord,
+                           &Context,
+                           PreviousMode,
+                           TRUE))
+        {
+            /* Exception was handled */
+            goto Handled;
+        }
+
+        /* Third strike; you're out */
+        KeBugCheckEx(KMODE_EXCEPTION_NOT_HANDLED,
+                     ExceptionRecord->ExceptionCode,
+                     (ULONG_PTR)ExceptionRecord->ExceptionAddress,
+                     (ULONG_PTR)TrapFrame,
+                     0);
+    }
+    else
+    {
+        /* User mode exception, was it first-chance? */
+        if (FirstChance)
+        {
+            /*
+             * Break into the kernel debugger unless a user mode debugger
+             * is present or user mode exceptions are ignored, except if this
+             * is a debug service which we must always pass to KD
+             */
+            if ((!(PsGetCurrentProcess()->DebugPort) &&
+                 !(KdIgnoreUmExceptions)) ||
+                 (KdIsThisAKdTrap(ExceptionRecord,
+                                  &Context,
+                                  PreviousMode)))
+            {
+                /* Call the kernel debugger */
+                if (KiDebugRoutine(TrapFrame,
+                                   ExceptionFrame,
+                                   ExceptionRecord,
+                                   &Context,
+                                   PreviousMode,
+                                   FALSE))
+                {
+                    /* Exception was handled */
+                    goto Handled;
+                }
+            }
+
+            /* Forward exception to user mode debugger */
+            if (DbgkForwardException(ExceptionRecord, TRUE, FALSE)) return;
+
+            /* Set up the user-stack */
+DispatchToUser:
+            _SEH2_TRY
+            {
+                ULONG Size;
+                ULONG_PTR Stack, NewStack;
+
+                /* Align context size and get stack pointer */
+                Size = (sizeof(CONTEXT) + 7) & ~7;
+                Stack = (Context.R15 & ~7) - Size;
+
+                /* Probe stack and copy Context */
+                ProbeForWrite((PVOID)Stack, Size, sizeof(ULONG));
+                RtlCopyMemory((PVOID)Stack, &Context, sizeof(CONTEXT));
+
+                /* Align exception record size and get stack pointer */
+                Size = (sizeof(EXCEPTION_RECORD) -
+                       (EXCEPTION_MAXIMUM_PARAMETERS -
+                        ExceptionRecord->NumberParameters) *
+                       sizeof(ULONG) + 7) & ~7;
+                NewStack = Stack - Size;
+
+                /* Probe stack and copy exception record */
+                ProbeForWrite((PVOID)NewStack, Size, sizeof(ULONG));
+                RtlCopyMemory((PVOID)NewStack, ExceptionRecord, Size);
+
+                /* Call the user-mode dispatcher with both pointers */
+                TrapFrame->R15 = NewStack;
+                TrapFrame->R4 = NewStack;
+                TrapFrame->R5 = Stack;
+                TrapFrame->Spc = (ULONG)(ULONG_PTR)KeUserExceptionDispatcher;
+
+                /* Dispatch exception to user-mode */
+                _SEH2_YIELD(return);
+            }
+            _SEH2_EXCEPT((RtlCopyMemory(&LocalExceptRecord, _SEH2_GetExceptionInformation()->ExceptionRecord, sizeof(EXCEPTION_RECORD)), EXCEPTION_EXECUTE_HANDLER))
+            {
+                /* Check if we got a stack overflow and raise that instead */
+                if ((NTSTATUS)LocalExceptRecord.ExceptionCode ==
+                    STATUS_STACK_OVERFLOW)
+                {
+                    /* Copy the exception address and record */
+                    LocalExceptRecord.ExceptionAddress =
+                        ExceptionRecord->ExceptionAddress;
+                    RtlCopyMemory(ExceptionRecord,
+                                  (PVOID)&LocalExceptRecord,
+                                  sizeof(EXCEPTION_RECORD));
+
+                    /* Do the exception again */
+                    _SEH2_YIELD(goto DispatchToUser);
+                }
+            }
+            _SEH2_END;
+        }
+
+        /* Try second chance */
+        if (DbgkForwardException(ExceptionRecord, TRUE, TRUE))
+        {
+            /* Handled, get out */
+            return;
+        }
+        else if (DbgkForwardException(ExceptionRecord, FALSE, TRUE))
+        {
+            /* Handled, get out */
+            return;
+        }
+
+        /* 3rd strike, kill the process */
+        DPRINT1("Kill %.16s, ExceptionCode: %lx, ExceptionAddress: %p, P0: %lx, P1: %lx\n",
+                PsGetCurrentProcess()->ImageFileName,
+                ExceptionRecord->ExceptionCode,
+                ExceptionRecord->ExceptionAddress,
+                ExceptionRecord->ExceptionInformation[0],
+                ExceptionRecord->ExceptionInformation[1]);
+
+        ZwTerminateProcess(NtCurrentProcess(), ExceptionRecord->ExceptionCode);
+        KeBugCheckEx(KMODE_EXCEPTION_NOT_HANDLED,
+                     ExceptionRecord->ExceptionCode,
+                     (ULONG_PTR)ExceptionRecord->ExceptionAddress,
+                     (ULONG_PTR)TrapFrame,
+                     0);
+    }
+
+Handled:
+    /* Convert the context back into Trap/Exception Frames */
+    KeContextToTrapFrame(&Context,
+                         ExceptionFrame,
+                         TrapFrame,
+                         Context.ContextFlags,
+                         PreviousMode);
+}
+
+/* Build an exception record for a trap and dispatch it (first chance) */
+VOID
+NTAPI
+KiSh4DispatchException(
+    _In_ PKTRAP_FRAME TrapFrame,
+    _In_ NTSTATUS Code,
+    _In_ ULONG Flags,
+    _In_ ULONG_PTR Address,
+    _In_ ULONG ParameterCount,
+    _In_ ULONG_PTR Parameter1,
+    _In_ ULONG_PTR Parameter2,
+    _In_ ULONG_PTR Parameter3)
+{
+    EXCEPTION_RECORD ExceptionRecord;
+
+    ExceptionRecord.ExceptionCode = Code;
+    ExceptionRecord.ExceptionFlags = Flags;
+    ExceptionRecord.ExceptionRecord = NULL;
+    ExceptionRecord.ExceptionAddress = (PVOID)Address;
+    ExceptionRecord.NumberParameters = ParameterCount;
+    ExceptionRecord.ExceptionInformation[0] = Parameter1;
+    ExceptionRecord.ExceptionInformation[1] = Parameter2;
+    ExceptionRecord.ExceptionInformation[2] = Parameter3;
+
+    KiDispatchException(&ExceptionRecord,
+                        NULL,
+                        TrapFrame,
+                        KiGetPreviousMode(TrapFrame),
+                        TRUE);
+}
+
+/* EOF */

@@ -306,7 +306,10 @@ if(DBG)
     list(APPEND SOURCE ${REACTOS_SOURCE_DIR}/ntoskrnl/se/debug.c)
 endif()
 
-list(APPEND ASM_SOURCE ${REACTOS_SOURCE_DIR}/ntoskrnl/ex/zw.S)
+if(NOT ARCH STREQUAL "sh4")
+    # SH-4 has its own Zw* stubs (ke/sh4/zw.S)
+    list(APPEND ASM_SOURCE ${REACTOS_SOURCE_DIR}/ntoskrnl/ex/zw.S)
+endif()
 
 if(ARCH STREQUAL "i386")
     list(APPEND ASM_SOURCE
@@ -395,6 +398,28 @@ elseif(ARCH STREQUAL "arm")
         ${REACTOS_SOURCE_DIR}/ntoskrnl/mm/ARM3/arm/init.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/ps/arm/psctx.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/rtl/arm/rtlexcpt.c)
+elseif(ARCH STREQUAL "sh4")
+    list(APPEND ASM_SOURCE
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/boot.S
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/cachea.S
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/ctxswitch.S
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/fpu.S
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/trap.S
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/zw.S)
+    list(APPEND SOURCE
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/config/sh4/cmhardwr.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/kd64/sh4/kdsh4.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/cache.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/cpu.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/exp.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/kiinit.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/thrdini.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/trapc.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/usercall.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/mm/ARM3/sh4/init.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/mm/i386/page.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/mm/sh4/procsup.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/ps/i386/psctx.c)
 endif()
 
 if(NOT _WINKD_)
@@ -416,6 +441,8 @@ if(NOT _WINKD_)
         endif()
     elseif(ARCH STREQUAL "arm")
         list(APPEND SOURCE ${REACTOS_SOURCE_DIR}/ntoskrnl/kd/arm/kdserial.c)
+    elseif(ARCH STREQUAL "sh4")
+        list(APPEND SOURCE ${REACTOS_SOURCE_DIR}/ntoskrnl/kd/sh4/kdserial.c)
     endif()
 
     if(KDBG)

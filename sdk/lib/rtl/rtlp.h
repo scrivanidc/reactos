@@ -50,7 +50,7 @@ NTAPI
 RtlpGetStackLimits(PULONG_PTR LowLimit,
                    PULONG_PTR HighLimit);
 
-#ifdef _M_IX86
+#if defined(_M_IX86) || defined(_M_SH) /* frame-based SEH */
 
 PEXCEPTION_REGISTRATION_RECORD
 NTAPI
@@ -82,7 +82,7 @@ RtlCallVectoredContinueHandlers(
     IN PCONTEXT Context
 );
 
-#ifdef _M_IX86
+#if defined(_M_IX86) || defined(_M_SH) /* frame-based SEH */
 typedef struct _DISPATCHER_CONTEXT
 {
     PEXCEPTION_REGISTRATION_RECORD RegistrationPointer;
@@ -176,7 +176,7 @@ RtlpClearInDbgPrint(
 
 /* i386/except.S */
 
-#ifdef _M_IX86
+#if defined(_M_IX86) || defined(_M_SH) /* frame-based SEH */
 EXCEPTION_DISPOSITION
 NTAPI
 RtlpExecuteHandlerForException(PEXCEPTION_RECORD ExceptionRecord,

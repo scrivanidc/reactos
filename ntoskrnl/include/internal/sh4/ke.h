@@ -48,16 +48,16 @@
 // lazily through SR.FD), followed by the user-mode trap frame
 //
 #define KeGetFpuState(Thread) \
-    (PKSH4_FPU_STATE)((ULONG_PTR)((Thread)->InitialStack) - \
-                      sizeof(KSH4_FPU_STATE))
+    ((PKSH4_FPU_STATE)((ULONG_PTR)((Thread)->InitialStack) - \
+                       sizeof(KSH4_FPU_STATE)))
 
 #define KeGetTrapFrame(Thread) \
-    (PKTRAP_FRAME)((ULONG_PTR)KeGetFpuState(Thread) - \
-                   sizeof(KTRAP_FRAME))
+    ((PKTRAP_FRAME)((ULONG_PTR)KeGetFpuState(Thread) - \
+                    sizeof(KTRAP_FRAME)))
 
 #define KeGetExceptionFrame(Thread) \
-    (PKEXCEPTION_FRAME)((ULONG_PTR)KeGetTrapFrame(Thread) - \
-                        sizeof(KEXCEPTION_FRAME))
+    ((PKEXCEPTION_FRAME)((ULONG_PTR)KeGetTrapFrame(Thread) - \
+                         sizeof(KEXCEPTION_FRAME)))
 
 //
 // Macro to get context switches from the PRCB

@@ -54,6 +54,9 @@ HalInitSystem(
         WRITE_REGISTER_ULONG((PULONG)ASIC_IRQ9_A, 0);
         WRITE_REGISTER_ULONG((PULONG)ASIC_IRQ9_B, 0);
         WRITE_REGISTER_ULONG((PULONG)ASIC_IRQ9_C, 0);
+
+        /* Free-running TMU1: performance counter and stall calibration */
+        HalpInitializePerformanceCounter();
     }
     else if (BootPhase == 1)
     {

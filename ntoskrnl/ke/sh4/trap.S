@@ -32,6 +32,9 @@
 #define TF_TEA                      0x1C
 #define TF_TRA                      0x20
 
+/* KIP0PCRADDRESS + FIELD_OFFSET(KIPCR, NtTib) */
+#define PCR_NT_TIB                  0x8C00F01C
+
 /* KIP0PCRADDRESS + FIELD_OFFSET(KIPCR, InitialKernelStack) */
 #define PCR_INITIAL_KERNEL_STACK    0x8C00F104
 
@@ -81,7 +84,8 @@ Vector100Entry:
     /*
      * VBR + 0x400: TLB miss. Fast refill entirely in bank 1 registers
      * (r0-r7), without a trap frame: walk the two-level tables of the page
-     * directory in TTB (P1 addresses, no TLB needed), mark the PTE
+     * directory in TTB (P2 addresses: no TLB needed, and uncached like
+     * every access to the page tables, see mm/ARM3/sh4/init.c), mark the PTE
      * accessed, load it with ldtlb (PTEH already holds the faulting VPN and
      * the ASID) and return. An invalid PDE or PTE takes the general path,
      * where the memory manager resolves the fault.
@@ -103,8 +107,8 @@ Vector100Entry:
     bt      TlbSlowPath             /* Page table not present */
     mov.l   TlbFrameMask, r6
     and     r6, r4
-    mov.l   TlbP1Base, r7
-    or      r7, r4                  /* r4 = page table (P1) */
+    mov.l   TlbP2Base, r7
+    or      r7, r4                  /* r4 = page table (P2) */
     mov     r2, r0
     shlr8   r0
     shlr2   r0                      /* r0 = VA >> 10 */
@@ -148,8 +152,8 @@ TlbTtbAddress:
     .long   SH4_TTB
 TlbFrameMask:
     .long   0x1FFFF000
-TlbP1Base:
-    .long   0x80000000
+TlbP2Base:
+    .long   0xA0000000              /* P2 */
 TlbPtelMask:
     .long   PTEL_HARDWARE_MASK
 TlbPtelAddress:
@@ -244,6 +248,8 @@ KiSh4TrapEntry:
     mov.l   r1, @(TF_MACL, r4)
     stc     gbr, r1
     mov.l   r1, @(TF_GBR, r4)
+    mov.l   PcrNtTib, r1            /* Kernel GBR: the PCR NT_TIB (user GBR */
+    ldc     r1, gbr                 /* is the TEB, restored on exit)       */
     stc     spc, r1
     mov.l   r1, @(TF_SPC, r4)
     mov.l   r0, @(TF_SSR, r4)
@@ -343,6 +349,8 @@ _KiExceptionExit:
     .align  2
 PcrInitialKernelStack:
     .long   PCR_INITIAL_KERNEL_STACK
+PcrNtTib:
+    .long   PCR_NT_TIB
 TeaAddress:
     .long   SH4_TEA
 TraAddress:

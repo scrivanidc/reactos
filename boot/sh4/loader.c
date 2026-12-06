@@ -115,7 +115,7 @@ DcBuildPageDirectory(VOID)
     SelfMap->u.Hard.Valid = 1;
     SelfMap->u.Hard.Write = 1;          /* Kernel read/write, no user access */
     SelfMap->u.Hard.Dirty = 1;
-    SelfMap->u.Hard.Cached = 1;
+    SelfMap->u.Hard.Cached = 0;         /* Page tables are accessed uncached */
     SelfMap->u.Hard.Global = 1;         /* Same in every address space */
     SelfMap->u.Hard.Size0 = 1;          /* 4 KB page */
     SelfMap->u.Hard.PageFrameNumber = Physical >> PAGE_SHIFT;

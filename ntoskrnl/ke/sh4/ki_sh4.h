@@ -7,6 +7,80 @@
 
 #pragma once
 
+/*
+ * Context switch frame, built by KiSwapContext (ctxswitch.S) at the top of
+ * the outgoing thread's stack; Thread->KernelStack points to it while the
+ * thread is switched out. It holds the registers the Renesas ABI preserves
+ * across calls (R8-R14, MACH, MACL) and the return address.
+ */
+typedef struct _KSWITCHFRAME
+{
+    PVOID ExceptionList;
+    ULONG ApcBypassDisable;
+    ULONG R8;
+    ULONG R9;
+    ULONG R10;
+    ULONG R11;
+    ULONG R12;
+    ULONG R13;
+    ULONG R14;
+    ULONG Mach;
+    ULONG Macl;
+    ULONG Pr;
+} KSWITCHFRAME, *PKSWITCHFRAME;
+
+/* Offsets used by ctxswitch.S */
+C_ASSERT(sizeof(KSWITCHFRAME) == 0x30);
+C_ASSERT(FIELD_OFFSET(KSWITCHFRAME, R8) == 0x08);
+C_ASSERT(FIELD_OFFSET(KSWITCHFRAME, Pr) == 0x2C);
+
+/* Arguments of KiThreadStartup, right above its switch frame */
+typedef struct _KSTART_FRAME
+{
+    PKSYSTEM_ROUTINE SystemRoutine;
+    PKSTART_ROUTINE StartRoutine;
+    PVOID StartContext;
+    ULONG UserThread;
+} KSTART_FRAME, *PKSTART_FRAME;
+
+/* Initial stack of a thread that will run in user mode. The trap frame and
+   the FPU save area end at InitialStack, where KeGetTrapFrame and
+   KeGetFpuState expect them. */
+typedef struct _KUINIT_FRAME
+{
+    KSWITCHFRAME CtxSwitchFrame;
+    KSTART_FRAME StartFrame;
+    KTRAP_FRAME TrapFrame;
+    KSH4_FPU_STATE FpuState;
+} KUINIT_FRAME, *PKUINIT_FRAME;
+
+/* Initial stack of a system thread */
+typedef struct _KKINIT_FRAME
+{
+    KSWITCHFRAME CtxSwitchFrame;
+    KSTART_FRAME StartFrame;
+    KSH4_FPU_STATE FpuState;
+} KKINIT_FRAME, *PKKINIT_FRAME;
+
+C_ASSERT((sizeof(KUINIT_FRAME) & 7) == 0);
+C_ASSERT((sizeof(KKINIT_FRAME) & 7) == 0);
+
+/*
+ * Space boot.S leaves free at the top of the boot stack: KeInitializeThread
+ * builds the idle thread's initial frame there while the boot code still
+ * runs on that stack.
+ */
+#define KI_SH4_BOOT_STACK_RESERVE   0x200
+C_ASSERT(sizeof(KUINIT_FRAME) <= KI_SH4_BOOT_STACK_RESERVE);
+
+/* User-mode status register: privileged bits clear, FPU disabled until the
+   thread first uses it (lazy FPU switching), interrupts enabled */
+#define KI_SH4_SR_USER_INITIAL      SH4_SR_FD
+
+/* FPSCR of a new thread: round to nearest, denormals flushed to zero,
+   single precision transfers */
+#define KI_SH4_FPSCR_INITIAL        0x00040000
+
 /* boot.S */
 DECLSPEC_NORETURN
 VOID
@@ -20,6 +94,11 @@ VOID
 NTAPI
 KiInitializeSystem(
     _In_ PLOADER_PARAMETER_BLOCK LoaderBlock);
+
+VOID
+NTAPI
+KiSh4EarlyPrint(
+    _In_z_ PCSTR String);
 
 /* trap.S */
 extern ULONG KiSh4VectorBase[];
@@ -35,47 +114,39 @@ NTAPI
 KiSh4InterruptDispatch(
     _Inout_ PKTRAP_FRAME TrapFrame);
 
-DECLSPEC_NORETURN
+/* ctxswitch.S */
+VOID
+FASTCALL
+KiSwitchThreads(
+    _In_ PKTHREAD OldThread,
+    _In_ PVOID NewKernelStack);
+
+VOID
+FASTCALL
+KiRetireDpcListInDpcStack(
+    _In_ PKPRCB Prcb,
+    _In_ PVOID DpcStack);
+
+/* thrdini.c */
 VOID
 NTAPI
-KiSh4FatalTrap(
+KiThreadStartup(VOID);
+
+/* exp.c */
+VOID
+NTAPI
+KiSh4DispatchException(
     _In_ PKTRAP_FRAME TrapFrame,
-    _In_z_ PCSTR Reason);
+    _In_ NTSTATUS Code,
+    _In_ ULONG Flags,
+    _In_ ULONG_PTR Address,
+    _In_ ULONG ParameterCount,
+    _In_ ULONG_PTR Parameter1,
+    _In_ ULONG_PTR Parameter2,
+    _In_ ULONG_PTR Parameter3);
 
-/*
- * bringup.c: services of the partial kernel image (see the file header),
- * replaced by the generic kernel code as it gets linked in.
- */
-extern BOOLEAN KiSh4VideoReady;
-extern ULONG KiSh4InitialPageWrites;
-extern ULONG KiSh4BreakpointCount;
-
+/* usercall.c */
 VOID
 NTAPI
-KiSh4SerialInitialize(VOID);
-
-VOID
-NTAPI
-KiSh4SerialPutString(
-    _In_z_ PCSTR String);
-
-VOID
-KiSh4Print(
-    _In_ BOOLEAN ToScreen,
-    _In_z_ PCSTR Format,
-    ...);
-
-VOID
-NTAPI
-KiSh4StopScreen(VOID);
-
-DECLSPEC_NORETURN
-VOID
-NTAPI
-KiSh4BringupReport(
-    _In_ PLOADER_PARAMETER_BLOCK LoaderBlock);
-
-DECLSPEC_NORETURN
-VOID
-NTAPI
-KiSh4Halt(VOID);
+KiSh4PrepareUserReturn(
+    _Inout_ PKTRAP_FRAME TrapFrame);

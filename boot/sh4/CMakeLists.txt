@@ -8,9 +8,9 @@
 #   ninja dcldr   -> boot/sh4/dcldr.elf and dcldr.bin
 #   ninja cdi     -> reactosYYYYMMDD_HHMM.cdi in DC_OUTPUT_DIR
 #
-# Phase 1b image: the boot stub, the kernel entry (ntoskrnl/ke/sh4), the HAL
+# Phase 2c image: the boot stub, the kernel (ntoskrnl with ke/sh4), the HAL
 # (hal/halsh4) and the generic framebuffer boot video driver linked together.
-# Loading them as separate PE images comes with FreeLoader in phase 3.
+# Loading them as separate PE images comes with the SH-4 boot loader.
 #
 
 set(SCRAMBLE "$ENV{HOME}/bin/scramble" CACHE FILEPATH "Dreamcast 1ST_READ.BIN scrambler")
@@ -35,35 +35,20 @@ string(REPLACE "CHAR_HEIGHT" "16" FONT_SOURCE "${FONT_SOURCE}")
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/vgafont_data.c"
      "/* Generated from boot/freeldr/freeldr/arch/vgafont.c - do not edit */\n${FONT_SOURCE}")
 
-# Kernel subset
-add_library(sh4_ntos OBJECT
-    ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/boot.S
-    ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/kiinit.c
-    ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/trap.S
-    ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/trapc.c
-    ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/cache.c
-    ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/cachea.S
-    ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/bringup.c
-    ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/config.c)
-target_include_directories(sh4_ntos PRIVATE
-    ${REACTOS_SOURCE_DIR}/ntoskrnl/include
-    ${REACTOS_BINARY_DIR}/ntoskrnl/include
-    ${REACTOS_SOURCE_DIR}/sdk/include/reactos/drivers
-    ${REACTOS_SOURCE_DIR}/sdk/lib/rtl
-    ${REACTOS_SOURCE_DIR}/sdk/lib/cmlib
-    ${REACTOS_SOURCE_DIR}/sdk/lib/drivers/arbiter)
-target_compile_definitions(sh4_ntos PRIVATE _NTOSKRNL_ _NTSYSTEM_ NTDDI_VERSION=0x05020400)
-target_compile_options(sh4_ntos PRIVATE ${SH4_IMAGE_OPTIONS})
-add_dependencies(sh4_ntos xdk psdk bugcodes)
-
-# HAL subset
+# HAL
 add_library(sh4_hal OBJECT
     ${REACTOS_SOURCE_DIR}/hal/halsh4/generic/halinit.c
     ${REACTOS_SOURCE_DIR}/hal/halsh4/generic/bus.c
     ${REACTOS_SOURCE_DIR}/hal/halsh4/generic/display.c
     ${REACTOS_SOURCE_DIR}/hal/halsh4/generic/irql.c
+    ${REACTOS_SOURCE_DIR}/hal/halsh4/generic/misc.c
+    ${REACTOS_SOURCE_DIR}/hal/halsh4/generic/rtc.c
+    ${REACTOS_SOURCE_DIR}/hal/halsh4/generic/spinlock.c
+    ${REACTOS_SOURCE_DIR}/hal/halsh4/generic/system.c
     ${REACTOS_SOURCE_DIR}/hal/halsh4/generic/timer.c)
-target_include_directories(sh4_hal PRIVATE ${REACTOS_SOURCE_DIR}/hal/halsh4/include)
+target_include_directories(sh4_hal PRIVATE
+    ${REACTOS_SOURCE_DIR}/hal/halsh4/include
+    ${REACTOS_SOURCE_DIR}/ntoskrnl/include)
 target_compile_definitions(sh4_hal PRIVATE _NTHALDLL_ _NTHAL_)
 target_compile_options(sh4_hal PRIVATE ${SH4_IMAGE_OPTIONS})
 add_dependencies(sh4_hal xdk psdk bugcodes)
@@ -89,7 +74,7 @@ add_executable(dcldr
     rtl.c
     loader.c
     "${CMAKE_CURRENT_BINARY_DIR}/vgafont_data.c"
-    $<TARGET_OBJECTS:sh4_ntos>
+    $<TARGET_OBJECTS:sh4_ntos_full>
     $<TARGET_OBJECTS:sh4_hal>
     $<TARGET_OBJECTS:sh4_bootvid>)
 add_dependencies(dcldr xdk psdk bugcodes)
@@ -113,7 +98,9 @@ target_link_options(dcldr PRIVATE
 
 set_property(TARGET dcldr APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/dcldr.ld")
 
-target_link_libraries(dcldr PRIVATE gcc)
+target_link_libraries(dcldr PRIVATE
+    -Wl,--start-group rtl rtl_vista libcntpr cmlib cportlib arbiter csq
+    ntoskrnl_vista ioevent ntlsalib poguid wdmguid sdbread_km setjmp gcc -Wl,--end-group)
 
 add_custom_command(TARGET dcldr POST_BUILD
     COMMAND "${CMAKE_OBJCOPY}" -O binary "$<TARGET_FILE:dcldr>" "${CMAKE_CURRENT_BINARY_DIR}/dcldr.bin"
@@ -130,5 +117,5 @@ add_custom_target(cdi
     USES_TERMINAL
     COMMENT "Building the self-boot CDI")
 
-# Generic kernel sources (phase 2c)
+# The kernel: generic ntoskrnl sources and ke/sh4
 add_subdirectory(ntos)

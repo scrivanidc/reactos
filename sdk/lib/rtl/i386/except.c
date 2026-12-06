@@ -225,12 +225,24 @@ RtlDispatchException(IN PEXCEPTION_RECORD ExceptionRecord,
 /*
  * @implemented
  */
+#ifdef _M_SH
+/* SH-4: _RtlUnwind (sh4/except_asm.S) captures the context of the return to
+   its caller and passes it here; ZwContinue with it leaves RtlUnwind. */
+VOID
+NTAPI
+RtlpUnwindWithContext(IN PVOID TargetFrame OPTIONAL,
+                      IN PVOID TargetIp OPTIONAL,
+                      IN PEXCEPTION_RECORD ExceptionRecord OPTIONAL,
+                      IN PVOID ReturnValue,
+                      IN PCONTEXT Context)
+#else
 VOID
 NTAPI
 RtlUnwind(IN PVOID TargetFrame OPTIONAL,
           IN PVOID TargetIp OPTIONAL,
           IN PEXCEPTION_RECORD ExceptionRecord OPTIONAL,
           IN PVOID ReturnValue)
+#endif
 {
     PEXCEPTION_REGISTRATION_RECORD RegistrationFrame, OldFrame;
     DISPATCHER_CONTEXT DispatcherContext;
@@ -238,8 +250,10 @@ RtlUnwind(IN PVOID TargetFrame OPTIONAL,
     EXCEPTION_DISPOSITION Disposition;
     ULONG_PTR StackLow, StackHigh;
     ULONG_PTR RegistrationFrameEnd;
+#ifndef _M_SH
     CONTEXT LocalContext;
     PCONTEXT Context;
+#endif
 
     /* Get the current stack limits */
     RtlpGetStackLimits(&StackLow, &StackHigh);
@@ -254,7 +268,11 @@ RtlUnwind(IN PVOID TargetFrame OPTIONAL,
         ExceptionRecord3.ExceptionFlags = 0;
         ExceptionRecord3.ExceptionCode = STATUS_UNWIND;
         ExceptionRecord3.ExceptionRecord = NULL;
+#ifdef _M_SH
+        ExceptionRecord3.ExceptionAddress = (PVOID)Context->Fir;
+#else
         ExceptionRecord3.ExceptionAddress = _ReturnAddress();
+#endif
         ExceptionRecord3.NumberParameters = 0;
     }
 
@@ -271,6 +289,10 @@ RtlUnwind(IN PVOID TargetFrame OPTIONAL,
                                             EXCEPTION_EXIT_UNWIND);
     }
 
+#ifdef _M_SH
+    /* Set the new value for R0 (the context is already captured) */
+    Context->R0 = (ULONG)ReturnValue;
+#else
     /* Now capture the context */
     Context = &LocalContext;
     LocalContext.ContextFlags = CONTEXT_INTEGER |
@@ -286,6 +308,7 @@ RtlUnwind(IN PVOID TargetFrame OPTIONAL,
 
     /* Set the new value for EAX */
     Context->Eax = (ULONG)ReturnValue;
+#endif
 
     /* Get the current frame */
     RegistrationFrame = RtlpGetExceptionList();

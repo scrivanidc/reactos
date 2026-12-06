@@ -8,6 +8,10 @@
 /* INCLUDES ******************************************************************/
 
 #include <ntoskrnl.h>
+#ifdef _M_SH
+/* No library provides the DEVPKEY_* constants for SH-4: define them here */
+#include <initguid.h>
+#endif
 #include <devpkey.h>
 
 #define NDEBUG

@@ -228,6 +228,12 @@ static VOID
     DbgPrint("R4: %lx   R5: %lx   R6: %lx    R7: %lx\n", pc->R4, pc->R5, pc->R6, pc->R7);
     DbgPrint("R8: %lx   R9: %lx  R10: %lx   R11: %lx\n", pc->R8, pc->R9, pc->R10, pc->R11);
     DbgPrint("R12: %lx\n", pc->R12);
+#elif defined(_M_SH)
+    DbgPrint("Fir: %lx   PR: %lx   R15: %lx   Psr: %lx\n", pc->Fir, pc->PR, pc->R15, pc->Psr);
+    DbgPrint("R0: %lx   R1: %lx   R2: %lx    R3: %lx\n", pc->R0, pc->R1, pc->R2, pc->R3);
+    DbgPrint("R4: %lx   R5: %lx   R6: %lx    R7: %lx\n", pc->R4, pc->R5, pc->R6, pc->R7);
+    DbgPrint("R8: %lx   R9: %lx  R10: %lx   R11: %lx\n", pc->R8, pc->R9, pc->R10, pc->R11);
+    DbgPrint("R12: %lx  R13: %lx  R14: %lx   GBR: %lx\n", pc->R12, pc->R13, pc->R14, pc->GBR);
 #else
 #pragma message ("Unknown architecture")
 #endif

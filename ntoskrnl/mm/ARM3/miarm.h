@@ -172,6 +172,7 @@ C_ASSERT(SYSTEM_PD_SIZE == PAGE_SIZE);
 #define PTE_VALID               0x100
 #define PTE_ACCESSED            0x200
 #define PTE_DIRTY               0x4
+#define PTE_GLOBAL              0x2     // PTEL.SH: shared by every ASID
 
 //
 // Cache flags
@@ -1009,6 +1010,10 @@ MI_WRITE_VALID_PTE(IN PMMPTE PointerPte,
     ASSERT(!MI_IS_PAGE_TABLE_ADDRESS(MiPteToAddress(PointerPte)) ||
            (TempPte.u.Hard.NoExecute == 0));
 #endif
+#ifdef _M_SH
+    /* Keep the virtually indexed cache coherent (mm/ARM3/sh4/init.c) */
+    MiSh4PrepareValidPte(PointerPte, &TempPte);
+#endif
     *PointerPte = TempPte;
 }
 
@@ -1024,6 +1029,9 @@ MI_UPDATE_VALID_PTE(IN PMMPTE PointerPte,
     ASSERT(PointerPte->u.Hard.Valid == 1);
     ASSERT(TempPte.u.Hard.Valid == 1);
     ASSERT(PointerPte->u.Hard.PageFrameNumber == TempPte.u.Hard.PageFrameNumber);
+#ifdef _M_SH
+    MiSh4PrepareValidPte(PointerPte, &TempPte);
+#endif
     *PointerPte = TempPte;
 }
 
@@ -1066,6 +1074,9 @@ MI_WRITE_VALID_PDE(IN PMMPDE PointerPde,
     ASSERT(PointerPde->u.Hard.NoExecute == 0);
 #endif
     ASSERT(TempPde.u.Hard.Valid == 1);
+#ifdef _M_SH
+    MiSh4PrepareValidPte(PointerPde, &TempPde);
+#endif
     *PointerPde = TempPde;
 }
 

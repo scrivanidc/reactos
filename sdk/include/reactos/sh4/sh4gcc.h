@@ -32,6 +32,10 @@
 
 #define __declspec(x) __attribute__((x))
 
+/* __declspec(selectany) definitions (DEFINE_GUID...) may appear in several
+   objects; ELF has no COMDAT selection, weak definitions behave the same */
+#define selectany weak
+
 /* __int8 ... __int64 come from _mingw.h (with 8-byte aligned __int64) */
 
 #endif /* !__ASSEMBLER__ */

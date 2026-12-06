@@ -1,13 +1,13 @@
 /*
  * PROJECT:     ReactOS SH-4 (Sega Dreamcast) port
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Exception and interrupt dispatching
+ * PURPOSE:     Exception, interrupt and system service dispatching
  * COPYRIGHT:   Copyright 2026 ReactOS SH-4 port contributors
  *
  * trap.S builds a KTRAP_FRAME and calls KiSh4ExceptionDispatch or
- * KiSh4InterruptDispatch with interrupts masked. Exceptions the kernel
- * cannot handle yet (there is no KiDispatchException before the rest of
- * Ke/Rtl is ported) stop the system with a description of the trap.
+ * KiSh4InterruptDispatch with interrupts masked (SR.IMASK = 15). The
+ * handlers here let interrupts in again where the interrupted code had
+ * them, like the i386 trap handlers.
  */
 
 #include <ntoskrnl.h>
@@ -30,11 +30,10 @@ C_ASSERT(FIELD_OFFSET(KTRAP_FRAME, Ssr) == 0x54);
 C_ASSERT(FIELD_OFFSET(KTRAP_FRAME, EventCode) == 0x58);
 C_ASSERT(FIELD_OFFSET(KTRAP_FRAME, FaultAddress) == 0x5C);
 C_ASSERT(FIELD_OFFSET(KTRAP_FRAME, TrapaCode) == 0x60);
+C_ASSERT(KIP0PCRADDRESS + FIELD_OFFSET(KIPCR, NtTib) == 0x8C00F01C);
 C_ASSERT(KIP0PCRADDRESS + FIELD_OFFSET(KIPCR, InitialKernelStack) == 0x8C00F104);
 C_ASSERT(KIP0PCRADDRESS + FIELD_OFFSET(KIPCR, PrcbData.KeFirstLevelTbFills) == 0x8C00F664);
 C_ASSERT((SH4_PTEL_HARDWARE_MASK & ~0x90) == 0x1FFFF16F);
-
-ULONG KiSh4InitialPageWrites;
 
 /* EXPEVT codes */
 #define SH4_EXC_TLB_MISS_READ       0x040
@@ -52,90 +51,60 @@ ULONG KiSh4InitialPageWrites;
 #define SH4_EXC_FPU_DISABLED        0x800
 #define SH4_EXC_FPU_DISABLED_SLOT   0x820
 
-static
-PCSTR
-KiSh4ExceptionName(
-    _In_ ULONG EventCode)
-{
-    switch (EventCode)
-    {
-        case SH4_EXC_TLB_MISS_READ:      return "TLB miss (read)";
-        case SH4_EXC_TLB_MISS_WRITE:     return "TLB miss (write)";
-        case SH4_EXC_INITIAL_PAGE_WRITE: return "initial page write";
-        case SH4_EXC_TLB_PROT_READ:      return "TLB protection violation (read)";
-        case SH4_EXC_TLB_PROT_WRITE:     return "TLB protection violation (write)";
-        case SH4_EXC_ADDRESS_READ:       return "address error (read)";
-        case SH4_EXC_ADDRESS_WRITE:      return "address error (write)";
-        case SH4_EXC_FPU:                return "FPU exception";
-        case SH4_EXC_TRAPA:              return "unexpected trapa";
-        case SH4_EXC_ILLEGAL:            return "illegal instruction";
-        case SH4_EXC_ILLEGAL_SLOT:       return "illegal slot instruction";
-        case SH4_EXC_USER_BREAK:         return "user break";
-        case SH4_EXC_FPU_DISABLED:       return "FPU used while disabled";
-        case SH4_EXC_FPU_DISABLED_SLOT:  return "FPU used while disabled (slot)";
-        default:                         return "unknown exception";
-    }
-}
+/* x86-style fault codes understood by MmAccessFault (see sh4/mm.h) */
+#define KI_FAULT_PRESENT            0x01
+#define KI_FAULT_WRITE              0x02
+#define KI_FAULT_INSTRUCTION        0x10
 
-static
-ULONG
-KiSh4BugCheckCode(
-    _In_ PKTRAP_FRAME TrapFrame,
-    _Out_ PCSTR *Name)
-{
-    switch (TrapFrame->EventCode)
-    {
-        case SH4_EXC_TLB_MISS_READ:
-        case SH4_EXC_TLB_MISS_WRITE:
-        case SH4_EXC_TLB_PROT_READ:
-        case SH4_EXC_TLB_PROT_WRITE:
-        case SH4_EXC_INITIAL_PAGE_WRITE:
-            *Name = "PAGE_FAULT_IN_NONPAGED_AREA";
-            return PAGE_FAULT_IN_NONPAGED_AREA;
+/* FPSCR cause bits */
+#define SH4_FPSCR_CAUSE_INEXACT     0x01000
+#define SH4_FPSCR_CAUSE_UNDERFLOW   0x02000
+#define SH4_FPSCR_CAUSE_OVERFLOW    0x04000
+#define SH4_FPSCR_CAUSE_DIVZERO     0x08000
+#define SH4_FPSCR_CAUSE_INVALID     0x10000
+#define SH4_FPSCR_CAUSE_ERROR       0x20000
 
-        default:
-            *Name = "KMODE_EXCEPTION_NOT_HANDLED";
-            return KMODE_EXCEPTION_NOT_HANDLED;
-    }
-}
+/* ps/win32.c */
+NTSTATUS NTAPI PsConvertToGuiThread(VOID);
 
-/*
- * Stop screen for traps nothing can handle yet. Mirrors the layout of the
- * NT blue screen; KeBugCheckEx replaces it once the kernel is complete.
- */
-DECLSPEC_NORETURN
+/* exp.c */
+VOID NTAPI KiSh4FpuDisabledTrap(_Inout_ PKTRAP_FRAME TrapFrame);
+VOID NTAPI KiSh4FlushFpuState(_In_ PKTHREAD Thread);
+
+/* Maximum number of system service arguments (NtAccessCheck... take 17) */
+#define KI_SH4_MAXIMUM_SERVICE_ARGUMENTS 20
+
+typedef NTSTATUS
+(NTAPI *PKI_SH4_SYSTEM_SERVICE)(
+    ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG,
+    ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, ULONG);
+
+/* HELPERS *******************************************************************/
+
+/* Let interrupts in again if the interrupted code had them enabled */
+FORCEINLINE
 VOID
-NTAPI
+KiSh4EnableInterruptsFromTrap(
+    _In_ PKTRAP_FRAME TrapFrame)
+{
+    if (KeGetTrapFrameInterruptState(TrapFrame))
+        _enable();
+}
+
+/* Traps the system cannot survive */
+DECLSPEC_NORETURN
+static
+VOID
 KiSh4FatalTrap(
     _In_ PKTRAP_FRAME TrapFrame,
-    _In_z_ PCSTR Reason)
+    _In_ ULONG BugCheckCode)
 {
-    PCSTR CodeName;
-    ULONG Code = KiSh4BugCheckCode(TrapFrame, &CodeName);
-    ULONG i;
-
-    KiSh4StopScreen();
-
-    KiSh4Print(TRUE, "*** STOP: 0x%08lX (0x%08lX, 0x%08lX, 0x%08lX, 0x%08lX)\r\n",
-               Code, TrapFrame->EventCode, TrapFrame->Spc,
-               TrapFrame->FaultAddress, TrapFrame->Ssr);
-    KiSh4Print(TRUE, "%s\r\n\r\n", CodeName);
-    KiSh4Print(TRUE, "%s: %s at PC %08lX\r\n\r\n",
-               Reason, KiSh4ExceptionName(TrapFrame->EventCode), TrapFrame->Spc);
-
-    for (i = 0; i < 16; i += 4)
-    {
-        PULONG R = &TrapFrame->R0 + i;
-        KiSh4Print(TRUE, "R%-2lu %08lX  R%-2lu %08lX  R%-2lu %08lX  R%-2lu %08lX\r\n",
-                   i, R[0], i + 1, R[1], i + 2, R[2], i + 3, R[3]);
-    }
-    KiSh4Print(TRUE, "PR  %08lX  SR  %08lX  GBR %08lX  TEA %08lX\r\n",
-               TrapFrame->PR, TrapFrame->Ssr, TrapFrame->GBR, TrapFrame->FaultAddress);
-    KiSh4Print(TRUE, "EVT %08lX  IRQL %lu\r\n\r\n",
-               TrapFrame->EventCode, (ULONG)KeGetCurrentIrql());
-    KiSh4Print(TRUE, "System halted.");
-
-    KiSh4Halt();
+    KeBugCheckWithTf(BugCheckCode,
+                     TrapFrame->EventCode,
+                     TrapFrame->Spc,
+                     TrapFrame->FaultAddress,
+                     TrapFrame->Ssr,
+                     TrapFrame);
 }
 
 /*
@@ -155,10 +124,18 @@ KiSh4CompareExchange64(
     /* The destination must be naturally aligned, and user code may only
        pass user addresses */
     if (((ULONG_PTR)Destination & 7) ||
-        ((KiGetPreviousMode(TrapFrame) == UserMode) &&
-         ((ULONG_PTR)Destination >= (ULONG_PTR)MI_USER_PROBE_ADDRESS)))
+        (KiUserTrap(TrapFrame) &&
+         ((ULONG_PTR)Destination >= (ULONG_PTR)MmUserProbeAddress)))
     {
-        KiSh4FatalTrap(TrapFrame, "Invalid 64-bit compare-exchange target");
+        KiSh4DispatchException(TrapFrame,
+                               STATUS_ACCESS_VIOLATION,
+                               0,
+                               TrapFrame->Spc - 2,
+                               2,
+                               1,
+                               (ULONG_PTR)Destination,
+                               0);
+        return;
     }
 
     Low = Destination[0];
@@ -173,7 +150,8 @@ KiSh4CompareExchange64(
     TrapFrame->R1 = High;
 }
 
-/* PTE mapping an address in the current page directory (P1 walk), or NULL */
+/* PTE mapping an address in the current page directory (uncached P2 walk,
+   like the TLB-miss handler), or NULL */
 static
 PMMPTE
 KiSh4LookupPte(
@@ -186,7 +164,7 @@ KiSh4LookupPte(
     if (!Pde->u.Hard.Valid)
         return NULL;
 
-    PageTable = (PMMPTE)SH4_P1((ULONG_PTR)Pde->u.Hard.PageFrameNumber << PAGE_SHIFT);
+    PageTable = (PMMPTE)SH4_P2((ULONG_PTR)Pde->u.Hard.PageFrameNumber << PAGE_SHIFT);
     return &PageTable[(Address >> PTI_SHIFT) & (PTE_PER_PAGE - 1)];
 }
 
@@ -205,55 +183,422 @@ KiSh4HandleInitialPageWrite(
     if (!Pte || !Pte->u.Hard.Valid || !Pte->u.Hard.Write)
         return FALSE;
 
+    /* User code may only dirty user pages */
+    if (KiUserTrap(TrapFrame) && !Pte->u.Hard.Owner)
+        return FALSE;
+
     Pte->u.Hard.Dirty = 1;
     KiSh4FlushTlbEntry((PVOID)TrapFrame->FaultAddress);
-    KiSh4InitialPageWrites++;
     return TRUE;
 }
+
+/* TLB miss, protection violation or initial page write */
+static
+VOID
+KiSh4PageFault(
+    _Inout_ PKTRAP_FRAME TrapFrame)
+{
+    ULONG_PTR Address = TrapFrame->FaultAddress;
+    ULONG FaultCode = 0;
+    NTSTATUS Status;
+
+    switch (TrapFrame->EventCode)
+    {
+        case SH4_EXC_TLB_MISS_WRITE:
+            FaultCode = KI_FAULT_WRITE;
+            break;
+
+        case SH4_EXC_TLB_PROT_READ:
+            FaultCode = KI_FAULT_PRESENT;
+            break;
+
+        case SH4_EXC_TLB_PROT_WRITE:
+        case SH4_EXC_INITIAL_PAGE_WRITE:
+            FaultCode = KI_FAULT_PRESENT | KI_FAULT_WRITE;
+            break;
+    }
+
+    /* An instruction TLB miss reports the fetch address in both TEA and SPC */
+    if ((TrapFrame->EventCode == SH4_EXC_TLB_MISS_READ) && (Address == TrapFrame->Spc))
+        FaultCode |= KI_FAULT_INSTRUCTION;
+
+    KiSh4EnableInterruptsFromTrap(TrapFrame);
+
+    Status = MmAccessFault(FaultCode,
+                           (PVOID)Address,
+                           KiGetPreviousMode(TrapFrame),
+                           TrapFrame);
+    if (NT_SUCCESS(Status))
+    {
+        /* The PTE changed: drop any stale TLB entry */
+        KiSh4FlushTlbEntry((PVOID)Address);
+        return;
+    }
+
+    if (Status == STATUS_IN_PAGE_ERROR)
+    {
+        KiSh4DispatchException(TrapFrame,
+                               STATUS_IN_PAGE_ERROR,
+                               0,
+                               TrapFrame->Spc,
+                               3,
+                               (FaultCode & KI_FAULT_WRITE) ? 1 : 0,
+                               Address,
+                               Status);
+        return;
+    }
+
+    if ((Status == STATUS_GUARD_PAGE_VIOLATION) ||
+        (Status == STATUS_STACK_OVERFLOW) ||
+        (Status == STATUS_DATATYPE_MISALIGNMENT))
+    {
+        KiSh4DispatchException(TrapFrame,
+                               Status,
+                               0,
+                               TrapFrame->Spc,
+                               2,
+                               (FaultCode & KI_FAULT_WRITE) ? 1 : 0,
+                               Address,
+                               0);
+        return;
+    }
+
+    KiSh4DispatchException(TrapFrame,
+                           KI_EXCEPTION_ACCESS_VIOLATION,
+                           0,
+                           TrapFrame->Spc,
+                           2,
+                           (FaultCode & KI_FAULT_WRITE) ? 1 : 0,
+                           Address,
+                           0);
+}
+
+/* Floating point exception (user mode only: the kernel never uses the FPU) */
+static
+VOID
+KiSh4FpuException(
+    _Inout_ PKTRAP_FRAME TrapFrame)
+{
+    PKTHREAD Thread = KeGetCurrentThread();
+    ULONG Fpscr;
+    NTSTATUS Code;
+
+    KiSh4FlushFpuState(Thread);
+    Fpscr = KeGetFpuState(Thread)->Fpscr;
+
+    if (Fpscr & SH4_FPSCR_CAUSE_INVALID)
+        Code = STATUS_FLOAT_INVALID_OPERATION;
+    else if (Fpscr & SH4_FPSCR_CAUSE_DIVZERO)
+        Code = STATUS_FLOAT_DIVIDE_BY_ZERO;
+    else if (Fpscr & SH4_FPSCR_CAUSE_OVERFLOW)
+        Code = STATUS_FLOAT_OVERFLOW;
+    else if (Fpscr & SH4_FPSCR_CAUSE_UNDERFLOW)
+        Code = STATUS_FLOAT_UNDERFLOW;
+    else if (Fpscr & SH4_FPSCR_CAUSE_INEXACT)
+        Code = STATUS_FLOAT_INEXACT_RESULT;
+    else
+        Code = STATUS_FLOAT_INVALID_OPERATION;
+
+    KiSh4EnableInterruptsFromTrap(TrapFrame);
+    KiSh4DispatchException(TrapFrame, Code, 0, TrapFrame->Spc, 0, 0, 0, 0);
+}
+
+/*
+ * System service (trapa #0x20): R0 = service number, arguments in R4-R7
+ * and, from the fifth on, on the caller's stack at R15 (Renesas ABI).
+ * Returns the trap frame, which moves when the thread becomes a GUI thread
+ * (PsConvertToGuiThread switches to a large kernel stack).
+ */
+static
+PKTRAP_FRAME
+KiSh4SystemService(
+    _Inout_ PKTRAP_FRAME TrapFrame)
+{
+    PKTHREAD Thread = KeGetCurrentThread();
+    PKSERVICE_TABLE_DESCRIPTOR DescriptorTable;
+    ULONG Arguments[KI_SH4_MAXIMUM_SERVICE_ARGUMENTS];
+    ULONG SystemCallNumber = TrapFrame->R0;
+    ULONG Id, Offset, ArgumentCount, i;
+    PULONG StackArguments;
+    NTSTATUS Status;
+
+    /* Chain trap frames, save the previous mode and the SEH chain */
+    TrapFrame->TrapFrame = (ULONG)(ULONG_PTR)Thread->TrapFrame;
+    TrapFrame->PreviousPreviousMode = Thread->PreviousMode;
+    TrapFrame->ExceptionList = KeGetPcr()->NtTib.ExceptionList;
+    KeGetPcr()->NtTib.ExceptionList = EXCEPTION_CHAIN_END;
+
+    /* Set thread fields */
+    Thread->TrapFrame = TrapFrame;
+    Thread->PreviousMode = KiGetPreviousMode(TrapFrame);
+
+    /* Enable interrupts */
+    KiSh4EnableInterruptsFromTrap(TrapFrame);
+
+    /* Decode the system call number */
+    Offset = (SystemCallNumber >> SERVICE_TABLE_SHIFT) & SERVICE_TABLE_MASK;
+    Id = SystemCallNumber & SERVICE_NUMBER_MASK;
+
+    /* Get descriptor table */
+    DescriptorTable = (PVOID)((ULONG_PTR)Thread->ServiceTable + Offset);
+
+    /* Validate the system call number */
+    if (Id >= DescriptorTable->Limit)
+    {
+        /* Check if this is a GUI call */
+        if (!(Offset & SERVICE_TABLE_TEST))
+        {
+            Status = STATUS_INVALID_SYSTEM_SERVICE;
+            goto ExitCall;
+        }
+
+        /* Convert us to a GUI thread: this moves the kernel stack, so
+           reload the trap frame from the thread */
+        Status = PsConvertToGuiThread();
+        TrapFrame = *(volatile PKTRAP_FRAME *)&Thread->TrapFrame;
+        DescriptorTable = (PVOID)((ULONG_PTR)Thread->ServiceTable + Offset);
+        if (!NT_SUCCESS(Status))
+            goto ExitCall;
+
+        if (Id >= DescriptorTable->Limit)
+        {
+            Status = STATUS_INVALID_SYSTEM_SERVICE;
+            goto ExitCall;
+        }
+    }
+
+    /* Check if this is a GUI call */
+    if (Offset & SERVICE_TABLE_TEST)
+    {
+        /* Get the batch count and flush if necessary */
+        if (NtCurrentTeb()->GdiBatchCount) KeGdiFlushUserBatch();
+    }
+
+    /* Increase system call count */
+    KeGetCurrentPrcb()->KeSystemCalls++;
+
+    /* Gather the arguments */
+    ArgumentCount = DescriptorTable->Number[Id] / sizeof(ULONG);
+    if (ArgumentCount > KI_SH4_MAXIMUM_SERVICE_ARGUMENTS)
+    {
+        /* No NT service takes that many arguments */
+        Status = STATUS_INVALID_SYSTEM_SERVICE;
+        goto ExitCall;
+    }
+
+    Arguments[0] = TrapFrame->R4;
+    Arguments[1] = TrapFrame->R5;
+    Arguments[2] = TrapFrame->R6;
+    Arguments[3] = TrapFrame->R7;
+    for (i = 4; i < KI_SH4_MAXIMUM_SERVICE_ARGUMENTS; i++)
+        Arguments[i] = 0;
+
+    if (ArgumentCount > 4)
+    {
+        StackArguments = (PULONG)TrapFrame->R15;
+        _SEH2_TRY
+        {
+            if (KiUserTrap(TrapFrame))
+            {
+                ProbeForRead(StackArguments,
+                             (ArgumentCount - 4) * sizeof(ULONG),
+                             sizeof(ULONG));
+            }
+
+            for (i = 4; i < ArgumentCount; i++)
+                Arguments[i] = StackArguments[i - 4];
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+            _SEH2_YIELD(goto ExitCall);
+        }
+        _SEH2_END;
+    }
+
+    /* Make the system call */
+    Status = ((PKI_SH4_SYSTEM_SERVICE)DescriptorTable->Base[Id])(
+        Arguments[0], Arguments[1], Arguments[2], Arguments[3],
+        Arguments[4], Arguments[5], Arguments[6], Arguments[7],
+        Arguments[8], Arguments[9], Arguments[10], Arguments[11],
+        Arguments[12], Arguments[13], Arguments[14], Arguments[15],
+        Arguments[16], Arguments[17], Arguments[18], Arguments[19]);
+
+    /* A service must not return at raised IRQL or with APCs disabled */
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+    {
+        KeBugCheckEx(IRQL_GT_ZERO_AT_SYSTEM_SERVICE,
+                     (ULONG_PTR)DescriptorTable->Base[Id],
+                     KeGetCurrentIrql(),
+                     0,
+                     0);
+    }
+
+ExitCall:
+    /* Restore the old trap frame, previous mode and SEH chain */
+    _disable();
+    Thread->TrapFrame = (PKTRAP_FRAME)TrapFrame->TrapFrame;
+    Thread->PreviousMode = (KPROCESSOR_MODE)TrapFrame->PreviousPreviousMode;
+    KeGetPcr()->NtTib.ExceptionList = TrapFrame->ExceptionList;
+
+    TrapFrame->R0 = (ULONG)Status;
+    return TrapFrame;
+}
+
+/*
+ * Debug service (trapa #0x23): R4 = service, R5/R6 = arguments 1/2, R7/R1
+ * = arguments 3/4 (read by kdtrap.c from the context). Dispatched as a
+ * STATUS_BREAKPOINT like the x86 int 2Dh.
+ */
+static
+VOID
+KiSh4DebugService(
+    _Inout_ PKTRAP_FRAME TrapFrame,
+    _In_ ULONG Service)
+{
+    KiSh4EnableInterruptsFromTrap(TrapFrame);
+
+    /* KiDispatchException moves the context PC back to the trapa */
+    KiSh4DispatchException(TrapFrame,
+                           STATUS_BREAKPOINT,
+                           0,
+                           TrapFrame->Spc - 2,
+                           3,
+                           Service,
+                           TrapFrame->R5,
+                           TrapFrame->R6);
+}
+
+/* DISPATCHERS ***************************************************************/
 
 VOID
 NTAPI
 KiSh4ExceptionDispatch(
     _Inout_ PKTRAP_FRAME TrapFrame)
 {
-    if ((TrapFrame->EventCode == SH4_EXC_INITIAL_PAGE_WRITE) &&
-        KiSh4HandleInitialPageWrite(TrapFrame))
+    ULONG_PTR Address = TrapFrame->FaultAddress;
+
+    switch (TrapFrame->EventCode)
     {
-        return;
-    }
-
-    if (TrapFrame->EventCode == SH4_EXC_TRAPA)
-    {
-        /* SPC already points after the trapa instruction */
-        switch (TrapFrame->TrapaCode)
-        {
-            case KI_SH4_TRAPA_CMPXCHG64:
-                KiSh4CompareExchange64(TrapFrame);
-                return;
-
-            case KI_SH4_TRAPA_BREAKPOINT:
-                /* No kernel debugger yet: report and continue */
-                DbgPrint("ntoskrnl: breakpoint at %08lX (no debugger), continuing\r\n",
-                         TrapFrame->Spc - 2);
-                KiSh4BreakpointCount++;
-                return;
-
-            case KI_SH4_TRAPA_DEBUG_SERVICE:
-                /* DbgPrint from code that cannot call the kernel directly:
-                   r4 = string, r5 = length */
-                if (TrapFrame->R4)
-                    DbgPrint("%.*s", TrapFrame->R5, (PCSTR)TrapFrame->R4);
-                return;
-
-            case KI_SH4_TRAPA_FAST_FAIL:
-                KiSh4FatalTrap(TrapFrame, "Fast fail");
-
-            default:
+        case SH4_EXC_INITIAL_PAGE_WRITE:
+            if (KiSh4HandleInitialPageWrite(TrapFrame))
                 break;
-        }
+            KiSh4PageFault(TrapFrame);
+            break;
+
+        case SH4_EXC_TLB_MISS_READ:
+        case SH4_EXC_TLB_MISS_WRITE:
+        case SH4_EXC_TLB_PROT_READ:
+        case SH4_EXC_TLB_PROT_WRITE:
+            KiSh4PageFault(TrapFrame);
+            break;
+
+        case SH4_EXC_ADDRESS_READ:
+        case SH4_EXC_ADDRESS_WRITE:
+            KiSh4EnableInterruptsFromTrap(TrapFrame);
+
+            /* User code touching P1-P4 gets an address error, not a TLB
+               fault: report an access violation like for any kernel page */
+            if (KiUserTrap(TrapFrame) && (Address >= 0x80000000))
+            {
+                KiSh4DispatchException(TrapFrame,
+                                       STATUS_ACCESS_VIOLATION,
+                                       0,
+                                       TrapFrame->Spc,
+                                       2,
+                                       TrapFrame->EventCode == SH4_EXC_ADDRESS_WRITE,
+                                       Address,
+                                       0);
+            }
+            else
+            {
+                KiSh4DispatchException(TrapFrame,
+                                       STATUS_DATATYPE_MISALIGNMENT,
+                                       0,
+                                       TrapFrame->Spc,
+                                       2,
+                                       TrapFrame->EventCode == SH4_EXC_ADDRESS_WRITE,
+                                       Address,
+                                       0);
+            }
+            break;
+
+        case SH4_EXC_ILLEGAL:
+        case SH4_EXC_ILLEGAL_SLOT:
+            KiSh4EnableInterruptsFromTrap(TrapFrame);
+            KiSh4DispatchException(TrapFrame,
+                                   STATUS_ILLEGAL_INSTRUCTION,
+                                   0,
+                                   TrapFrame->Spc,
+                                   0, 0, 0, 0);
+            break;
+
+        case SH4_EXC_FPU_DISABLED:
+        case SH4_EXC_FPU_DISABLED_SLOT:
+            /* Kernel code is built without floating point instructions */
+            if (!KiUserTrap(TrapFrame))
+                KiSh4FatalTrap(TrapFrame, TRAP_CAUSE_UNKNOWN);
+            KiSh4FpuDisabledTrap(TrapFrame);
+            break;
+
+        case SH4_EXC_FPU:
+            if (!KiUserTrap(TrapFrame))
+                KiSh4FatalTrap(TrapFrame, TRAP_CAUSE_UNKNOWN);
+            KiSh4FpuException(TrapFrame);
+            break;
+
+        case SH4_EXC_TRAPA:
+            /* SPC already points after the trapa instruction */
+            switch (TrapFrame->TrapaCode)
+            {
+                case KI_SH4_TRAPA_SYSTEM_SERVICE:
+                    TrapFrame = KiSh4SystemService(TrapFrame);
+                    break;
+
+                case KI_SH4_TRAPA_CMPXCHG64:
+                    KiSh4CompareExchange64(TrapFrame);
+                    break;
+
+                case KI_SH4_TRAPA_BREAKPOINT:
+                    /* DbgBreakPointWithStatus passes the status in R4 */
+                    KiSh4DebugService(TrapFrame, BREAKPOINT_BREAK);
+                    break;
+
+                case KI_SH4_TRAPA_DEBUG_SERVICE:
+                    KiSh4DebugService(TrapFrame, TrapFrame->R4);
+                    break;
+
+                case KI_SH4_TRAPA_FAST_FAIL:
+                    KiSh4EnableInterruptsFromTrap(TrapFrame);
+                    KiSh4DispatchException(TrapFrame,
+                                           STATUS_STACK_BUFFER_OVERRUN,
+                                           EXCEPTION_NONCONTINUABLE,
+                                           TrapFrame->Spc - 2,
+                                           1,
+                                           TrapFrame->R4,
+                                           0,
+                                           0);
+                    break;
+
+                default:
+                    KiSh4EnableInterruptsFromTrap(TrapFrame);
+                    KiSh4DispatchException(TrapFrame,
+                                           STATUS_ILLEGAL_INSTRUCTION,
+                                           0,
+                                           TrapFrame->Spc - 2,
+                                           0, 0, 0, 0);
+                    break;
+            }
+            break;
+
+        default:
+            KiSh4FatalTrap(TrapFrame, TRAP_CAUSE_UNKNOWN);
     }
 
-    KiSh4FatalTrap(TrapFrame, "Unhandled exception");
+    /* Back to user mode: deliver pending user APCs first */
+    _disable();
+    if (KiUserTrap(TrapFrame))
+        KiSh4PrepareUserReturn(TrapFrame);
 }
 
 VOID
@@ -269,9 +614,20 @@ KiSh4InterruptDispatch(
         Routine = Pcr->InterruptRoutine[Vector];
 
     if (!Routine)
-        KiSh4FatalTrap(TrapFrame, "Unexpected interrupt");
+    {
+        KeBugCheckWithTf(TRAP_CAUSE_UNKNOWN,
+                         TrapFrame->EventCode,
+                         TrapFrame->Spc,
+                         0,
+                         TrapFrame->Ssr,
+                         TrapFrame);
+    }
 
     Routine(TrapFrame);
+
+    _disable();
+    if (KiUserTrap(TrapFrame))
+        KiSh4PrepareUserReturn(TrapFrame);
 }
 
 /* EOF */

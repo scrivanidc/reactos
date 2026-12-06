@@ -76,8 +76,9 @@
 
 /* Misc constants */
 #define MM_PTE_SOFTWARE_PROTECTION_BITS         5
-#define MI_MIN_SECONDARY_COLORS                 8
-#define MI_SECONDARY_COLORS                     64
+/* One page color per operand cache color (MI_SH4_CACHE_COLORS) */
+#define MI_MIN_SECONDARY_COLORS                 4
+#define MI_SECONDARY_COLORS                     4
 #define MI_MAX_SECONDARY_COLORS                 1024
 #define MI_MAX_FREE_PAGE_LISTS                  4
 #define MI_HYPERSPACE_PTES                     (256 - 1)
@@ -92,6 +93,14 @@
  */
 #define MI_SH4_CACHE_COLORS                     4
 #define MI_SH4_CACHE_COLOR(Address)             ((((ULONG_PTR)(Address)) >> PAGE_SHIFT) & (MI_SH4_CACHE_COLORS - 1))
+
+/* mm/ARM3/sh4/init.c: called before a valid PTE is written */
+struct _MMPTE;
+VOID
+NTAPI
+MiSh4PrepareValidPte(
+    _In_ struct _MMPTE *PointerPte,
+    _Inout_ struct _MMPTE *TempPte);
 
 /* MMPTE related defines */
 #define MM_EMPTY_PTE_LIST  ((ULONG)0xFFFFF)

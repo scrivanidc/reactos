@@ -26,6 +26,10 @@ VOID
 NTAPI
 HalpInitializeClock(VOID);
 
+VOID
+NTAPI
+HalpInitializePerformanceCounter(VOID);
+
 /* Exported by the kernel */
 VOID
 FASTCALL

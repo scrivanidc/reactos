@@ -22,19 +22,39 @@ HalpIrqlToSrImask(
     return ((Irql > DISPATCH_LEVEL) ? (ULONG)Irql : 0) << SH4_SR_IMASK_SHIFT;
 }
 
-/* Set the IRQL in the PCR and in SR.IMASK with interrupts masked */
+/*
+ * Set the IRQL in the PCR and in SR.IMASK. SR.IMASK doubles as the
+ * interrupt enable: code that called _disable() runs with IMASK = 15 above
+ * the mask of its IRQL, and changing the IRQL keeps interrupts disabled for
+ * it, like the x86 IF flag. Interrupt routines (HalBeginSystemInterrupt)
+ * pass Enable = TRUE to let higher priority interrupts in.
+ */
+static
+VOID
+HalpSetIrqlEx(
+    _In_ PKIPCR Pcr,
+    _In_ KIRQL NewIrql,
+    _In_ BOOLEAN Enable)
+{
+    ULONG Sr = __sh4_read_sr();
+    BOOLEAN Disabled = !Enable &&
+                       ((Sr & SH4_SR_IMASK) == SH4_SR_IMASK) &&
+                       (Pcr->IrqlSrImask != SH4_SR_IMASK);
+
+    __sh4_write_sr(Sr | SH4_SR_IMASK);
+    Pcr->CurrentIrql = NewIrql;
+    Pcr->IrqlSrImask = HalpIrqlToSrImask(NewIrql);
+    if (!Disabled)
+        __sh4_write_sr((Sr & ~SH4_SR_IMASK) | Pcr->IrqlSrImask);
+}
+
 static
 VOID
 HalpSetIrql(
     _In_ PKIPCR Pcr,
     _In_ KIRQL NewIrql)
 {
-    ULONG Sr = __sh4_read_sr();
-
-    __sh4_write_sr(Sr | SH4_SR_IMASK);
-    Pcr->CurrentIrql = NewIrql;
-    Pcr->IrqlSrImask = HalpIrqlToSrImask(NewIrql);
-    __sh4_write_sr((Sr & ~SH4_SR_IMASK) | Pcr->IrqlSrImask);
+    HalpSetIrqlEx(Pcr, NewIrql, FALSE);
 }
 
 /* Deliver the software interrupts allowed at the given IRQL */
@@ -165,7 +185,7 @@ HalBeginSystemInterrupt(
     UNREFERENCED_PARAMETER(Vector);
 
     *OldIrql = Pcr->CurrentIrql;
-    HalpSetIrql(Pcr, Irql);
+    HalpSetIrqlEx(Pcr, Irql, TRUE);
     return TRUE;
 }
 
@@ -179,7 +199,7 @@ HalEndSystemInterrupt(
 
     UNREFERENCED_PARAMETER(TrapFrame);
 
-    HalpSetIrql(Pcr, OldIrql);
+    HalpSetIrqlEx(Pcr, OldIrql, TRUE);
     if (OldIrql < DISPATCH_LEVEL)
         HalpDispatchSoftwareInterrupts(Pcr, OldIrql);
 

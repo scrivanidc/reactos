@@ -816,7 +816,12 @@ MmGetPageProtect(PEPROCESS Process, PVOID Address)
         if (!PointerPte->u.Flush.NoExecute)
             Protect <<= 4;
 #endif
+#if defined(_M_SH)
+        /* SH-4 PTEs have a cache enable bit instead */
+        if (!PointerPte->u.Flush.Cached)
+#else
         if (PointerPte->u.Flush.CacheDisable)
+#endif
             Protect |= PAGE_NOCACHE;
         if (PointerPte->u.Flush.WriteThrough)
             Protect |= PAGE_WRITETHROUGH;

@@ -1,0 +1,131 @@
+/*
+ * PROJECT:     ReactOS SH-4 (Sega Dreamcast) port
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Kernel debugger serial transport on the SH-4 SCIF
+ * COPYRIGHT:   Copyright 2026 ReactOS SH-4 port contributors
+ *
+ * The Dreamcast has one usable serial port, the SCIF (the SCI pins drive
+ * the SD card adapter). The port number is ignored; the address stored in
+ * the port information is the SCIF register base.
+ */
+
+#include <ntoskrnl.h>
+#include <sh4/dreamcast.h>
+#define NDEBUG
+#include <debug.h>
+
+#define SCIF_DEFAULT_BAUD_RATE  115200
+
+/* SCFSR2 bits */
+#define SCFSR2_ER               0x0080
+#define SCFSR2_TDFE             0x0020
+#define SCFSR2_BRK              0x0010
+#define SCFSR2_FER              0x0008
+#define SCFSR2_PER              0x0004
+#define SCFSR2_RDF              0x0002
+#define SCFSR2_DR               0x0001
+
+/* SCLSR2 bits */
+#define SCLSR2_ORER             0x0001
+
+/* SCFDR2: number of bytes in the receive FIFO */
+#define SCFDR2_RX_COUNT_MASK    0x001F
+
+static
+VOID
+KdpScifDelay(VOID)
+{
+    volatile ULONG i;
+
+    /* At least one bit time after a bit rate change */
+    for (i = 0; i < 100000; i++)
+        ;
+}
+
+BOOLEAN
+NTAPI
+KdPortInitializeEx(
+    IN PCPPORT PortInformation,
+    IN ULONG ComPortNumber)
+{
+    ULONG BaudRate;
+
+    UNREFERENCED_PARAMETER(ComPortNumber);
+
+    BaudRate = PortInformation->BaudRate;
+    if (BaudRate == 0)
+        BaudRate = SCIF_DEFAULT_BAUD_RATE;
+
+    /* 8N1, no flow control, FIFOs reset then enabled (as in the boot stub) */
+    WRITE_REGISTER_USHORT((PUSHORT)SH4_REG_SCIF_SCSCR2, 0);
+    WRITE_REGISTER_USHORT((PUSHORT)SH4_REG_SCIF_SCFCR2, 0x06);
+    WRITE_REGISTER_USHORT((PUSHORT)SH4_REG_SCIF_SCSMR2, 0);
+    WRITE_REGISTER_UCHAR((PUCHAR)SH4_REG_SCIF_SCBRR2,
+                         (UCHAR)((SH4_PERIPHERAL_CLOCK / (32 * BaudRate)) - 1));
+    KdpScifDelay();
+
+    WRITE_REGISTER_USHORT((PUSHORT)SH4_REG_SCIF_SCFCR2, 0x40);
+    WRITE_REGISTER_USHORT((PUSHORT)SH4_REG_SCIF_SCSPTR2, 0);
+    (VOID)READ_REGISTER_USHORT((PUSHORT)SH4_REG_SCIF_SCFSR2);
+    WRITE_REGISTER_USHORT((PUSHORT)SH4_REG_SCIF_SCFSR2, 0x60);
+    (VOID)READ_REGISTER_USHORT((PUSHORT)SH4_REG_SCIF_SCLSR2);
+    WRITE_REGISTER_USHORT((PUSHORT)SH4_REG_SCIF_SCLSR2, 0);
+    WRITE_REGISTER_USHORT((PUSHORT)SH4_REG_SCIF_SCSCR2,
+                          SH4_SCIF_SCSCR2_TE | SH4_SCIF_SCSCR2_RE);
+    KdpScifDelay();
+
+    PortInformation->Address = (PUCHAR)SH4_REG_SCIF_SCSMR2;
+    PortInformation->BaudRate = BaudRate;
+    return TRUE;
+}
+
+BOOLEAN
+NTAPI
+KdPortGetByteEx(
+    IN PCPPORT PortInformation,
+    OUT PUCHAR ByteReceived)
+{
+    USHORT Status;
+
+    UNREFERENCED_PARAMETER(PortInformation);
+
+    /* Drop an overrun and any framing/parity error */
+    if (READ_REGISTER_USHORT((PUSHORT)SH4_REG_SCIF_SCLSR2) & SCLSR2_ORER)
+        WRITE_REGISTER_USHORT((PUSHORT)SH4_REG_SCIF_SCLSR2, 0);
+
+    Status = READ_REGISTER_USHORT((PUSHORT)SH4_REG_SCIF_SCFSR2);
+    if (Status & (SCFSR2_ER | SCFSR2_BRK | SCFSR2_FER | SCFSR2_PER))
+    {
+        WRITE_REGISTER_USHORT((PUSHORT)SH4_REG_SCIF_SCFSR2,
+                              Status & ~(SCFSR2_ER | SCFSR2_BRK | SCFSR2_FER | SCFSR2_PER));
+    }
+
+    if (!(READ_REGISTER_USHORT((PUSHORT)SH4_REG_SCIF_SCFDR2) & SCFDR2_RX_COUNT_MASK))
+        return FALSE;
+
+    *ByteReceived = READ_REGISTER_UCHAR((PUCHAR)SH4_REG_SCIF_SCFRDR2);
+
+    /* Acknowledge the receive flags (read then write zero) */
+    Status = READ_REGISTER_USHORT((PUSHORT)SH4_REG_SCIF_SCFSR2);
+    WRITE_REGISTER_USHORT((PUSHORT)SH4_REG_SCIF_SCFSR2,
+                          Status & ~(SCFSR2_RDF | SCFSR2_DR));
+    return TRUE;
+}
+
+VOID
+NTAPI
+KdPortPutByteEx(
+    IN PCPPORT PortInformation,
+    IN UCHAR ByteToSend)
+{
+    UNREFERENCED_PARAMETER(PortInformation);
+
+    while (!(READ_REGISTER_USHORT((PUSHORT)SH4_REG_SCIF_SCFSR2) & SCFSR2_TDFE))
+        ;
+
+    WRITE_REGISTER_UCHAR((PUCHAR)SH4_REG_SCIF_SCFTDR2, ByteToSend);
+    WRITE_REGISTER_USHORT((PUSHORT)SH4_REG_SCIF_SCFSR2,
+                          READ_REGISTER_USHORT((PUSHORT)SH4_REG_SCIF_SCFSR2) & 0xFF9F);
+}
+
+/* EOF */

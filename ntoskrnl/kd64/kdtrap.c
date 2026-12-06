@@ -44,10 +44,10 @@
 #elif defined(_SH4_)
 
 //
-// R6/R7 on SH-4 (the third and fourth argument registers)
+// R7/R1 on SH-4: the debug service passes r4 = service, r5/r6 = arguments 1/2
 //
-#define KdpGetParameterThree(Context)  ((Context)->R6)
-#define KdpGetParameterFour(Context)   ((Context)->R7)
+#define KdpGetParameterThree(Context)  ((Context)->R7)
+#define KdpGetParameterFour(Context)   ((Context)->R1)
 
 #else
 #error Unsupported Architecture

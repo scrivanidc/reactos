@@ -4,9 +4,10 @@
  * PURPOSE:     Kernel initialization for SH-4
  * COPYRIGHT:   Copyright 2026 ReactOS SH-4 port contributors
  *
- * Follows the structure of ke/arm/kiinit.c (KiInitializeSystem ->
- * KiInitializePcr -> HAL). Phase 1b stops after the HAL and the boot video
- * driver are up; phase 2 continues with KiInitializeKernel.
+ * Follows ke/arm/kiinit.c and ke/i386/kiinit.c: KiSystemStartup (boot.S)
+ * -> KiInitializeSystem (PCR, MMU, HAL processor, debugger)
+ * -> KiInitializeKernel (idle process and thread, ExpInitializeExecutive)
+ * -> KiIdleLoop, from which the phase 1 initialization thread runs.
  */
 
 #include <ntoskrnl.h>
@@ -21,22 +22,43 @@ C_ASSERT(FIELD_OFFSET(LOADER_PARAMETER_BLOCK, KernelStack) == 0x18);
 /* _enable() in intrin_sh4.h reads the IRQL mask at this address */
 C_ASSERT(KIP0PCRADDRESS == __SH4_PCR_ADDRESS);
 
+/* The boot stack must hold a normal kernel stack */
+C_ASSERT(KI_SH4_BOOT_STACK_RESERVE < KERNEL_STACK_SIZE);
+
+/* GLOBALS *******************************************************************/
+
 static const CHAR KiSh4VendorString[] = "Hitachi SH4";
 
-static
+/* Process creation counter (Ki386PerfEnd in ps/process.c) */
+ULONG ProcessCount;
+
+/* Serial output before the kernel debugger is initialized */
+static CPPORT KiSh4EarlyPort;
+static BOOLEAN KiSh4EarlyPortReady;
+
+/* FUNCTIONS *****************************************************************/
+
 VOID
-KiSh4SetIrql(
-    _In_ PKIPCR Pcr,
-    _In_ KIRQL NewIrql)
+NTAPI
+KiSh4EarlyPrint(
+    _In_z_ PCSTR String)
 {
-    ULONG Imask;
+    if (!KiSh4EarlyPortReady)
+        return;
 
-    /* PASSIVE, APC and DISPATCH run with IMASK 0; higher IRQLs map 1:1 */
-    Imask = (NewIrql > DISPATCH_LEVEL) ? NewIrql : 0;
+    while (*String)
+    {
+        if (*String == '\n')
+            KdPortPutByteEx(&KiSh4EarlyPort, '\r');
+        KdPortPutByteEx(&KiSh4EarlyPort, *String++);
+    }
+}
 
-    Pcr->CurrentIrql = NewIrql;
-    Pcr->IrqlSrImask = Imask << SH4_SR_IMASK_SHIFT;
-    __sh4_write_sr((__sh4_read_sr() & ~SH4_SR_IMASK) | Pcr->IrqlSrImask);
+VOID
+NTAPI
+KiInitMachineDependent(VOID)
+{
+    /* Nothing to do: there are no optional processor features to enable */
 }
 
 static
@@ -60,6 +82,7 @@ KiInitializePcr(
     Pcr->NtTib.ExceptionList = EXCEPTION_CHAIN_END;
     Pcr->CurrentIrql = HIGH_LEVEL;
     Pcr->IrqlSrImask = SH4_SR_IMASK;
+    Pcr->StallScaleFactor = INITIAL_STALL_COUNT;
 
     /* PRCB */
     Prcb->MajorVersion = PRCB_MAJOR_VERSION;
@@ -84,6 +107,122 @@ KiInitializePcr(
         Prcb->LockQueue[i].Next = NULL;
         Prcb->LockQueue[i].Lock = NULL;
     }
+
+    /* Set the PRCB for this processor */
+    KiProcessorBlock[0] = Prcb;
+}
+
+VOID
+NTAPI
+KiInitializeKernel(IN PKPROCESS InitProcess,
+                   IN PKTHREAD InitThread,
+                   IN PVOID IdleStack,
+                   IN PKPRCB Prcb,
+                   IN CCHAR Number,
+                   IN PLOADER_PARAMETER_BLOCK LoaderBlock)
+{
+    ULONG_PTR PageDirectory[2];
+    PVOID DpcStack;
+    KIRQL DummyIrql;
+
+    /* Initialize the Power Management Support for this PRCB */
+    PoInitializePrcb(Prcb);
+
+    /* The SH-4 cannot prevent execution from data pages */
+    SharedUserData->NXSupportPolicy = NX_SUPPORT_POLICY_ALWAYSOFF;
+    KeFeatureBits = 0;
+
+    /* Save CPU state */
+    KiSaveProcessorControlState(&Prcb->ProcessorState);
+
+    /* Initialize spinlocks and DPC data */
+    KiInitSpinLocks(Prcb, Number);
+
+    /* Set Node Data */
+    Prcb->ParentNode = KeNodeBlock[0];
+    Prcb->ParentNode->ProcessorMask |= Prcb->SetMember;
+
+    /* Set boot-level flags */
+    KeProcessorArchitecture = PROCESSOR_ARCHITECTURE_SHX;
+    KeProcessorLevel = 4;
+    KeProcessorRevision = 0;
+
+    /* Lower to APC_LEVEL. Every interrupt source is still masked at its
+       controller (HalInitSystem phase 0 masks them, phase 1 starts the
+       clock), so this does not let interrupts in yet. */
+    KeLowerIrql(APC_LEVEL);
+
+    /* Initialize portable parts of the OS */
+    KiInitSystem();
+
+    /* Initialize the Idle Process and the Process Listhead */
+    InitializeListHead(&KiProcessListHead);
+    PageDirectory[0] = LoaderBlock->u.Sh4.PageDirectory;
+    PageDirectory[1] = 0;
+    KeInitializeProcess(InitProcess,
+                        0,
+                        MAXULONG_PTR,
+                        PageDirectory,
+                        FALSE);
+    InitProcess->QuantumReset = MAXCHAR;
+
+    /* Setup the Idle Thread: its initial frame goes in the space boot.S
+       left at the top of the boot stack */
+    KeInitializeThread(InitProcess,
+                       InitThread,
+                       NULL,
+                       NULL,
+                       NULL,
+                       NULL,
+                       NULL,
+                       IdleStack);
+    InitThread->NextProcessor = Number;
+    InitThread->Priority = HIGH_PRIORITY;
+    InitThread->State = Running;
+    InitThread->Affinity = 1 << Number;
+    InitThread->WaitIrql = DISPATCH_LEVEL;
+    InitProcess->ActiveProcessors |= 1 << Number;
+
+    /* HACK for MmUpdatePageDir */
+    ((PETHREAD)InitThread)->ThreadsProcess = (PEPROCESS)InitProcess;
+
+    /* Set up the thread-related fields in the PRCB */
+    Prcb->CurrentThread = InitThread;
+    Prcb->NextThread = NULL;
+    Prcb->IdleThread = InitThread;
+
+    /* Initialize the Kernel Executive */
+    ExpInitializeExecutive(Number, LoaderBlock);
+
+    /* Calculate the time reciprocal */
+    KiTimeIncrementReciprocal =
+        KiComputeReciprocal(KeMaximumIncrement,
+                            &KiTimeIncrementShiftCount);
+
+    /* Update DPC Values in case they got updated by the executive */
+    Prcb->MaximumDpcQueueDepth = KiMaximumDpcQueueDepth;
+    Prcb->MinimumDpcRate = KiMinimumDpcRate;
+    Prcb->AdjustDpcThreshold = KiAdjustDpcThreshold;
+
+    /* Allocate the DPC Stack (the boot loader's served until now) */
+    DpcStack = MmCreateKernelStack(FALSE, 0);
+    if (!DpcStack) KeBugCheckEx(NO_PAGES_AVAILABLE, 1, 0, 0, 0);
+    Prcb->DpcStack = DpcStack;
+
+    /* Raise to Dispatch */
+    KeRaiseIrql(DISPATCH_LEVEL, &DummyIrql);
+
+    /* Set the Idle Priority to 0. This will jump into Phase 1 */
+    KeSetPriorityThread(InitThread, 0);
+
+    /* If there's no thread scheduled, put this CPU in the Idle summary */
+    KiAcquirePrcbLock(Prcb);
+    if (!Prcb->NextThread) KiIdleSummary |= 1 << Number;
+    KiReleasePrcbLock(Prcb);
+
+    /* Raise back to HIGH_LEVEL and clear the PRCB for the loader block */
+    KeRaiseIrql(HIGH_LEVEL, &DummyIrql);
+    LoaderBlock->Prcb = 0;
 }
 
 DECLSPEC_NORETURN
@@ -95,10 +234,12 @@ KiInitializeSystem(
     PKIPCR Pcr = (PKIPCR)KeGetPcr();
     PKTHREAD InitialThread = (PKTHREAD)LoaderBlock->Thread;
     PKPROCESS InitialProcess = (PKPROCESS)LoaderBlock->Process;
+    PKTHREAD Thread;
 
     /* Serial debug output first, so everything after it can be traced */
-    KiSh4SerialInitialize();
-    KiSh4SerialPutString("\r\nntoskrnl: KiSystemStartup on SH-4\r\n");
+    KiSh4EarlyPort.BaudRate = 115200;
+    KiSh4EarlyPortReady = KdPortInitializeEx(&KiSh4EarlyPort, 0);
+    KiSh4EarlyPrint("\nntoskrnl: KiSystemStartup on SH-4\n");
 
     /* Take over the exception vectors (the boot ROM ones lived in what is
        now the PCR page) and disable the FPU in kernel mode: any stray
@@ -107,37 +248,68 @@ KiInitializeSystem(
     __sh4_write_vbr((ULONG_PTR)KiSh4VectorBase);
     __sh4_write_sr(__sh4_read_sr() | SH4_SR_FD);
 
-    /* Address translation on: P0/U0 and P3 now go through the page tables
-       of the loader's page directory (TTB), refilled by the TLB-miss
-       vector; the kernel keeps running from untranslated P1 */
-    KiSh4EnableMmu((PVOID)SH4_P1(LoaderBlock->u.Sh4.PageDirectory));
+    /* Address translation on. The loader built the page directory through
+       the cache; the TLB-miss handler reads page tables uncached through P2
+       (TTB holds the P2 address), so write them out first. The kernel keeps
+       running from untranslated P1. */
+    KiSh4FlushDcache();
+    KiSh4EnableMmu((PVOID)SH4_P2(LoaderBlock->u.Sh4.PageDirectory));
 
+    /* Save the loader block */
     KeLoaderBlock = LoaderBlock;
 
-    /* Initialize the PCR and the PRCB of the boot processor */
+    /* Initialize the PCR and the PRCB of the boot processor. The loader's
+       interrupt stack serves as DPC stack until the real one exists. */
     KiInitializePcr(Pcr, InitialThread, (PVOID)LoaderBlock->u.Sh4.InterruptStack);
-    Pcr->SecondLevelCacheSize = 0;
-    Pcr->InitialKernelStack = LoaderBlock->KernelStack;
+    Pcr->InitialKernelStack = LoaderBlock->KernelStack - sizeof(KSH4_FPU_STATE);
+
+    /* Kernel-mode GBR: the PCR NT_TIB (SEH chain, NtCurrentTeb) */
+    __sh4_write_gbr((ULONG)(ULONG_PTR)&Pcr->NtTib);
 
     /* The shared user data page starts empty (times count from zero) */
     RtlZeroMemory((PVOID)KI_USER_SHARED_DATA, PAGE_SIZE);
 
     /* Make the initial thread part of the initial process */
     InitializeListHead(&InitialThread->ApcState.ApcListHead[KernelMode]);
-    InitializeListHead(&InitialThread->ApcState.ApcListHead[UserMode]);
     InitialThread->ApcState.Process = InitialProcess;
-    InitialProcess->DirectoryTableBase[0] = LoaderBlock->u.Sh4.PageDirectory;
 
-    /* Bring up the HAL */
+    /* Initialize the processor with the HAL */
     HalInitializeProcessor(0, LoaderBlock);
-    HalInitSystem(0, LoaderBlock);
 
-    /* Every interrupt source is now masked at its controller: run at
-       PASSIVE_LEVEL like the phase 1 initialization thread would */
-    KiSh4SetIrql(Pcr, PASSIVE_LEVEL);
+    /* Set active processors */
+    KeActiveProcessors |= Pcr->PrcbData.SetMember;
+    KeNumberProcessors++;
 
-    /* The current bring-up stage ends here: show what works */
-    KiSh4BringupReport(LoaderBlock);
+    /* Initialize the debugging system */
+    KdInitSystem(0, KeLoaderBlock);
+
+    /* Check for break-in */
+    if (KdPollBreakIn()) DbgBreakPointWithStatus(DBG_STATUS_CONTROL_C);
+
+    /* Raise to HIGH_LEVEL */
+    KfRaiseIrql(HIGH_LEVEL);
+
+    /* Initialize the rest of the kernel now */
+    KiInitializeKernel(InitialProcess,
+                       InitialThread,
+                       (PVOID)LoaderBlock->KernelStack,
+                       &Pcr->PrcbData,
+                       0,
+                       KeLoaderBlock);
+
+    /* Set the priority of this thread to 0 */
+    Thread = KeGetCurrentThread();
+    Thread->Priority = 0;
+
+    /* Force interrupts enabled and lower IRQL back to DISPATCH_LEVEL */
+    _enable();
+    KfLowerIrql(DISPATCH_LEVEL);
+
+    /* Set the right wait IRQL */
+    Thread->WaitIrql = DISPATCH_LEVEL;
+
+    /* Jump into the idle loop */
+    KiIdleLoop();
 }
 
 /* EOF */

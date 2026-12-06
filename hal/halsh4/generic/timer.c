@@ -1,11 +1,14 @@
 /*
  * PROJECT:     ReactOS SH-4 (Sega Dreamcast) port
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     System clock (TMU channel 0)
+ * PURPOSE:     System clock (TMU0) and performance counter (TMU1)
  * COPYRIGHT:   Copyright 2026 ReactOS SH-4 port contributors
  *
- * TMU0 counts the peripheral clock divided by 4 (12.5 MHz) and interrupts
- * on underflow at CLOCK_LEVEL, every HALP_CLOCK_INCREMENT units of 100 ns.
+ * Both channels count the peripheral clock divided by 4 (12.5 MHz).
+ * TMU0 interrupts on underflow at CLOCK_LEVEL, every HALP_CLOCK_INCREMENT
+ * units of 100 ns. TMU1 runs free from 0xFFFFFFFF down (it wraps every
+ * 343 seconds); the clock interrupt samples it often enough to extend it
+ * to 64 bits.
  */
 
 #include <hal.h>
@@ -15,6 +18,7 @@
 #define HALP_CLOCK_INCREMENT    (10000000 / HALP_CLOCK_RATE)     /* 100 ns units */
 
 #define TMU_TSTR_STR0           0x01
+#define TMU_TSTR_STR1           0x02
 #define TMU_TCR_UNF             0x0100
 #define TMU_TCR_UNIE            0x0020
 #define TMU_TCR_TPSC_DIV4       0x0000
@@ -22,8 +26,105 @@
 #define INTC_IPRA_TMU0_SHIFT    12
 #define SH4_INTEVT_TMU0         0x400
 
+/* Loop iterations used to calibrate KeStallExecutionProcessor */
+#define HALP_STALL_CALIBRATION_LOOPS 100000
+
+/* Performance counter: 64-bit extension of the TMU1 count */
+static ULONG HalpPerfLastElapsed;
+static ULONGLONG HalpPerfBase;
+
 /* IRQL observed inside the clock interrupt, for diagnostics */
 volatile KIRQL HalpClockInterruptIrql;
+
+/* Ticks elapsed on TMU1 since it started (it counts down) */
+FORCEINLINE
+ULONG
+HalpReadPerformanceTicks(VOID)
+{
+    return ~READ_REGISTER_ULONG((PULONG)SH4_REG_TMU_TCNT1);
+}
+
+/* Extend TMU1 to 64 bits; called with interrupts masked */
+static
+ULONGLONG
+HalpUpdatePerformanceCounter(VOID)
+{
+    ULONG Elapsed = HalpReadPerformanceTicks();
+
+    if (Elapsed < HalpPerfLastElapsed)
+        HalpPerfBase += 0x100000000ULL;
+    HalpPerfLastElapsed = Elapsed;
+
+    return HalpPerfBase + Elapsed;
+}
+
+LARGE_INTEGER
+NTAPI
+KeQueryPerformanceCounter(
+    _Out_opt_ PLARGE_INTEGER PerformanceFrequency)
+{
+    LARGE_INTEGER Value;
+    ULONG Sr;
+
+    if (PerformanceFrequency)
+        PerformanceFrequency->QuadPart = HALP_TMU_CLOCK;
+
+    /* Mask interrupts, then restore the previous mask */
+    Sr = __sh4_read_sr();
+    _disable();
+    Value.QuadPart = HalpUpdatePerformanceCounter();
+    __sh4_write_sr(Sr);
+
+    return Value;
+}
+
+VOID
+NTAPI
+HalCalibratePerformanceCounter(
+    _In_ volatile PLONG Count,
+    _In_ ULONGLONG NewCount)
+{
+    UNREFERENCED_PARAMETER(NewCount);
+
+    /* Single processor: nothing to synchronize */
+    InterlockedDecrement(Count);
+}
+
+/*
+ * Start TMU1 and calibrate the stall loop against it. Called in phase 0,
+ * before anything needs an accurate KeStallExecutionProcessor.
+ */
+VOID
+NTAPI
+HalpInitializePerformanceCounter(VOID)
+{
+    volatile ULONG Loops = HALP_STALL_CALIBRATION_LOOPS;
+    ULONG Start, Ticks, Factor;
+
+    WRITE_REGISTER_UCHAR((PUCHAR)SH4_REG_TMU_TSTR,
+                         READ_REGISTER_UCHAR((PUCHAR)SH4_REG_TMU_TSTR) & ~TMU_TSTR_STR1);
+    WRITE_REGISTER_USHORT((PUSHORT)SH4_REG_TMU_TCR1, TMU_TCR_TPSC_DIV4);
+    WRITE_REGISTER_ULONG((PULONG)SH4_REG_TMU_TCOR1, 0xFFFFFFFF);
+    WRITE_REGISTER_ULONG((PULONG)SH4_REG_TMU_TCNT1, 0xFFFFFFFF);
+    WRITE_REGISTER_UCHAR((PUCHAR)SH4_REG_TMU_TSTR,
+                         READ_REGISTER_UCHAR((PUCHAR)SH4_REG_TMU_TSTR) | TMU_TSTR_STR1);
+
+    HalpPerfLastElapsed = 0;
+    HalpPerfBase = 0;
+
+    /* Time the same loop as KeStallExecutionProcessor (12.5 ticks/us) */
+    Start = HalpReadPerformanceTicks();
+    while (Loops)
+        Loops--;
+    Ticks = HalpReadPerformanceTicks() - Start;
+
+    /* Iterations per microsecond = loops / (ticks / 12.5) */
+    if (Ticks)
+    {
+        Factor = (ULONG)(((ULONGLONG)HALP_STALL_CALIBRATION_LOOPS * 25) / (Ticks * 2));
+        KeGetPcr()->StallScaleFactor = Factor ? Factor : 1;
+    }
+}
 
 /* Clock interrupt routine, registered in the PCR vector table */
 static
@@ -42,6 +143,11 @@ HalpClockInterrupt(
     WRITE_REGISTER_USHORT((PUSHORT)SH4_REG_TMU_TCR0, Control & ~TMU_TCR_UNF);
 
     HalpClockInterruptIrql = KeGetPcr()->CurrentIrql;
+
+    /* Keep the performance counter extension up to date */
+    _disable();
+    HalpUpdatePerformanceCounter();
+    _enable();
 
     /* Let the kernel account the tick (it returns on non-x86) */
     KeUpdateSystemTime(TrapFrame, HALP_CLOCK_INCREMENT, OldIrql);

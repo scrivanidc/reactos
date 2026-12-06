@@ -238,6 +238,110 @@ MmDeleteTeb(IN PEPROCESS Process,
     KeDetachProcess();
 }
 
+#ifdef _M_SH
+/*
+ * SH-4: kernel stacks are physically contiguous pages used through P1, so
+ * they never need the TLB. The exception entry writes the trap frame on the
+ * kernel stack with SR.BL set, where a TLB miss would reset the CPU (the
+ * KSEG0 idea of NT on MIPS). Large (GUI) stacks are committed in full, so
+ * they never grow. There is no guard page.
+ */
+FORCEINLINE
+PFN_COUNT
+MiSh4KernelStackPages(
+    _In_ BOOLEAN GuiStack)
+{
+    return BYTES_TO_PAGES(GuiStack ? MmLargeStackSize : KERNEL_STACK_SIZE);
+}
+
+VOID
+NTAPI
+MmDeleteKernelStack(IN PVOID StackBase,
+                    IN BOOLEAN GuiStack)
+{
+    PFN_NUMBER PageFrameIndex;
+    PFN_COUNT StackPages, i;
+    PSLIST_ENTRY SListEntry;
+    PMMPFN Pfn1;
+    KIRQL OldIrql;
+
+    /* Keep small stacks for reuse */
+    if (!GuiStack)
+    {
+        if (ExQueryDepthSList(&MmDeadStackSListHead) < MmMaximumDeadKernelStacks)
+        {
+            SListEntry = ((PSLIST_ENTRY)StackBase) - 1;
+            InterlockedPushEntrySList(&MmDeadStackSListHead, SListEntry);
+            return;
+        }
+    }
+
+    ASSERT(MI_IS_PHYSICAL_ADDRESS(StackBase));
+    StackPages = MiSh4KernelStackPages(GuiStack);
+    PageFrameIndex = (((ULONG_PTR)StackBase & SH4_PHYS_MASK) >> PAGE_SHIFT) - StackPages;
+
+    /* Free the pages like a contiguous memory allocation */
+    OldIrql = MiAcquirePfnLock();
+    for (i = 0; i < StackPages; i++)
+    {
+        Pfn1 = MiGetPfnEntry(PageFrameIndex + i);
+        Pfn1->u3.e1.StartOfAllocation = 0;
+        Pfn1->u3.e1.EndOfAllocation = 0;
+        MI_SET_PFN_DELETED(Pfn1);
+        MiDecrementShareCount(Pfn1, PageFrameIndex + i);
+    }
+    MiReleasePfnLock(OldIrql);
+}
+
+PVOID
+NTAPI
+MmCreateKernelStack(IN BOOLEAN GuiStack,
+                    IN UCHAR Node)
+{
+    PFN_NUMBER PageFrameIndex;
+    PFN_COUNT StackPages;
+    PSLIST_ENTRY SListEntry;
+
+    UNREFERENCED_PARAMETER(Node);
+
+    /* Reuse a dead small stack if there is one */
+    if (!GuiStack && ExQueryDepthSList(&MmDeadStackSListHead))
+    {
+        SListEntry = InterlockedPopEntrySList(&MmDeadStackSListHead);
+        if (SListEntry != NULL)
+            return (SListEntry + 1);
+    }
+
+    StackPages = MiSh4KernelStackPages(GuiStack);
+    PageFrameIndex = MiFindContiguousPages(0,
+                                           MmHighestPhysicalPage,
+                                           0,
+                                           StackPages,
+                                           MmCached);
+    if (!PageFrameIndex) return NULL;
+
+    /* Return the top of the stack */
+    return (PVOID)SH4_P1((PageFrameIndex + StackPages) << PAGE_SHIFT);
+}
+
+NTSTATUS
+NTAPI
+MmGrowKernelStackEx(IN PVOID StackPointer,
+                    IN ULONG GrowSize)
+{
+    PKTHREAD Thread = KeGetCurrentThread();
+    ULONG_PTR Limit = (ULONG_PTR)Thread->StackBase - MmLargeStackSize;
+
+    /* Large stacks are fully committed: only move the limit */
+    if (((ULONG_PTR)StackPointer - GrowSize) < Limit)
+        return STATUS_STACK_OVERFLOW;
+
+    Thread->StackLimit = Limit;
+    return STATUS_SUCCESS;
+}
+
+#else /* !_M_SH */
+
 VOID
 NTAPI
 MmDeleteKernelStack(IN PVOID StackBase,
@@ -527,6 +631,8 @@ MmGrowKernelStackEx(IN PVOID StackPointer,
     Thread->StackLimit = (ULONG_PTR)MiPteToAddress(NewLimitPte);
     return STATUS_SUCCESS;
 }
+
+#endif /* !_M_SH */
 
 NTSTATUS
 NTAPI
