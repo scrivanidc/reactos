@@ -107,6 +107,9 @@ add_dependencies(sh4_fastfat xdk psdk bugcodes)
 # NTOSKRNL_PE_STRIPPED)
 add_subdirectory(ntos)
 
+# User mode: ntdll.dll (sets NTDLL_PE_STRIPPED)
+add_subdirectory(ntdll)
+
 # NLS tables: ANSI (1252) and OEM (437) code pages, and the case table
 set(DC_NLS_DIR ${CMAKE_CURRENT_BINARY_DIR}/nls)
 set(DC_NLS_ANSI ${DC_NLS_DIR}/c_1252.nls)
@@ -189,6 +192,15 @@ target_link_libraries(dcldr PRIVATE gcc)
 add_custom_command(TARGET dcldr POST_BUILD
     COMMAND "${CMAKE_OBJCOPY}" -O binary "$<TARGET_FILE:dcldr>" "${CMAKE_CURRENT_BINARY_DIR}/dcldr.bin"
     COMMENT "Extracting dcldr.bin")
+
+# Files for the boot disk (the SD card): DC_OUTPUT_DIR/sdcard/ReactOS goes
+# to the root of the card's first partition
+set(DC_SDCARD_SYSTEM32 ${DC_OUTPUT_DIR}/sdcard/ReactOS/System32)
+add_custom_target(sdcard
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_SDCARD_SYSTEM32}
+    COMMAND ${CMAKE_COMMAND} -E copy ${NTDLL_PE_STRIPPED} ${DC_SDCARD_SYSTEM32}/ntdll.dll
+    DEPENDS ntdll_pe
+    COMMENT "Collecting the SD card files in ${DC_OUTPUT_DIR}/sdcard")
 
 add_custom_target(cdi
     COMMAND "${CMAKE_COMMAND}" -E env

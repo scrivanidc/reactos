@@ -375,5 +375,15 @@ RtlInterlockedFlushSList(
 #pragma redefine_extname RtlInterlockedFlushSList ExpInterlockedFlushSList
 #endif
 
+#if defined(_M_SH) && defined(__GNUC__)
+/* Both names, like /alternatename above (ntdll exports the Rtl ones) */
+__asm__(".global _RtlInterlockedPopEntrySList\n"
+        ".set _RtlInterlockedPopEntrySList, _ExpInterlockedPopEntrySList\n"
+        ".global _RtlInterlockedPushEntrySList\n"
+        ".set _RtlInterlockedPushEntrySList, _ExpInterlockedPushEntrySList\n"
+        ".global _RtlInterlockedFlushSList\n"
+        ".set _RtlInterlockedFlushSList, _ExpInterlockedFlushSList\n");
+#endif
+
 #endif
 

@@ -264,6 +264,8 @@ RtlWalkFrameChain(OUT PVOID *Callers,
     // FIXME: Hack. Probably won't work if this ever actually manages to run someday.
     Stack = (ULONG_PTR)&Stack;
 #endif
+#elif defined(_M_SH)
+    __asm__("mov r15, %0" : "=r"(Stack) : );
 #else
 #error Unknown architecture
 #endif
