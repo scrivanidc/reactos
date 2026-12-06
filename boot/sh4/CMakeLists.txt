@@ -85,6 +85,23 @@ add_library(sh4_drivers OBJECT
 target_compile_options(sh4_drivers PRIVATE ${SH4_KERNEL_OPTIONS})
 add_dependencies(sh4_drivers xdk psdk bugcodes)
 
+# FAT file system driver (drivers/filesystems/fastfat, unchanged), built in
+# as well; its DriverEntry is renamed so that the kernel can start it
+set(FASTFAT_DIR ${REACTOS_SOURCE_DIR}/drivers/filesystems/fastfat)
+set(FASTFAT_SOURCES)
+foreach(NAME acchksup allocsup cachesup cleanup close create devctrl deviosup
+             dirctrl dirsup dumpsup ea easup fatdata fatinit fatprocssrc
+             fileinfo filobsup flush fsctrl fspdisp lockctrl namesup pnp read
+             resrcsup shutdown splaysup strucsup timesup verfysup volinfo
+             workque write)
+    list(APPEND FASTFAT_SOURCES ${FASTFAT_DIR}/${NAME}.c)
+endforeach()
+add_library(sh4_fastfat OBJECT ${FASTFAT_SOURCES})
+target_include_directories(sh4_fastfat PRIVATE ${FASTFAT_DIR})
+target_compile_definitions(sh4_fastfat PRIVATE DriverEntry=FatDriverEntry)
+target_compile_options(sh4_fastfat PRIVATE ${SH4_KERNEL_OPTIONS})
+add_dependencies(sh4_fastfat xdk psdk bugcodes)
+
 # The kernel image: generic ntoskrnl sources, ke/sh4, the HAL, the boot
 # video driver and the boot disk drivers linked into ntoskrnl.exe (sets
 # NTOSKRNL_PE_STRIPPED)

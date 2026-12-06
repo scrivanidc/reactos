@@ -58,11 +58,14 @@ add_custom_command(
     VERBATIM)
 
 # The sh-pe linker ignores .def files (no DLL support for SH): build the
-# export directory as an .edata section instead
+# export directory as an .edata section instead, with the import pointers
+# and export aliases the built-in drivers link against
 set(KERNEL_EDATA ${CMAKE_CURRENT_BINARY_DIR}/edata.S)
+set(KERNEL_ALIASES ${CMAKE_CURRENT_BINARY_DIR}/aliases.ld)
 add_custom_command(
-    OUTPUT ${KERNEL_EDATA}
+    OUTPUT ${KERNEL_EDATA} ${KERNEL_ALIASES}
     COMMAND ${CMAKE_COMMAND} "-DDEF=${KERNEL_DEF}" "-DOUTPUT=${KERNEL_EDATA}"
+            "-DALIASES=${KERNEL_ALIASES}"
             -DIMAGE_NAME=ntoskrnl.exe "-DIMAGE_BASE=${SH4_KERNEL_IMAGE_BASE}"
             -P ${CMAKE_CURRENT_SOURCE_DIR}/gen-edata.cmake
     DEPENDS ${KERNEL_DEF} ${CMAKE_CURRENT_SOURCE_DIR}/gen-edata.cmake
@@ -110,8 +113,10 @@ add_custom_command(
         $<TARGET_OBJECTS:sh4_hal>
         $<TARGET_OBJECTS:sh4_bootvid>
         $<TARGET_OBJECTS:sh4_drivers>
+        $<TARGET_OBJECTS:sh4_fastfat>
         --whole-archive ${KERNEL_GUID_LIB_FILES} --no-whole-archive
         --start-group ${KERNEL_LIB_FILES} ${SH4_KERNEL_LIBGCC} --end-group
+        ${KERNEL_ALIASES}
     COMMAND ${SH4_PE_OBJCOPY} --strip-debug --remove-section=.comment
         ${NTOSKRNL_PE} ${NTOSKRNL_PE_STRIPPED}
     DEPENDS
@@ -120,7 +125,8 @@ add_custom_command(
         $<TARGET_OBJECTS:sh4_hal>
         $<TARGET_OBJECTS:sh4_bootvid>
         $<TARGET_OBJECTS:sh4_drivers>
-        ${KERNEL_GUID_LIBS} ${KERNEL_LIBS}
+        $<TARGET_OBJECTS:sh4_fastfat>
+        ${KERNEL_GUID_LIBS} ${KERNEL_LIBS} ${KERNEL_ALIASES}
     COMMAND_EXPAND_LISTS
     VERBATIM
     COMMENT "Linking ntoskrnl.exe (PE)")

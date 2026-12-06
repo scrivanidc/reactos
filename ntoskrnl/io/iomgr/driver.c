@@ -1066,6 +1066,12 @@ IopInitializeBootDrivers(VOID)
            drivers are linked into the kernel image. No SD card is not fatal,
            the boot device check reports it. */
         extern DRIVER_INITIALIZE DcSdDriverEntry;
+        extern DRIVER_INITIALIZE FatDriverEntry;
+
+        RtlInitUnicodeString(&DriverName, L"\\FileSystem\\FastFat");
+        Status = IoCreateDriver(&DriverName, FatDriverEntry);
+        if (!NT_SUCCESS(Status))
+            DPRINT1("FAT file system driver: 0x%lx\n", Status);
 
         RtlInitUnicodeString(&DriverName, L"\\Driver\\DcSd");
         Status = IoCreateDriver(&DriverName, DcSdDriverEntry);
