@@ -17,7 +17,7 @@ paging file. The G1 ATA driver will use DMA only.
 | 2a | Exceptions and interrupts (trap frames), IRQL in the HAL, TMU clock | done (Flycast) |
 | 2b | MMU on: page tables, TLB refill, cache colors | done (console only: Flycast has no MMU emulation here) |
 | 2c | Link the generic kernel (Ke, Rtl, Ex, Mm, Ob...) and run KiInitializeKernel | done (console): executive phases 0 and 1, threads, clock, paged pool; stops with INACCESSIBLE_BOOT_DEVICE (no disk driver yet) |
-| 3a | SD card on the SCI port (hardware SPI + DMA), disk class stack, FAT; FreeLoader for SH-4 loading PE images | |
+| 3a | SD card on the SCI port, disk driver, FAT file system | done (console): built-in SD disk driver (read-only, polled SPI) and fastfat mount the card; `PsLocateSystemDll` opens and reads `\ReactOS\System32\ntdll.dll`. Later: writes, DMA |
 | 3b | G1 ATA DMA driver (IDE disk or SSD) under the same disk stack | |
 | 4 | Paging file on the disk, native user mode (smss, a shell) | |
 | 5 | Minimal GUI (csrss + win32k + framebuffer display driver + Maple input) | |
@@ -184,6 +184,34 @@ each area borrows from the closest existing design:
   Until the boot video driver owns the display, the kernel's serial output
   is echoed on the stub's framebuffer console (`u.Sh4.EarlyConsolePutChar`),
   so early messages and bug checks show without a serial cable.
+* **Built-in boot drivers.** The stub loads no driver images, so the boot
+  disk drivers are linked into `ntoskrnl.exe` and `IopInitializeBootDrivers`
+  starts them with `IoCreateDriver`, next to RAW: fastfat (unchanged, its
+  `DriverEntry` renamed `FatDriverEntry`) and the SD card driver. Such drivers
+  call the exported names as if they imported them, so `gen-edata.cmake` also
+  emits the import pointers of the data exports (`__imp_Name`) and
+  `aliases.ld`, which `PROVIDE`s every export whose name differs from its
+  symbol (`ExRaiseStatus=RtlRaiseStatus`).
+* **SD card** (`drivers/storage/dcsd`). `sdspi.c` drives the card in SPI mode
+  over the SCI in clocked synchronous mode (bytes bit-reversed: the SCI is
+  LSB first; card select on PA7; 312.5 kHz to initialize, 12.5 MHz after);
+  the stub and the kernel both build it. `dcsd.c` is a legacy disk driver:
+  `\Device\Harddisk0\DR0` (`Partition0`) and one `PartitionN` per primary
+  partition. It stores the data through the P1 alias of the MDL pages, the
+  color every cached mapping shares, then writes it back. When the card has
+  an MBR, the stub lists it in `ArcDiskInformation` (signature and negated
+  checksum of sector 0) and boots from `multi(0)disk(0)rdisk(0)partition(1)`.
+  The stub's report stays on screen for 10 seconds (TMU2) before the kernel
+  takes the display over.
+* **Alignment fixup** (`ke/sh4/align.c`). GCC has no `__unaligned`, so code
+  reading through `UNALIGNED` pointers does word/longword accesses at odd
+  addresses, which the SH-4 rejects. As NT did on MIPS and Alpha, the
+  address error handler emulates every `MOV.W`/`MOV.L` form byte by byte
+  (also in a delay slot, emulating the branch) and resumes.
+* **SEH (open issue).** The kernel is built with the dummy PSEH
+  (`_USE_DUMMY_PSEH`): `__finally` blocks run but `__except` never catches,
+  so any raised exception, such as a file system error, bug checks. A real
+  SH-4 implementation is needed before user mode.
 * **Caches.** The boot ROM starts 1ST_READ.BIN with both caches disabled
   (CCR = 0 on real hardware); `boot/sh4/startup.S` enables them from P2.
 * **trapa vectors.** 0x20 system call, 0x21 64-bit compare-exchange,
@@ -201,17 +229,15 @@ sdk/include/reactos/sh4/sh4gcc.h            MinGW predefined macros for sh-elf G
 sdk/include/xdk/sh4/ke.h, mm.h              IRQL, KPCR, CONTEXT, memory layout (DDK)
 sdk/include/ndk/sh4/ketypes.h, mmtypes.h    KTRAP_FRAME, KPRCB, KIPCR, PTE formats
 sdk/tools/sh4/                              sh-pe binutils build script and patch
-```
-
 ntoskrnl/include/internal/sh4/              ke.h, mm.h (P3 system space layout), intrin_i.h
-```
-
-ntoskrnl/ke/sh4/                            entry, traps, context switch, exceptions, system services
+ntoskrnl/ke/sh4/                            entry, traps, context switch, exceptions, system services, alignment fixup
 ntoskrnl/mm/ARM3/sh4/, ntoskrnl/mm/sh4/      memory manager initialization, cache coherency, address spaces
 ntoskrnl/kd/sh4/, ntoskrnl/kd64/sh4/         SCIF debug port, KD support routines
 hal/halsh4/                                 IRQL, clock and performance counter (TMU), RTC (AICA), spinlocks
 boot/sh4/ntos/                              kernel image build (PE link, export directory)
 drivers/base/bootvid/framebuf/              reused unchanged (lfbbvid)
+drivers/storage/dcsd/                       SD card over SCI: SPI core (stub + kernel) and disk driver
+drivers/filesystems/fastfat/                reused unchanged, built into ntoskrnl.exe
 ```
 
 ## Emulators
