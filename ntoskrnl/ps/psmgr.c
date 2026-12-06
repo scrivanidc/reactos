@@ -209,6 +209,42 @@ PsLocateSystemDll(VOID)
                         0);
     if (!NT_SUCCESS(Status))
     {
+#if defined(_M_SH)
+        /* Bring-up: tell which part of the path is missing */
+        static PCWSTR const Paths[] =
+        {
+            L"\\SystemRoot",
+            L"\\SystemRoot\\System32",
+            L"\\Device\\Harddisk0\\Partition1\\ReactOS",
+            L"\\Device\\Harddisk0\\Partition1\\ReactOS\\System32",
+            L"\\Device\\Harddisk0\\Partition1\\ReactOS\\System32\\ntdll.dll",
+            L"\\??\\C:\\ReactOS\\System32\\ntdll.dll",
+        };
+        ULONG i;
+
+        DPRINT1("Cannot open %wZ: 0x%lx\n", &PsNtDllPathName, Status);
+        for (i = 0; i < RTL_NUMBER_OF(Paths); i++)
+        {
+            UNICODE_STRING Name;
+            NTSTATUS TestStatus;
+
+            RtlInitUnicodeString(&Name, Paths[i]);
+            InitializeObjectAttributes(&ObjectAttributes,
+                                       &Name,
+                                       OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
+                                       NULL,
+                                       NULL);
+            TestStatus = ZwOpenFile(&FileHandle,
+                                    FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+                                    &ObjectAttributes,
+                                    &IoStatusBlock,
+                                    FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                    0);
+            DPRINT1("  %wZ: 0x%lx\n", &Name, TestStatus);
+            if (NT_SUCCESS(TestStatus))
+                ZwClose(FileHandle);
+        }
+#endif
         /* Failed, bugcheck */
         KeBugCheckEx(PROCESS1_INITIALIZATION_FAILED, Status, 2, 0, 0);
     }

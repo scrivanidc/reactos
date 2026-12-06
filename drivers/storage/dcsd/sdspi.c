@@ -11,7 +11,9 @@
  * byte is bit-reversed on the way in and out.
  *
  * The card runs at 312.5 kHz during initialization and 12.5 MHz (Pclk/4,
- * the SCI maximum) afterwards. Polled transfers.
+ * the SCI maximum) afterwards. Polled transfers. CRC checking is turned on
+ * (CMD59): commands carry their CRC7, received data blocks are checked
+ * against their CRC16 and read again when it does not match.
  *
  * Freestanding code: the boot stub and the kernel SD disk driver (dcsd.c)
  * both build this file.
@@ -61,6 +63,7 @@
 #define SD_CMD9_SEND_CSD            9
 #define SD_CMD16_SET_BLOCKLEN       16
 #define SD_CMD17_READ_SINGLE_BLOCK  17
+#define SD_CMD59_CRC_ON_OFF         59
 #define SD_CMD55_APP_CMD            55
 #define SD_CMD58_READ_OCR           58
 #define SD_ACMD41_SEND_OP_COND      41
@@ -69,8 +72,12 @@
 #define SD_R1_ILLEGAL_COMMAND       0x04
 #define SD_TOKEN_START_BLOCK        0xFE
 
+#define SD_READ_ATTEMPTS            5
+
 static int SdReady;
 static int SdBlockAddressing;
+static int SdCrcEnabled;
+static unsigned SdRetries;
 static const char *SdError = "not initialized";
 
 static inline uint8_t SciRead8(uintptr_t Address)
@@ -172,6 +179,43 @@ static uint8_t SdExchange(uint8_t Value)
     return SdReverseBits(Value);
 }
 
+/* CRC7 of a command (x^7 + x^3 + 1), returned with the end bit */
+static uint8_t SdCrc7(const uint8_t *Data, unsigned Length)
+{
+    uint8_t Crc = 0, Byte;
+    unsigned i, Bit;
+
+    for (i = 0; i < Length; i++)
+    {
+        Byte = Data[i];
+        for (Bit = 0; Bit < 8; Bit++)
+        {
+            Crc <<= 1;
+            if ((Byte ^ Crc) & 0x80)
+                Crc ^= 0x09;
+            Byte <<= 1;
+        }
+    }
+    return (uint8_t)(((Crc & 0x7F) << 1) | 1);
+}
+
+/* CRC16 of a data block (CCITT, x^16 + x^12 + x^5 + 1, initial 0) */
+static uint16_t SdCrc16(const uint8_t *Data, unsigned Length)
+{
+    uint16_t Crc = 0;
+    unsigned i;
+
+    for (i = 0; i < Length; i++)
+    {
+        Crc = (uint16_t)((Crc >> 8) | (Crc << 8));
+        Crc ^= Data[i];
+        Crc ^= (Crc & 0xFF) >> 4;
+        Crc ^= (uint16_t)(Crc << 12);
+        Crc ^= (uint16_t)((Crc & 0xFF) << 5);
+    }
+    return Crc;
+}
+
 /* Wait until the card releases the data line (busy cards hold it low) */
 static int SdWaitReady(void)
 {
@@ -188,24 +232,20 @@ static int SdWaitReady(void)
 /* Send a command and return its R1 response (0xFF: no response) */
 static uint8_t SdCommand(uint8_t Command, uint32_t Argument)
 {
-    uint8_t Crc = 0x01, Response;
+    uint8_t Frame[6], Response;
     unsigned i;
-
-    /* The only commands sent while CRC checking is on in SPI mode */
-    if (Command == SD_CMD0_GO_IDLE)
-        Crc = 0x95;
-    else if (Command == SD_CMD8_SEND_IF_COND)
-        Crc = 0x87;
 
     if (Command != SD_CMD0_GO_IDLE)
         SdWaitReady();
 
-    SdExchange(0x40 | Command);
-    SdExchange((uint8_t)(Argument >> 24));
-    SdExchange((uint8_t)(Argument >> 16));
-    SdExchange((uint8_t)(Argument >> 8));
-    SdExchange((uint8_t)Argument);
-    SdExchange(Crc);
+    Frame[0] = (uint8_t)(0x40 | Command);
+    Frame[1] = (uint8_t)(Argument >> 24);
+    Frame[2] = (uint8_t)(Argument >> 16);
+    Frame[3] = (uint8_t)(Argument >> 8);
+    Frame[4] = (uint8_t)Argument;
+    Frame[5] = SdCrc7(Frame, 5);
+    for (i = 0; i < sizeof(Frame); i++)
+        SdExchange(Frame[i]);
 
     /* The response comes within 8 bytes, with bit 7 clear */
     for (i = 0; i < 10; i++)
@@ -247,6 +287,7 @@ int DcSdInit(void)
     int Version2 = 0;
 
     SdReady = 0;
+    SdRetries = 0;
     SdSciSetup(SCI_BRR_312K5);
 
     /* At least 74 clocks with the card deselected */
@@ -264,6 +305,9 @@ int DcSdInit(void)
         if (i >= 10)
             return SdFail("no card (no answer to CMD0)");
     }
+
+    /* Have the card check the commands and send valid data CRCs */
+    SdCrcEnabled = (SdCommand(SD_CMD59_CRC_ON_OFF, 1) == SD_R1_IDLE);
 
     /* SD version 2 cards answer CMD8 with the echoed check pattern */
     Response = SdCommand(SD_CMD8_SEND_IF_COND, 0x000001AA);
@@ -318,6 +362,7 @@ int DcSdInit(void)
 static int SdReceiveData(uint8_t *Data, unsigned Length)
 {
     uint8_t Token = 0xFF;
+    uint16_t Crc;
     unsigned i;
 
     for (i = 0; i < SD_WAIT_LOOPS; i++)
@@ -327,14 +372,21 @@ static int SdReceiveData(uint8_t *Data, unsigned Length)
             break;
     }
     if (Token != SD_TOKEN_START_BLOCK)
+    {
+        SdError = "no data token";
         return -1;
+    }
 
     for (i = 0; i < Length; i++)
         Data[i] = SdExchange(0xFF);
 
-    /* CRC (unchecked) */
-    SdExchange(0xFF);
-    SdExchange(0xFF);
+    Crc = (uint16_t)(SdExchange(0xFF) << 8);
+    Crc |= SdExchange(0xFF);
+    if (SdCrcEnabled && (Crc != SdCrc16(Data, Length)))
+    {
+        SdError = "data CRC error";
+        return -1;
+    }
     return 0;
 }
 
@@ -342,15 +394,24 @@ int DcSdReadCapacity(uint32_t *SectorCount)
 {
     uint8_t Csd[16];
     uint32_t Size, Multiplier, BlockLength;
+    unsigned Attempt;
 
     if (!SdReady)
         return -1;
 
-    SdSetSelect(1);
-    if (SdCommand(SD_CMD9_SEND_CSD, 0) != 0)
-        return SdFail("CSD command failed (CMD9)");
-    if (SdReceiveData(Csd, sizeof(Csd)) != 0)
-        return SdFail("no CSD data");
+    for (Attempt = 0; ; Attempt++)
+    {
+        SdSetSelect(1);
+        if (SdCommand(SD_CMD9_SEND_CSD, 0) != 0)
+            SdError = "CSD command failed (CMD9)";
+        else if (SdReceiveData(Csd, sizeof(Csd)) == 0)
+            break;
+
+        SdDeselect();
+        if (Attempt + 1 >= SD_READ_ATTEMPTS)
+            return SdFail(SdError);
+        SdRetries++;
+    }
     SdDeselect();
 
     switch (Csd[0] >> 6)
@@ -378,19 +439,39 @@ int DcSdReadCapacity(uint32_t *SectorCount)
 
 int DcSdReadBlock(uint32_t Block, void *Buffer)
 {
+    unsigned Attempt;
+
     if (!SdReady)
         return -1;
 
-    SdSetSelect(1);
+    /* A failed read leaves the card usable: try again, then give up on
+       this block only */
+    for (Attempt = 0; Attempt < SD_READ_ATTEMPTS; Attempt++)
+    {
+        if (Attempt != 0)
+            SdRetries++;
 
-    if (SdCommand(SD_CMD17_READ_SINGLE_BLOCK, SdBlockAddressing ? Block : Block * 512) != 0)
-        return SdFail("read command failed (CMD17)");
+        SdSetSelect(1);
+        if (SdCommand(SD_CMD17_READ_SINGLE_BLOCK, SdBlockAddressing ? Block : Block * 512) != 0)
+            SdError = "read command failed (CMD17)";
+        else if (SdReceiveData(Buffer, 512) == 0)
+        {
+            SdDeselect();
+            return 0;
+        }
+        SdDeselect();
+    }
+    return -1;
+}
 
-    if (SdReceiveData(Buffer, 512) != 0)
-        return SdFail("no data token");
+unsigned DcSdRetryCount(void)
+{
+    return SdRetries;
+}
 
-    SdDeselect();
-    return 0;
+int DcSdCrcEnabled(void)
+{
+    return SdCrcEnabled;
 }
 
 const char *DcSdStatus(void)

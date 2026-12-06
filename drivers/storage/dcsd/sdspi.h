@@ -23,3 +23,9 @@ int DcSdReadBlock(uint32_t Block, void *Buffer);
 
 /* Card type after a successful DcSdInit, or the reason it failed */
 const char *DcSdStatus(void);
+
+/* Reads (commands or blocks) repeated after an error since DcSdInit */
+unsigned DcSdRetryCount(void);
+
+/* Nonzero if the card accepted CRC checking (CMD59) */
+int DcSdCrcEnabled(void);

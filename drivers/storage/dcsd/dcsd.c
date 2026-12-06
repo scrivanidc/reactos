@@ -97,14 +97,20 @@ DcSdReadToMdl(
 {
     PPFN_NUMBER Page = MmGetMdlPfnArray(Mdl);
     ULONG Offset = MmGetMdlByteOffset(Mdl);
-    ULONG Done, Chunk, Copied;
+    ULONG Done, Chunk, Copied, Retries;
 
     for (Done = 0; Done < Length; Done += DCSD_SECTOR_SIZE, Sector++)
     {
+        Retries = DcSdRetryCount();
         if (DcSdReadBlock((ULONG)Sector, DcSdBuffer) != 0)
         {
             DPRINT1("DcSd: sector %I64u: %s\n", Sector, DcSdStatus());
             return STATUS_IO_DEVICE_ERROR;
+        }
+        if (DcSdRetryCount() != Retries)
+        {
+            DPRINT1("DcSd: sector %I64u read %lu more time(s): %s\n",
+                    Sector, DcSdRetryCount() - Retries, DcSdStatus());
         }
 
         /* A sector may straddle two pages of the buffer */
@@ -413,8 +419,9 @@ DcSdDriverEntry(
         }
     }
 
-    DPRINT1("DcSd: SD card %s, %lu MB, signature %08lx, %lu partition(s)\n",
-            DcSdStatus(), DcSdSectorCount / 2048, DcSdSignature, Partitions);
+    DPRINT1("DcSd: SD card %s, %lu MB, signature %08lx, %lu partition(s), CRC %s\n",
+            DcSdStatus(), DcSdSectorCount / 2048, DcSdSignature, Partitions,
+            DcSdCrcEnabled() ? "checked" : "unchecked");
     return STATUS_SUCCESS;
 }
 

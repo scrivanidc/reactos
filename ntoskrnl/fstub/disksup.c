@@ -668,6 +668,9 @@ HalpNextDriveLetter(
         /* If linking worked, the letter was free ;-) */
         if (NT_SUCCESS(IoCreateSymbolicLink(&DosDevice, DeviceName)))
         {
+#if defined(_M_SH)
+            DPRINT1("Drive %c: is %wZ (boot device %Z)\n", i, DeviceName, NtDeviceName);
+#endif
             /* If it worked, if we were managing system path, update manually */
             if (NT_SUCCESS(RtlAnsiStringToUnicodeString(&NtDeviceNameU, NtDeviceName, TRUE)))
             {
