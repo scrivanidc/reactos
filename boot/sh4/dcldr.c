@@ -10,6 +10,7 @@
  */
 
 #include "dcldr.h"
+#include "sd.h"
 
 #define COLOR_TEXT      DC_RGB(0xC0, 0xC0, 0xC0)
 #define COLOR_LABEL     DC_RGB(0x80, 0xC0, 0xFF)
@@ -104,6 +105,42 @@ static void DcLabel(const char *Label)
     DcConSetColors(COLOR_VALUE, COLOR_BACK);
 }
 
+/* Phase 3a test: read the master boot record of the SD card on the SCI */
+static void DcReportSdCard(void)
+{
+    static uint8_t Mbr[512] __attribute__((aligned(4)));
+    unsigned i;
+
+    DcLabel("SD card (SCI)");
+    if (DcSdInit() != 0)
+    {
+        DcPrintf("%s\n", DcSdStatus());
+        return;
+    }
+    DcPrintf("%s\n", DcSdStatus());
+
+    DcLabel("SD sector 0");
+    if (DcSdReadBlock(0, Mbr) != 0)
+    {
+        DcPrintf("%s\n", DcSdStatus());
+        return;
+    }
+    DcPrintf("signature %02x%02x%02x%02x, boot mark %02x%02x\n",
+             Mbr[443], Mbr[442], Mbr[441], Mbr[440], Mbr[510], Mbr[511]);
+
+    for (i = 0; i < 4; i++)
+    {
+        const uint8_t *Entry = &Mbr[446 + i * 16];
+        uint32_t Start = Entry[8] | (Entry[9] << 8) | (Entry[10] << 16) | ((uint32_t)Entry[11] << 24);
+        uint32_t Count = Entry[12] | (Entry[13] << 8) | (Entry[14] << 16) | ((uint32_t)Entry[15] << 24);
+
+        if (!Entry[4])
+            continue;
+        DcLabel("SD partition");
+        DcPrintf("%u: type %02x, start %u, %u MB\n", i + 1, Entry[4], Start, Count / 2048);
+    }
+}
+
 static void DcHeader(void)
 {
     DcConFillLine(0, COLOR_BAR);
@@ -175,6 +212,8 @@ void DcLdrMain(void)
 
     DcLabel("MMUCR");
     DcPrintf("%08x\n", DcRead32(SH4_REG_MMUCR));
+
+    DcReportSdCard();
 
     DcConPuts("\n");
     DcConSetColors(COLOR_OK, COLOR_BACK);

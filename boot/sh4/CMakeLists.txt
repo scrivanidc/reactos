@@ -131,6 +131,7 @@ add_executable(dcldr
     fbcon.c
     rtl.c
     loader.c
+    sd.c
     "${CMAKE_CURRENT_BINARY_DIR}/vgafont_data.c"
     "${CMAKE_CURRENT_BINARY_DIR}/payload.S")
 add_dependencies(dcldr xdk psdk bugcodes ntoskrnl_pe dc_boot_data)
@@ -140,7 +141,7 @@ set_target_properties(dcldr PROPERTIES SUFFIX ".elf")
 target_include_directories(dcldr PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
 # The stub needs no SEH and calls its own freestanding runtime
-set_source_files_properties(startup.S dcldr.c video.c fbcon.c rtl.c
+set_source_files_properties(startup.S dcldr.c video.c fbcon.c rtl.c sd.c
     PROPERTIES COMPILE_OPTIONS "-ffreestanding;-fno-tree-loop-distribute-patterns")
 
 target_compile_options(dcldr PRIVATE ${SH4_IMAGE_OPTIONS} -fno-ident)
