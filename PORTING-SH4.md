@@ -208,10 +208,18 @@ each area borrows from the closest existing design:
   addresses, which the SH-4 rejects. As NT did on MIPS and Alpha, the
   address error handler emulates every `MOV.W`/`MOV.L` form byte by byte
   (also in a delay slot, emulating the branch) and resumes.
-* **SEH (open issue).** The kernel is built with the dummy PSEH
-  (`_USE_DUMMY_PSEH`): `__finally` blocks run but `__except` never catches,
-  so any raised exception, such as a file system error, bug checks. A real
-  SH-4 implementation is needed before user mode.
+* **SEH** (`sdk/lib/pseh/sh4`). The i386 GCC PSEH2, frame based: the
+  registration list is `NT_TIB.ExceptionList` at GBR in both modes, and
+  `RtlDispatchException`/`RtlUnwind` are the i386 ones. Filters and
+  `__finally` bodies are GCC nested functions, called with their static
+  chain (r3) read from their trampoline, which never runs (so
+  `__ic_invalidate` is a no-op); the `__except` entry works like
+  setjmp/longjmp over r8-r14, r15, MACH and MACL. G++ has no nested
+  functions: C++ code keeps the dummy PSEH. System services run with an
+  empty chain; `KiExceptionExit` (NtContinue, NtRaiseException) restores
+  it from the trap frame like `KiServiceExit2` on i386, or a kernel-mode
+  `RtlUnwind` would resume with no handlers. A boot self-test
+  (`ke/sh4/sehtest.c`) checks five cases in phase 1.
 * **Caches.** The boot ROM starts 1ST_READ.BIN with both caches disabled
   (CCR = 0 on real hardware); `boot/sh4/startup.S` enables them from P2.
 * **trapa vectors.** 0x20 system call, 0x21 64-bit compare-exchange,
