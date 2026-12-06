@@ -125,9 +125,11 @@ KdPortGetByteEx(
 }
 
 /*
- * Until the boot video driver owns the display, show the serial output on
- * the screen as well, through the boot stub's console: early messages and
- * early bug checks are visible without a serial cable.
+ * During executive phase 0, show the serial output on the screen as well,
+ * through the boot stub's console: early messages and early bug checks are
+ * visible without a serial cable. Phase 1 starts the boot video driver,
+ * which takes the display over; echoing a line feed there (the stub
+ * console scrolling the frame buffer) hung the console boot.
  */
 static
 VOID
@@ -136,7 +138,7 @@ KdpSh4EchoToScreen(
 {
     VOID (*EarlyConsolePutChar)(CHAR);
 
-    if (!KeLoaderBlock || InbvIsBootDriverInstalled())
+    if (!KeLoaderBlock || (ExpInitializationPhase != 0) || InbvIsBootDriverInstalled())
         return;
 
     EarlyConsolePutChar = (PVOID)KeLoaderBlock->u.Sh4.EarlyConsolePutChar;
