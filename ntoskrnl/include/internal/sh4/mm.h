@@ -218,17 +218,18 @@ MiSh4PrepareValidPte(
     ((((ULONG_PTR)(PointerPte)) & (PAGE_SIZE - 1)) == 0)
 
 /*
- * Decodes a Prototype PTE into the underlying PTE. The offset from the
- * paged pool start is stored shifted right by 2: low 8 bits in
- * ProtoAddressLow, the rest in ProtoAddressHigh (see ndk/sh4/mmtypes.h).
+ * Decodes a Prototype PTE into the underlying PTE: the offset from the
+ * paged pool start as MI_MAKE_PROTOTYPE_PTE stores it, bits 8:2 in
+ * ProtoAddressLow and bits 29:9 in ProtoAddressHigh.
  */
 #define MiProtoPteToPte(x)                  \
     (PMMPTE)((ULONG_PTR)MmPagedPoolStart +  \
-             (((x)->u.Proto.ProtoAddressHigh << 10) | ((x)->u.Proto.ProtoAddressLow << 2)))
+             (((x)->u.Proto.ProtoAddressHigh << 9) | ((x)->u.Proto.ProtoAddressLow << 2)))
 
 /*
- * Decodes a Subsection PTE into the subsection. The offset is stored
- * shifted right by 3: low 3 bits in SubsectionAddressLow.
+ * Decodes a Subsection PTE into the subsection: offset bits 5:3 in
+ * SubsectionAddressLow, bits 26:6 in SubsectionAddressHigh (the SH-4
+ * MI_MAKE_SUBSECTION_PTE in miarm.h; the PTE has room for 3 low bits only).
  */
 #define MiSubsectionPteToSubsection(x)                              \
     ((x)->u.Subsect.WhichPool == PagedPool) ?                       \

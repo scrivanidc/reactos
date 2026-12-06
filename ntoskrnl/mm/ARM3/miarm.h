@@ -945,12 +945,21 @@ MI_MAKE_SUBSECTION_PTE(IN PMMPTE NewPte,
         NewPte->u.Subsect.WhichPool = NonPagedPool;
     }
 
+#if defined(_M_SH)
+    /*
+     * The SH-4 PTE keeps 3 low bits (5:3) and 21 high bits (26:6), see
+     * MiSubsectionPteToSubsection in sh4/mm.h
+     */
+    NewPte->u.Subsect.SubsectionAddressLow = (Offset & 0x38) >> 3;
+    NewPte->u.Subsect.SubsectionAddressHigh = (Offset & 0x7FFFFC0) >> 6;
+#else
     /*
      * 4 bits go in the "low" (but we assume the bottom 3 are zero)
      * and the other 20 bits go in the "high"
      */
     NewPte->u.Subsect.SubsectionAddressLow = (Offset & 0x78) >> 3;
     NewPte->u.Subsect.SubsectionAddressHigh = (Offset & 0xFFFFF80) >> 7;
+#endif
 }
 
 FORCEINLINE
