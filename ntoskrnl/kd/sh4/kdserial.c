@@ -152,14 +152,15 @@ KdPortPutByteEx(
 {
     UNREFERENCED_PARAMETER(PortInformation);
 
-    KdpSh4EchoToScreen(ByteToSend);
-
     while (!(READ_REGISTER_USHORT((PUSHORT)SH4_REG_SCIF_SCFSR2) & SCFSR2_TDFE))
         ;
 
     WRITE_REGISTER_UCHAR((PUCHAR)SH4_REG_SCIF_SCFTDR2, ByteToSend);
     WRITE_REGISTER_USHORT((PUSHORT)SH4_REG_SCIF_SCFSR2,
                           READ_REGISTER_USHORT((PUSHORT)SH4_REG_SCIF_SCFSR2) & 0xFF9F);
+
+    /* The serial port first: whatever happens on the screen, the byte is out */
+    KdpSh4EchoToScreen(ByteToSend);
 }
 
 /* EOF */
