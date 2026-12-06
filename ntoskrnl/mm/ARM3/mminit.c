@@ -1779,6 +1779,11 @@ MiBuildPagedPool(VOID)
     TempPte = ValidKernelPte;
     ASSERT(PPE_PER_PAGE == 1);
     TempPte.u.Hard.PageFrameNumber = MmSystemPageDirectory[0];
+#ifdef _M_SH
+    /* Page directories are only accessed uncached on SH-4: the TLB-miss
+       handler reads them from memory (see mm/ARM3/sh4/init.c) */
+    TempPte.u.Hard.Cached = 0;
+#endif
     MI_WRITE_VALID_PTE(PointerPte, TempPte);
 #endif
 
