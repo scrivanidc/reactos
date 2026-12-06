@@ -539,11 +539,22 @@ _main(IN INT argc,
         SmpReleasePrivilege(State);
 
         /* Wait on either CSRSS or the initial command to die */
-        Status = NtWaitForMultipleObjects(RTL_NUMBER_OF(Handles),
-                                          Handles,
-                                          WaitAny,
-                                          FALSE,
-                                          NULL);
+        if (Handles[0] == NULL)
+        {
+            /* No Windows subsystem was configured (native-only system, such
+               as the SH-4 port for now): only the initial command can die */
+            Status = NtWaitForSingleObject(Handles[1], FALSE, NULL);
+            if (Status == STATUS_WAIT_0)
+                Status = STATUS_WAIT_1;
+        }
+        else
+        {
+            Status = NtWaitForMultipleObjects(RTL_NUMBER_OF(Handles),
+                                              Handles,
+                                              WaitAny,
+                                              FALSE,
+                                              NULL);
+        }
         if (Status == STATUS_WAIT_0)
         {
             /* CSRSS is dead, get its exit code */

@@ -107,10 +107,11 @@ add_dependencies(sh4_fastfat xdk psdk bugcodes)
 # NTOSKRNL_PE_STRIPPED)
 add_subdirectory(ntos)
 
-# User mode: ntdll.dll and smss.exe (set NTDLL_PE_STRIPPED, NTDLL_IMPLIB_DEF and
-# SMSS_PE_STRIPPED)
+# User mode: ntdll.dll, smss.exe and the dchello.exe test program (set
+# NTDLL_PE_STRIPPED, NTDLL_IMPLIB_DEF, SMSS_PE_STRIPPED and DCHELLO_PE_STRIPPED)
 add_subdirectory(ntdll)
 add_subdirectory(smss)
+add_subdirectory(dchello)
 
 # NLS tables: ANSI (1252) and OEM (437) code pages, and the case table
 set(DC_NLS_DIR ${CMAKE_CURRENT_BINARY_DIR}/nls)
@@ -141,7 +142,8 @@ set(DC_HIVE_INFS
     ${REACTOS_SOURCE_DIR}/boot/bootdata/hivedef.inf
     ${REACTOS_SOURCE_DIR}/boot/bootdata/hivesft.inf
     ${REACTOS_SOURCE_DIR}/boot/bootdata/hivesys.inf
-    ${REACTOS_SOURCE_DIR}/boot/bootdata/livecd.inf)
+    ${REACTOS_SOURCE_DIR}/boot/bootdata/livecd.inf
+    ${CMAKE_CURRENT_SOURCE_DIR}/dreamcast.inf)
 set(DC_HIVE_INFS_UTF16)
 set(DC_HIVE_COMMANDS)
 foreach(INF ${DC_HIVE_INFS})
@@ -219,8 +221,9 @@ add_custom_target(sdcard
     COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_SDCARD_SYSTEM32}/Config
     COMMAND ${CMAKE_COMMAND} -E copy ${NTDLL_PE_STRIPPED} ${DC_SDCARD_SYSTEM32}/ntdll.dll
     COMMAND ${CMAKE_COMMAND} -E copy ${SMSS_PE_STRIPPED} ${DC_SDCARD_SYSTEM32}/smss.exe
+    COMMAND ${CMAKE_COMMAND} -E copy ${DCHELLO_PE_STRIPPED} ${DC_SDCARD_SYSTEM32}/dchello.exe
     ${DC_SDCARD_HIVE_COMMANDS}
-    DEPENDS ntdll_pe smss_pe ${DC_HIVE_FILES}
+    DEPENDS ntdll_pe smss_pe dchello_pe ${DC_HIVE_FILES}
     COMMENT "Collecting the SD card files in ${DC_OUTPUT_DIR}/sdcard")
 
 add_custom_target(cdi

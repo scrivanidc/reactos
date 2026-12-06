@@ -1,0 +1,18 @@
+; Registry settings of the SH-4 (Sega Dreamcast) port, applied after the
+; standard hive files (boot/sh4/CMakeLists.txt)
+
+[Version]
+Signature = "$Windows NT$"
+
+[DelReg]
+
+; No GUI subsystem yet: smss must not load win32k.sys
+HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\SubSystems","Kmode"
+
+[AddReg]
+
+; No Windows subsystem (csrss) yet: only the internal debug entry
+HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\SubSystems","Required",0x00010000,"Debug"
+
+; Initial command: the native test program, instead of winlogon
+HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager","Execute",0x00010000,"dchello.exe"
