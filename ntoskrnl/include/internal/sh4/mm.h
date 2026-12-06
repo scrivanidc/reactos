@@ -15,9 +15,10 @@
  *
  *   0xC0000000 page tables (self map)       0xC9000000 session space
  *   0xC0400000 hyperspace                   0xD0000000 paged pool
- *   0xC0C00000 system cache working set     0xD8000000 system PTEs and
- *   0xC1000000 system cache                            nonpaged pool
- *   0xDFBFF000 debug mapping                0xDFC00000 HAL
+ *   0xC0C00000 system cache working set     0xD8000000 system PTEs, PFN
+ *   0xC1000000 system cache                            database, nonpaged pool
+ *   0xC8000000 system view space            0xDFBFF000 debug mapping
+ *                                           0xDFC00000 HAL
  *
  * See PORTING-SH4.md for the rationale.
  */
@@ -34,6 +35,7 @@
 #define HYPER_SPACE_END                                0xC07FFFFF
 #define MI_SYSTEM_CACHE_WS_START                (PVOID)0xC0C00000
 #define MI_SYSTEM_CACHE_START                   (PVOID)0xC1000000
+#define MI_SYSTEM_CACHE_END                            0xC7FFFFFF
 #define MI_SESSION_SPACE_START                  (PVOID)0xC9000000
 #define MI_PAGED_POOL_START                     (PVOID)0xD0000000
 #define MI_NONPAGED_POOL_END                    (PVOID)0xDFBE0000
