@@ -1795,6 +1795,10 @@ SmpCreateDynamicEnvironmentVariables(VOID)
             ValueData = L"IA64";
             break;
 
+        case PROCESSOR_ARCHITECTURE_SHX:
+            ValueData = L"SHx";
+            break;
+
         default:
             ValueData = L"Unknown";
             break;
