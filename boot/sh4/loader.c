@@ -76,6 +76,7 @@ static LOADER_PARAMETER_BLOCK DcLoaderBlock;
 static LOADER_PARAMETER_EXTENSION DcLoaderExtension;
 static MEMORY_ALLOCATION_DESCRIPTOR DcMemoryDescriptors[10];
 static NLS_DATA_BLOCK DcNlsData;
+static ARC_DISK_INFORMATION DcArcDiskInformation;
 static LDR_DATA_TABLE_ENTRY DcKernelEntry;
 static LDR_DATA_TABLE_ENTRY DcHalEntry;
 static CONFIGURATION_COMPONENT_DATA DcSystemComponent;
@@ -309,6 +310,11 @@ DcLoadBootData(VOID)
     DcPrintf("NLS tables: %u KB, SYSTEM hive: %u KB\n", DcNlsSize / 1024, DcHiveSize / 1024);
 
     DcLoaderBlock.NlsData = &DcNlsData;
+
+    /* No disk is known to the boot loader yet (the SD card and IDE drivers
+       come later): an empty disk signature list */
+    InitializeListHead(&DcArcDiskInformation.DiskSignatureListHead);
+    DcLoaderBlock.ArcDiskInformation = &DcArcDiskInformation;
     DcLoaderBlock.RegistryBase = DcHiveBase;
     DcLoaderBlock.RegistryLength = DcHiveSize;
 }
