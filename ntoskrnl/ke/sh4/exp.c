@@ -535,7 +535,7 @@ KiDispatchException(IN PEXCEPTION_RECORD ExceptionRecord,
                          Context.R4, Context.R5, Context.R6, Context.R7,
                          Context.R8, Context.R9, Context.R10, Context.R11,
                          Context.R12, Context.R13, Context.R14, Context.R15,
-                         Context.Gbr, Context.Psr);
+                         Context.GBR, Context.Psr);
                 if (!(Context.R8 & 3) && (Context.R8 < (ULONG_PTR)MmUserProbeAddress) &&
                     MmIsAddressValid((PVOID)Context.R8) &&
                     MmIsAddressValid((PVOID)(Context.R8 + 47)))
