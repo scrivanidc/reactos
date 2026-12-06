@@ -95,6 +95,28 @@ KiSh4ReportStack(
     }
 }
 
+/* Print the last page faults, oldest first */
+static
+VOID
+KiSh4ReportFaults(VOID)
+{
+    PKI_SH4_FAULT_RECORD Record;
+    CHAR Buffer[96];
+    ULONG i;
+
+    KiSh4Report("*** Last page faults (address event pc pde pte):\n");
+    for (i = 0; i < KI_SH4_FAULT_RECORDS; i++)
+    {
+        Record = &KiSh4FaultRecords[(KiSh4FaultRecordIndex + i) % KI_SH4_FAULT_RECORDS];
+        if (!Record->EventCode)
+            continue;
+        sprintf(Buffer, "  %08lx %03lx %08lx %08lx %08lx\n",
+                Record->Address, Record->EventCode, Record->Pc,
+                Record->Pde, Record->Pte);
+        KiSh4Report(Buffer);
+    }
+}
+
 /* Print the preserved registers, and the strings they point to */
 static
 VOID
@@ -131,6 +153,7 @@ KiSh4ReportAssertion(
         KiSh4Report(Buffer);
     }
     KiSh4ReportStack(Context->R15);
+    KiSh4ReportFaults();
     KiSh4Report("*** System halted\n");
 }
 #endif
@@ -409,6 +432,7 @@ KiDispatchException(IN PEXCEPTION_RECORD ExceptionRecord,
                 if (Context.R4 == DBG_STATUS_BUGCHECK_SECOND)
                 {
                     KiSh4ReportStack(Context.R15);
+                    KiSh4ReportFaults();
                     KiSh4Report("*** System halted\n");
                     _disable();
                     for (;;);

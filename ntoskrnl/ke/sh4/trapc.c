@@ -192,6 +192,31 @@ KiSh4HandleInitialPageWrite(
     return TRUE;
 }
 
+/*
+ * Bring-up: the last page faults, with the PDE and PTE the TLB-miss handler
+ * sees in memory at that moment, for the failure reports (exp.c)
+ */
+KI_SH4_FAULT_RECORD KiSh4FaultRecords[KI_SH4_FAULT_RECORDS];
+ULONG KiSh4FaultRecordIndex;
+
+static
+VOID
+KiSh4RecordFault(
+    _In_ PKTRAP_FRAME TrapFrame)
+{
+    PKI_SH4_FAULT_RECORD Record;
+    PMMPTE PageDirectory = (PMMPTE)KeSh4ReadControlRegister(SH4_REG_TTB);
+    PMMPTE Pte;
+
+    Record = &KiSh4FaultRecords[KiSh4FaultRecordIndex++ % KI_SH4_FAULT_RECORDS];
+    Record->Address = TrapFrame->FaultAddress;
+    Record->EventCode = TrapFrame->EventCode;
+    Record->Pc = TrapFrame->Spc;
+    Record->Pde = PageDirectory[TrapFrame->FaultAddress >> PDI_SHIFT].u.Long;
+    Pte = KiSh4LookupPte(TrapFrame->FaultAddress);
+    Record->Pte = Pte ? Pte->u.Long : 0xFFFFFFFF;
+}
+
 /* TLB miss, protection violation or initial page write */
 static
 VOID
@@ -201,6 +226,8 @@ KiSh4PageFault(
     ULONG_PTR Address = TrapFrame->FaultAddress;
     ULONG FaultCode = 0;
     NTSTATUS Status;
+
+    KiSh4RecordFault(TrapFrame);
 
     switch (TrapFrame->EventCode)
     {

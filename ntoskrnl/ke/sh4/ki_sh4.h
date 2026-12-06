@@ -104,6 +104,19 @@ KiSh4EarlyPrint(
 extern ULONG KiSh4VectorBase[];
 
 /* trapc.c */
+typedef struct _KI_SH4_FAULT_RECORD
+{
+    ULONG Address;
+    ULONG EventCode;
+    ULONG Pc;
+    ULONG Pde;      /* Page directory entry in memory at fault time */
+    ULONG Pte;      /* Page table entry, 0xFFFFFFFF if the PDE is invalid */
+} KI_SH4_FAULT_RECORD, *PKI_SH4_FAULT_RECORD;
+
+#define KI_SH4_FAULT_RECORDS 4
+extern KI_SH4_FAULT_RECORD KiSh4FaultRecords[KI_SH4_FAULT_RECORDS];
+extern ULONG KiSh4FaultRecordIndex;
+
 VOID
 NTAPI
 KiSh4ExceptionDispatch(
