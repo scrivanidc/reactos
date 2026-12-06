@@ -274,8 +274,13 @@ MmInitSystem(IN ULONG Phase,
     // Now get the PTE for shared data, and read the PFN that holds it
     //
     PointerPte = MiAddressToPte((PVOID)KI_USER_SHARED_DATA);
+#ifdef _M_SH
+    /* The shared data page lives in untranslated P1: no PTE maps it */
+    PageFrameNumber = ((ULONG_PTR)KI_USER_SHARED_DATA & SH4_PHYS_MASK) >> PAGE_SHIFT;
+#else
     ASSERT(PointerPte->u.Hard.Valid == 1);
     PageFrameNumber = PFN_FROM_PTE(PointerPte);
+#endif
 
     /* Build the PTE and write it */
     MI_MAKE_HARDWARE_PTE_KERNEL(&TempPte,

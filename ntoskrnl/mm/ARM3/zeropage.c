@@ -39,9 +39,17 @@ MmZeroPageThread(VOID)
     PVOID StartAddress, EndAddress;
     PVOID WaitObjects[2];
 
+#ifdef _M_SH
+    /* The boot images live in untranslated P1, where the PTE-based freeing
+       does not apply (and the kernel image is listed twice, as ntoskrnl and
+       hal): their INIT sections stay resident for now */
+    UNREFERENCED_PARAMETER(StartAddress);
+    UNREFERENCED_PARAMETER(EndAddress);
+#else
     /* Get the discardable sections to free them */
     MiFindInitializationCode(&StartAddress, &EndAddress);
     if (StartAddress) MiFreeInitializationCode(StartAddress, EndAddress);
+#endif
     DPRINT("Free pages: %lx\n", MmAvailablePages);
 
     /* Set our priority to 0 */
