@@ -527,12 +527,34 @@ KiSh4DebugService(
 
 /* DISPATCHERS ***************************************************************/
 
+/*
+ * A user gUSA sequence (see sh4/ke.h) interrupted before its end restarts
+ * from its beginning when the thread resumes: the final store has not
+ * happened, and its loads may be stale by then.
+ */
+FORCEINLINE
+VOID
+KiSh4RestartGusaSequence(
+    _Inout_ PKTRAP_FRAME TrapFrame)
+{
+    ULONG Start;
+
+    if (!KiSh4InGusaSequence(TrapFrame))
+        return;
+
+    Start = TrapFrame->R0 + (LONG)TrapFrame->R15;
+    if ((TrapFrame->Spc >= Start) && (TrapFrame->Spc < TrapFrame->R0))
+        TrapFrame->Spc = Start;
+}
+
 VOID
 NTAPI
 KiSh4ExceptionDispatch(
     _Inout_ PKTRAP_FRAME TrapFrame)
 {
     ULONG_PTR Address = TrapFrame->FaultAddress;
+
+    KiSh4RestartGusaSequence(TrapFrame);
 
     switch (TrapFrame->EventCode)
     {
@@ -669,6 +691,8 @@ KiSh4InterruptDispatch(
     PKIPCR Pcr = (PKIPCR)KeGetPcr();
     ULONG Vector = SH4_INTEVT_TO_VECTOR(TrapFrame->EventCode);
     PKSH4_INTERRUPT_ROUTINE Routine = NULL;
+
+    KiSh4RestartGusaSequence(TrapFrame);
 
     if (Vector < SH4_MAXIMUM_VECTOR)
         Routine = Pcr->InterruptRoutine[Vector];

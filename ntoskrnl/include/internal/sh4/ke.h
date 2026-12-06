@@ -170,6 +170,38 @@ KeFlushTb(
     (KiGetPreviousMode(tf) == UserMode)
 
 /*
+ * gUSA restartable sequences: user mode has no SR access, so its atomic
+ * operations (GCC -matomic-model=soft-gusa) run as
+ *       mova 1f, r0 ; mov r15, r1 ; mov #(0f - 1f), r15
+ *   0:  ... loads, then one final store ...
+ *   1:  mov r1, r15
+ * r0 = end of the sequence, r1 = the stack pointer, r15 = -(length). The
+ * trap handlers restart an interrupted sequence at 0f (r0 + r15), and use
+ * r1 as the user stack meanwhile (ke/sh4/trapc.c, usercall.c, exp.c).
+ */
+#define KI_SH4_GUSA_MAXIMUM_LENGTH 128     /* mov #imm8 */
+
+FORCEINLINE
+BOOLEAN
+KiSh4InGusaSequence(
+    _In_ PKTRAP_FRAME TrapFrame)
+{
+    LONG Length = (LONG)TrapFrame->R15;
+
+    return KiUserTrap(TrapFrame) &&
+           (Length < 0) && (Length >= -KI_SH4_GUSA_MAXIMUM_LENGTH);
+}
+
+/* The stack pointer of the interrupted user code */
+FORCEINLINE
+ULONG
+KiSh4UserStackPointer(
+    _In_ PKTRAP_FRAME TrapFrame)
+{
+    return KiSh4InGusaSequence(TrapFrame) ? TrapFrame->R1 : TrapFrame->R15;
+}
+
+/*
  * No cycle counter is readable on the SH7091: derive the cycle count of the
  * 200 MHz CPU from the interrupt time (100 ns units, 20 cycles each)
  */

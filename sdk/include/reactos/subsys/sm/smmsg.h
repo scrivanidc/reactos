@@ -251,7 +251,11 @@ typedef struct _SB_API_MSG
 //
 // This is the size that Server 2003 SP1 SMSS expects, so make sure we conform.
 //
-#ifndef _WIN64
+#if defined(_M_SH)
+/* sh-elf GCC aligns double to 4 in structures: PORT_MESSAGE (whose double
+   member gives it 8-byte alignment on x86) adds no tail padding here */
+C_ASSERT(sizeof(SB_API_MSG) == 0x10C);
+#elif !defined(_WIN64)
 C_ASSERT(sizeof(SB_API_MSG) == 0x110);
 #else
 C_ASSERT(sizeof(SB_API_MSG) == 0x120);

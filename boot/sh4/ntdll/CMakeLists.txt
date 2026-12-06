@@ -43,6 +43,16 @@ set(NTDLL_DEF ${CMAKE_CURRENT_BINARY_DIR}/ntdll.def)
 set(NTDLL_STUBS ${CMAKE_CURRENT_BINARY_DIR}/ntdll_stubs.c)
 sh4_spec2def(${NTDLL_DEF} ${NTDLL_STUBS} ${NTDLL_DIR}/def/ntdll.spec ntdll.dll)
 
+# Import library form (-impsym aliases), for the modules importing from ntdll
+set(NTDLL_IMPLIB_DEF ${CMAKE_CURRENT_BINARY_DIR}/ntdll_implib.def)
+add_custom_command(
+    OUTPUT ${NTDLL_IMPLIB_DEF}
+    COMMAND native-spec2def -a=sh4 --version=${DLL_EXPORT_VERSION} -n=ntdll.dll
+            --implib -d=${NTDLL_IMPLIB_DEF} ${NTDLL_DIR}/def/ntdll.spec
+    DEPENDS ${NTDLL_DIR}/def/ntdll.spec native-spec2def)
+add_custom_target(ntdll_implib_def DEPENDS ${NTDLL_IMPLIB_DEF})
+set(NTDLL_IMPLIB_DEF ${NTDLL_IMPLIB_DEF} PARENT_SCOPE)
+
 set(NTDLL_EDATA ${CMAKE_CURRENT_BINARY_DIR}/edata.S)
 set(NTDLL_EDATA_OBJ ${CMAKE_CURRENT_BINARY_DIR}/edata.obj)
 add_custom_command(

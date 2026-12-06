@@ -553,9 +553,10 @@ DispatchToUser:
                 ULONG Size;
                 ULONG_PTR Stack, NewStack;
 
-                /* Align context size and get stack pointer */
+                /* Align context size and get stack pointer (r1 in a gUSA
+                   sequence: the context keeps R15 to restart it) */
                 Size = (sizeof(CONTEXT) + 7) & ~7;
-                Stack = (Context.R15 & ~7) - Size;
+                Stack = (KiSh4UserStackPointer(TrapFrame) & ~7) - Size;
 
                 /* Probe stack and copy Context */
                 ProbeForWrite((PVOID)Stack, Size, sizeof(ULONG));

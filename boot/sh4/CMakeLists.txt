@@ -107,8 +107,10 @@ add_dependencies(sh4_fastfat xdk psdk bugcodes)
 # NTOSKRNL_PE_STRIPPED)
 add_subdirectory(ntos)
 
-# User mode: ntdll.dll (sets NTDLL_PE_STRIPPED)
+# User mode: ntdll.dll and smss.exe (set NTDLL_PE_STRIPPED, NTDLL_IMPLIB_DEF and
+# SMSS_PE_STRIPPED)
 add_subdirectory(ntdll)
+add_subdirectory(smss)
 
 # NLS tables: ANSI (1252) and OEM (437) code pages, and the case table
 set(DC_NLS_DIR ${CMAKE_CURRENT_BINARY_DIR}/nls)
@@ -199,7 +201,8 @@ set(DC_SDCARD_SYSTEM32 ${DC_OUTPUT_DIR}/sdcard/ReactOS/System32)
 add_custom_target(sdcard
     COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_SDCARD_SYSTEM32}
     COMMAND ${CMAKE_COMMAND} -E copy ${NTDLL_PE_STRIPPED} ${DC_SDCARD_SYSTEM32}/ntdll.dll
-    DEPENDS ntdll_pe
+    COMMAND ${CMAKE_COMMAND} -E copy ${SMSS_PE_STRIPPED} ${DC_SDCARD_SYSTEM32}/smss.exe
+    DEPENDS ntdll_pe smss_pe
     COMMENT "Collecting the SD card files in ${DC_OUTPUT_DIR}/sdcard")
 
 add_custom_target(cdi

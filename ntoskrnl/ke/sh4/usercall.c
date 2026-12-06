@@ -59,9 +59,10 @@ KiInitializeUserApc(IN PKEXCEPTION_FRAME ExceptionFrame,
 
     _SEH2_TRY
     {
-        /* Setup the context on the user stack, 8-byte aligned */
+        /* Setup the context on the user stack, 8-byte aligned (below r1 in
+           a gUSA sequence: the context keeps R15 to restart it) */
         ContextLength = (sizeof(CONTEXT) + 7) & ~7;
-        Stack = (ULONG_PTR)(Context.R15 & ~7) - ContextLength;
+        Stack = (ULONG_PTR)(KiSh4UserStackPointer(TrapFrame) & ~7) - ContextLength;
 
         /* Make sure the stack is valid, and copy the context */
         ProbeForWrite((PVOID)Stack, ContextLength, sizeof(ULONG));
