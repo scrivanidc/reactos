@@ -1060,6 +1060,20 @@ IopInitializeBootDrivers(VOID)
         return;
     }
 
+#ifdef _M_SH
+    {
+        /* The Dreamcast boot stub loads no driver images: the boot disk
+           drivers are linked into the kernel image. No SD card is not fatal,
+           the boot device check reports it. */
+        extern DRIVER_INITIALIZE DcSdDriverEntry;
+
+        RtlInitUnicodeString(&DriverName, L"\\Driver\\DcSd");
+        Status = IoCreateDriver(&DriverName, DcSdDriverEntry);
+        if (!NT_SUCCESS(Status))
+            DPRINT1("SD card driver: 0x%lx\n", Status);
+    }
+#endif
+
     /* Get highest group order index */
     IopGroupIndex = PpInitGetGroupOrderIndex(NULL);
     if (IopGroupIndex == 0xFFFF)

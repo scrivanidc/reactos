@@ -93,7 +93,13 @@ static MMPTE DcPageDirectory[PAGE_SIZE / sizeof(MMPTE)] __attribute__((aligned(4
 
 static CHAR DcSystemIdentifier[] = "Sega Dreamcast";
 static CHAR DcDisplayIdentifier[] = "PowerVR2 (Holly) framebuffer";
-static CHAR DcArcBootDevice[] = "multi(0)disk(0)cdrom(0)";
+static CHAR DcArcCdromDevice[] = "multi(0)disk(0)cdrom(0)";
+/* The SD card on the SCI: the first disk, booting from its first partition */
+static CHAR DcArcBootDisk[] = "multi(0)disk(0)rdisk(0)";
+static CHAR DcArcBootPartition[] = "multi(0)disk(0)rdisk(0)partition(1)";
+static PCHAR DcArcBootDevice = DcArcCdromDevice;
+static ARC_DISK_SIGNATURE DcBootDiskSignature;
+static BOOLEAN DcHaveBootDisk;
 static CHAR DcNtBootPath[] = "\\ReactOS\\";
 /* Kernel debugger output on the screen and on the SCIF */
 static CHAR DcLoadOptions[] = "DEBUG DEBUGPORT=SCREEN DEBUGPORT=COM1 BAUDRATE=115200 SOS";
@@ -311,12 +317,50 @@ DcLoadBootData(VOID)
 
     DcLoaderBlock.NlsData = &DcNlsData;
 
-    /* No disk is known to the boot loader yet (the SD card and IDE drivers
-       come later): an empty disk signature list */
+    /* The disk signature list: the boot disk, if any */
     InitializeListHead(&DcArcDiskInformation.DiskSignatureListHead);
+    if (DcHaveBootDisk)
+    {
+        InsertTailList(&DcArcDiskInformation.DiskSignatureListHead,
+                       &DcBootDiskSignature.ListEntry);
+    }
     DcLoaderBlock.ArcDiskInformation = &DcArcDiskInformation;
     DcLoaderBlock.RegistryBase = DcHiveBase;
     DcLoaderBlock.RegistryLength = DcHiveSize;
+}
+
+void DcLdrSetBootDisk(const uint8_t *MasterBootRecord)
+{
+    ULONG CheckSum = 0, i;
+    const UCHAR *Entry;
+
+    /* The kernel matches the disk by its signature and by this checksum:
+       the 32-bit sum of the first sector, negated */
+    for (i = 0; i < 512; i += 4)
+    {
+        CheckSum += MasterBootRecord[i] | (MasterBootRecord[i + 1] << 8) |
+                    (MasterBootRecord[i + 2] << 16) | ((ULONG)MasterBootRecord[i + 3] << 24);
+    }
+
+    DcBootDiskSignature.Signature = MasterBootRecord[440] | (MasterBootRecord[441] << 8) |
+                                    (MasterBootRecord[442] << 16) |
+                                    ((ULONG)MasterBootRecord[443] << 24);
+    DcBootDiskSignature.ArcName = DcArcBootDisk;
+    DcBootDiskSignature.CheckSum = ~CheckSum + 1;
+    DcBootDiskSignature.ValidPartitionTable = TRUE;
+    DcHaveBootDisk = TRUE;
+
+    /* The disk driver numbers the primary partitions that are in use and
+       not extended from 1, in table order: boot from the first one */
+    for (i = 0; i < 4; i++)
+    {
+        Entry = &MasterBootRecord[446 + i * 16];
+        if (Entry[4] && Entry[4] != 0x05 && Entry[4] != 0x0F && Entry[4] != 0x85)
+        {
+            DcArcBootDevice = DcArcBootPartition;
+            break;
+        }
+    }
 }
 
 static

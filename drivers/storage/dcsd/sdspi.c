@@ -1,7 +1,7 @@
 /*
  * PROJECT:     ReactOS SH-4 (Sega Dreamcast) port
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     SD card access over the SCI port (SPI mode), for the boot stub
+ * PURPOSE:     SD card access over the SCI port (SPI mode)
  * COPYRIGHT:   Copyright 2026 ReactOS SH-4 port contributors
  *
  * The SD card adapter is wired to the SH-4 SCI (channel 1) used in clocked
@@ -11,12 +11,13 @@
  * byte is bit-reversed on the way in and out.
  *
  * The card runs at 312.5 kHz during initialization and 12.5 MHz (Pclk/4,
- * the SCI maximum) afterwards. Polled transfers; the kernel driver will
- * add DMA.
+ * the SCI maximum) afterwards. Polled transfers.
+ *
+ * Freestanding code: the boot stub and the kernel SD disk driver (dcsd.c)
+ * both build this file.
  */
 
-#include "dcldr.h"
-#include "sd.h"
+#include "sdspi.h"
 
 /* SCI (channel 1) registers */
 #define SCI_SCSMR1          0xFFE00000  /* 8 bits: serial mode */
@@ -313,18 +314,11 @@ int DcSdInit(void)
     return 0;
 }
 
-int DcSdReadBlock(uint32_t Block, void *Buffer)
+/* Receive a data block that follows a command: start token, data, CRC */
+static int SdReceiveData(uint8_t *Data, unsigned Length)
 {
-    uint8_t *Data = Buffer, Token = 0xFF;
+    uint8_t Token = 0xFF;
     unsigned i;
-
-    if (!SdReady)
-        return -1;
-
-    SdSetSelect(1);
-
-    if (SdCommand(SD_CMD17_READ_SINGLE_BLOCK, SdBlockAddressing ? Block : Block * 512) != 0)
-        return SdFail("read command failed (CMD17)");
 
     for (i = 0; i < SD_WAIT_LOOPS; i++)
     {
@@ -333,14 +327,67 @@ int DcSdReadBlock(uint32_t Block, void *Buffer)
             break;
     }
     if (Token != SD_TOKEN_START_BLOCK)
-        return SdFail("no data token");
+        return -1;
 
-    for (i = 0; i < 512; i++)
+    for (i = 0; i < Length; i++)
         Data[i] = SdExchange(0xFF);
 
     /* CRC (unchecked) */
     SdExchange(0xFF);
     SdExchange(0xFF);
+    return 0;
+}
+
+int DcSdReadCapacity(uint32_t *SectorCount)
+{
+    uint8_t Csd[16];
+    uint32_t Size, Multiplier, BlockLength;
+
+    if (!SdReady)
+        return -1;
+
+    SdSetSelect(1);
+    if (SdCommand(SD_CMD9_SEND_CSD, 0) != 0)
+        return SdFail("CSD command failed (CMD9)");
+    if (SdReceiveData(Csd, sizeof(Csd)) != 0)
+        return SdFail("no CSD data");
+    SdDeselect();
+
+    switch (Csd[0] >> 6)
+    {
+        case 0:
+            /* CSD version 1.0 (SDSC): (C_SIZE + 1) << (C_SIZE_MULT + 2) blocks
+               of 2^READ_BL_LEN bytes */
+            BlockLength = Csd[5] & 0x0F;
+            Size = ((uint32_t)(Csd[6] & 0x03) << 10) | ((uint32_t)Csd[7] << 2) | (Csd[8] >> 6);
+            Multiplier = ((Csd[9] & 0x03) << 1) | (Csd[10] >> 7);
+            *SectorCount = ((Size + 1) << (Multiplier + 2)) << BlockLength >> 9;
+            return 0;
+
+        case 1:
+            /* CSD version 2.0 (SDHC/SDXC): (C_SIZE + 1) * 512 KB */
+            Size = ((uint32_t)(Csd[7] & 0x3F) << 16) | ((uint32_t)Csd[8] << 8) | Csd[9];
+            *SectorCount = (Size + 1) * 1024;
+            return 0;
+
+        default:
+            SdError = "unknown CSD version";
+            return -1;
+    }
+}
+
+int DcSdReadBlock(uint32_t Block, void *Buffer)
+{
+    if (!SdReady)
+        return -1;
+
+    SdSetSelect(1);
+
+    if (SdCommand(SD_CMD17_READ_SINGLE_BLOCK, SdBlockAddressing ? Block : Block * 512) != 0)
+        return SdFail("read command failed (CMD17)");
+
+    if (SdReceiveData(Buffer, 512) != 0)
+        return SdFail("no data token");
 
     SdDeselect();
     return 0;

@@ -77,8 +77,17 @@ target_compile_definitions(sh4_bootvid PRIVATE "MODULE_HEADER=\"framebuf/framebu
 target_compile_options(sh4_bootvid PRIVATE ${SH4_KERNEL_OPTIONS})
 add_dependencies(sh4_bootvid xdk psdk bugcodes)
 
-# The kernel image: generic ntoskrnl sources, ke/sh4, the HAL and the boot
-# video driver linked into ntoskrnl.exe (sets NTOSKRNL_PE_STRIPPED)
+# Boot disk drivers, linked into the kernel image and started as built-in
+# drivers (IoCreateDriver): the SD card on the SCI port
+add_library(sh4_drivers OBJECT
+    ${REACTOS_SOURCE_DIR}/drivers/storage/dcsd/dcsd.c
+    ${REACTOS_SOURCE_DIR}/drivers/storage/dcsd/sdspi.c)
+target_compile_options(sh4_drivers PRIVATE ${SH4_KERNEL_OPTIONS})
+add_dependencies(sh4_drivers xdk psdk bugcodes)
+
+# The kernel image: generic ntoskrnl sources, ke/sh4, the HAL, the boot
+# video driver and the boot disk drivers linked into ntoskrnl.exe (sets
+# NTOSKRNL_PE_STRIPPED)
 add_subdirectory(ntos)
 
 # NLS tables: ANSI (1252) and OEM (437) code pages, and the case table
@@ -131,17 +140,20 @@ add_executable(dcldr
     fbcon.c
     rtl.c
     loader.c
-    sd.c
+    ${REACTOS_SOURCE_DIR}/drivers/storage/dcsd/sdspi.c
     "${CMAKE_CURRENT_BINARY_DIR}/vgafont_data.c"
     "${CMAKE_CURRENT_BINARY_DIR}/payload.S")
 add_dependencies(dcldr xdk psdk bugcodes ntoskrnl_pe dc_boot_data)
 
 set_target_properties(dcldr PROPERTIES SUFFIX ".elf")
 
-target_include_directories(dcldr PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(dcldr PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+    "${REACTOS_SOURCE_DIR}/drivers/storage/dcsd")
 
 # The stub needs no SEH and calls its own freestanding runtime
-set_source_files_properties(startup.S dcldr.c video.c fbcon.c rtl.c sd.c
+set_source_files_properties(startup.S dcldr.c video.c fbcon.c rtl.c
+    ${REACTOS_SOURCE_DIR}/drivers/storage/dcsd/sdspi.c
     PROPERTIES COMPILE_OPTIONS "-ffreestanding;-fno-tree-loop-distribute-patterns")
 
 target_compile_options(dcldr PRIVATE ${SH4_IMAGE_OPTIONS} -fno-ident)

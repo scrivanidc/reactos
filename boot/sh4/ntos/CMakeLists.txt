@@ -8,9 +8,9 @@
 # so its definitions do not leak into the boot stub), including the ke/sh4,
 # mm/ARM3/sh4 and kd64/sh4 architecture code. sh-elf-gcc compiles them and
 # the sh-pe linker links the ELF objects into a PE image, ntoskrnl.exe,
-# together with the HAL and the boot video driver (one image for now: no
-# imports between them, which sh-elf-gcc could not express for data). The
-# boot stub carries the stripped image and loads it.
+# together with the HAL, the boot video driver and the boot disk drivers
+# (one image for now: no imports between them, which sh-elf-gcc could not
+# express for data). The boot stub carries the stripped image and loads it.
 #
 
 include(${REACTOS_SOURCE_DIR}/ntoskrnl/ntos.cmake)
@@ -109,6 +109,7 @@ add_custom_command(
         $<TARGET_OBJECTS:sh4_ntos_full>
         $<TARGET_OBJECTS:sh4_hal>
         $<TARGET_OBJECTS:sh4_bootvid>
+        $<TARGET_OBJECTS:sh4_drivers>
         --whole-archive ${KERNEL_GUID_LIB_FILES} --no-whole-archive
         --start-group ${KERNEL_LIB_FILES} ${SH4_KERNEL_LIBGCC} --end-group
     COMMAND ${SH4_PE_OBJCOPY} --strip-debug --remove-section=.comment
@@ -118,6 +119,7 @@ add_custom_command(
         $<TARGET_OBJECTS:sh4_ntos_full>
         $<TARGET_OBJECTS:sh4_hal>
         $<TARGET_OBJECTS:sh4_bootvid>
+        $<TARGET_OBJECTS:sh4_drivers>
         ${KERNEL_GUID_LIBS} ${KERNEL_LIBS}
     COMMAND_EXPAND_LISTS
     VERBATIM

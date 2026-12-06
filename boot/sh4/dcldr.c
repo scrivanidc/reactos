@@ -10,7 +10,7 @@
  */
 
 #include "dcldr.h"
-#include "sd.h"
+#include "sdspi.h"
 
 #define COLOR_TEXT      DC_RGB(0xC0, 0xC0, 0xC0)
 #define COLOR_LABEL     DC_RGB(0x80, 0xC0, 0xFF)
@@ -105,10 +105,12 @@ static void DcLabel(const char *Label)
     DcConSetColors(COLOR_VALUE, COLOR_BACK);
 }
 
-/* Phase 3a test: read the master boot record of the SD card on the SCI */
+/* The SD card on the SCI: report it and, if it holds an MBR partition
+   table, make it the boot disk */
 static void DcReportSdCard(void)
 {
     static uint8_t Mbr[512] __attribute__((aligned(4)));
+    uint32_t Sectors;
     unsigned i;
 
     DcLabel("SD card (SCI)");
@@ -117,7 +119,10 @@ static void DcReportSdCard(void)
         DcPrintf("%s\n", DcSdStatus());
         return;
     }
-    DcPrintf("%s\n", DcSdStatus());
+    DcPrintf("%s", DcSdStatus());
+    if (DcSdReadCapacity(&Sectors) == 0)
+        DcPrintf(", %u MB", Sectors / 2048);
+    DcPrintf("\n");
 
     DcLabel("SD sector 0");
     if (DcSdReadBlock(0, Mbr) != 0)
@@ -139,6 +144,9 @@ static void DcReportSdCard(void)
         DcLabel("SD partition");
         DcPrintf("%u: type %02x, start %u, %u MB\n", i + 1, Entry[4], Start, Count / 2048);
     }
+
+    if (Mbr[510] == 0x55 && Mbr[511] == 0xAA)
+        DcLdrSetBootDisk(Mbr);
 }
 
 /*

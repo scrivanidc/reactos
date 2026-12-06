@@ -82,6 +82,10 @@ void *memcpy(void *Destination, const void *Source, size_t Count);
 void *memmove(void *Destination, const void *Source, size_t Count);
 size_t strlen(const char *String);
 
+/* loader.c: boot from the disk whose master boot record this is (its first
+   partition becomes the ARC boot device); call before DcLdrStartKernel */
+void DcLdrSetBootDisk(const uint8_t *MasterBootRecord);
+
 /* loader.c: build the LOADER_PARAMETER_BLOCK and call KiSystemStartup */
 void DcLdrStartKernel(const DC_VIDEO_MODE *Mode, uint32_t MemorySize, uint32_t BootRomVbr)
     __attribute__((noreturn));
