@@ -104,6 +104,9 @@
 #define SH4_REG_TMU_TCOR1           0xFFD80014UL
 #define SH4_REG_TMU_TCNT1           0xFFD80018UL
 #define SH4_REG_TMU_TCR1            0xFFD8001CUL
+#define SH4_REG_TMU_TCOR2           0xFFD80020UL
+#define SH4_REG_TMU_TCNT2           0xFFD80024UL
+#define SH4_REG_TMU_TCR2            0xFFD80028UL
 
 /* CCR bits */
 #define SH4_CCR_OCE                 0x00000001UL /* Operand cache enable */

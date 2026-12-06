@@ -141,6 +141,39 @@ static void DcReportSdCard(void)
     }
 }
 
+/*
+ * Keep the report on screen for a while: the kernel's boot video takes the
+ * framebuffer over right away. TMU2 counts down at Pphi/1024 (50 MHz / 1024);
+ * the HAL owns TMU0 and TMU1, and TMU2 is stopped again before returning.
+ */
+#define DC_TMU2_HZ          48828
+#define DC_REPORT_HOLD_SEC  10
+
+static void DcHoldScreen(unsigned Seconds)
+{
+    volatile uint8_t *Tstr = (volatile uint8_t *)SH4_REG_TMU_TSTR;
+    unsigned Left;
+
+    *Tstr &= (uint8_t)~0x04;
+    *(volatile uint16_t *)SH4_REG_TMU_TCR2 = 4; /* Pphi/1024, no interrupt */
+    *(volatile uint32_t *)SH4_REG_TMU_TCOR2 = 0xFFFFFFFF;
+    *(volatile uint32_t *)SH4_REG_TMU_TCNT2 = 0xFFFFFFFF;
+    *Tstr |= 0x04;
+
+    DcConPuts("\n  Holding this screen:");
+    for (Left = Seconds; Left > 0; Left--)
+    {
+        uint32_t Target = 0xFFFFFFFF - (Seconds - Left + 1) * DC_TMU2_HZ;
+
+        DcPrintf(" %u", Left);
+        while (DcRead32(SH4_REG_TMU_TCNT2) > Target)
+            ;
+    }
+    DcConPuts("\n");
+
+    *Tstr &= (uint8_t)~0x04;
+}
+
 static void DcHeader(void)
 {
     DcConFillLine(0, COLOR_BAR);
@@ -214,6 +247,7 @@ void DcLdrMain(void)
     DcPrintf("%08x\n", DcRead32(SH4_REG_MMUCR));
 
     DcReportSdCard();
+    DcHoldScreen(DC_REPORT_HOLD_SEC);
 
     DcConPuts("\n");
     DcConSetColors(COLOR_OK, COLOR_BACK);
