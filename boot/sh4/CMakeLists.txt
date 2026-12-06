@@ -126,10 +126,20 @@ add_custom_command(
             ${REACTOS_SOURCE_DIR}/media/nls/src/c_1252.txt
             ${REACTOS_SOURCE_DIR}/media/nls/src/c_437.txt)
 
-# SYSTEM registry hive (minimal for now: hivesys.inf and livecd.inf)
+# Registry hives, as for the LiveCD: the stub carries SYSTEM, the SD card
+# holds all of them in ReactOS/System32/Config (opened read-only: MININT)
 set(DC_HIVE_DIR ${CMAKE_CURRENT_BINARY_DIR}/hive)
 set(DC_HIVE_SYSTEM ${DC_HIVE_DIR}/system)
+set(DC_HIVE_NAMES SYSTEM SOFTWARE DEFAULT SAM SECURITY)
+set(DC_HIVE_FILES)
+foreach(HIVE ${DC_HIVE_NAMES})
+    string(TOLOWER ${HIVE} HIVE_FILE)
+    list(APPEND DC_HIVE_FILES ${DC_HIVE_DIR}/${HIVE_FILE})
+endforeach()
 set(DC_HIVE_INFS
+    ${REACTOS_SOURCE_DIR}/boot/bootdata/hivecls.inf
+    ${REACTOS_SOURCE_DIR}/boot/bootdata/hivedef.inf
+    ${REACTOS_SOURCE_DIR}/boot/bootdata/hivesft.inf
     ${REACTOS_SOURCE_DIR}/boot/bootdata/hivesys.inf
     ${REACTOS_SOURCE_DIR}/boot/bootdata/livecd.inf)
 set(DC_HIVE_INFS_UTF16)
@@ -139,11 +149,12 @@ foreach(INF ${DC_HIVE_INFS})
     list(APPEND DC_HIVE_INFS_UTF16 ${DC_HIVE_DIR}/${NAME}_utf16.inf)
     list(APPEND DC_HIVE_COMMANDS COMMAND native-utf16le ${INF} ${DC_HIVE_DIR}/${NAME}_utf16.inf)
 endforeach()
+string(REPLACE ";" "," DC_HIVE_LIST "${DC_HIVE_NAMES}")
 add_custom_command(
-    OUTPUT ${DC_HIVE_SYSTEM}
+    OUTPUT ${DC_HIVE_FILES}
     COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_HIVE_DIR}
     ${DC_HIVE_COMMANDS}
-    COMMAND native-mkhive -h:SYSTEM -d:${DC_HIVE_DIR} ${DC_HIVE_INFS_UTF16}
+    COMMAND native-mkhive -h:${DC_HIVE_LIST} -d:${DC_HIVE_DIR} ${DC_HIVE_INFS_UTF16}
     DEPENDS native-utf16le native-mkhive ${DC_HIVE_INFS})
 
 add_custom_target(dc_boot_data DEPENDS ${DC_NLS_ANSI} ${DC_NLS_OEM} ${DC_HIVE_SYSTEM})
@@ -198,11 +209,18 @@ add_custom_command(TARGET dcldr POST_BUILD
 # Files for the boot disk (the SD card): DC_OUTPUT_DIR/sdcard/ReactOS goes
 # to the root of the card's first partition
 set(DC_SDCARD_SYSTEM32 ${DC_OUTPUT_DIR}/sdcard/ReactOS/System32)
+set(DC_SDCARD_HIVE_COMMANDS)
+foreach(HIVE ${DC_HIVE_NAMES})
+    string(TOLOWER ${HIVE} HIVE_FILE)
+    list(APPEND DC_SDCARD_HIVE_COMMANDS
+         COMMAND ${CMAKE_COMMAND} -E copy ${DC_HIVE_DIR}/${HIVE_FILE} ${DC_SDCARD_SYSTEM32}/Config/${HIVE})
+endforeach()
 add_custom_target(sdcard
-    COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_SDCARD_SYSTEM32}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_SDCARD_SYSTEM32}/Config
     COMMAND ${CMAKE_COMMAND} -E copy ${NTDLL_PE_STRIPPED} ${DC_SDCARD_SYSTEM32}/ntdll.dll
     COMMAND ${CMAKE_COMMAND} -E copy ${SMSS_PE_STRIPPED} ${DC_SDCARD_SYSTEM32}/smss.exe
-    DEPENDS ntdll_pe smss_pe
+    ${DC_SDCARD_HIVE_COMMANDS}
+    DEPENDS ntdll_pe smss_pe ${DC_HIVE_FILES}
     COMMENT "Collecting the SD card files in ${DC_OUTPUT_DIR}/sdcard")
 
 add_custom_target(cdi

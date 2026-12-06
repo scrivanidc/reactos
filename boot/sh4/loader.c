@@ -101,8 +101,10 @@ static PCHAR DcArcBootDevice = DcArcCdromDevice;
 static ARC_DISK_SIGNATURE DcBootDiskSignature;
 static BOOLEAN DcHaveBootDisk;
 static CHAR DcNtBootPath[] = "\\ReactOS\\";
-/* Kernel debugger output on the screen and on the SCIF */
-static CHAR DcLoadOptions[] = "DEBUG DEBUGPORT=SCREEN DEBUGPORT=COM1 BAUDRATE=57600 SOS";
+/* Kernel debugger output on the screen and on the SCIF. MININT: the boot
+   disk is read-only (like the LiveCD), so the registry hives are opened
+   read-only and kept in memory. */
+static CHAR DcLoadOptions[] = "DEBUG DEBUGPORT=SCREEN DEBUGPORT=COM1 BAUDRATE=57600 SOS MININT";
 
 static WCHAR DcKernelFullName[] = L"\\SystemRoot\\system32\\ntoskrnl.exe";
 static WCHAR DcKernelBaseName[] = L"ntoskrnl.exe";
