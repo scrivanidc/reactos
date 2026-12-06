@@ -117,6 +117,19 @@ typedef struct _KI_SH4_FAULT_RECORD
 extern KI_SH4_FAULT_RECORD KiSh4FaultRecords[KI_SH4_FAULT_RECORDS];
 extern ULONG KiSh4FaultRecordIndex;
 
+/* The last data address error (align.c), for the bug check report */
+typedef struct _KI_SH4_ADDRESS_ERROR
+{
+    ULONG EventCode;
+    ULONG Pc;           /* Of the faulting instruction (in a delay slot: +2) */
+    ULONG Address;      /* TEA */
+    ULONG Ssr;
+    USHORT Instruction;
+    BOOLEAN Emulated;
+} KI_SH4_ADDRESS_ERROR;
+
+extern KI_SH4_ADDRESS_ERROR KiSh4LastAddressError;
+
 VOID
 NTAPI
 KiSh4ExceptionDispatch(

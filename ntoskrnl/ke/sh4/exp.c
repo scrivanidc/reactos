@@ -115,6 +115,17 @@ KiSh4ReportFaults(VOID)
                 Record->Pde, Record->Pte);
         KiSh4Report(Buffer);
     }
+
+    if (KiSh4LastAddressError.EventCode)
+    {
+        sprintf(Buffer,
+                "*** Last address error: event %03lx pc %08lx insn %04x tea %08lx ssr %08lx (%s)\n",
+                KiSh4LastAddressError.EventCode, KiSh4LastAddressError.Pc,
+                KiSh4LastAddressError.Instruction, KiSh4LastAddressError.Address,
+                KiSh4LastAddressError.Ssr,
+                KiSh4LastAddressError.Emulated ? "emulated" : "not emulated");
+        KiSh4Report(Buffer);
+    }
 }
 
 /* Print the preserved registers, and the strings they point to */

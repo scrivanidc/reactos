@@ -92,6 +92,7 @@ KiSh4SehSelfTest(VOID)
     ULONG Passed = 0;
 
     /* 1: raise and catch, with a filter that reads the exception code */
+    DPRINT1("SEH self-test 1\n");
     Status = STATUS_SUCCESS;
     _SEH2_TRY
     {
@@ -107,6 +108,7 @@ KiSh4SehSelfTest(VOID)
         Passed |= 0x01;
 
     /* 2: a __finally on the way */
+    DPRINT1("SEH self-test 2 (%02lx)\n", Passed);
     KiSh4SehFinallyCount = 0;
     Status = STATUS_SUCCESS;
     _SEH2_TRY
@@ -122,6 +124,7 @@ KiSh4SehSelfTest(VOID)
         Passed |= 0x02;
 
     /* 3: a page fault on an address nothing maps */
+    DPRINT1("SEH self-test 3 (%02lx)\n", Passed);
     Status = STATUS_SUCCESS;
     _SEH2_TRY
     {
@@ -136,10 +139,12 @@ KiSh4SehSelfTest(VOID)
         Passed |= 0x04;
 
     /* 4: the inner filter declines, the outer handler catches */
+    DPRINT1("SEH self-test 4 (%02lx)\n", Passed);
     if (KiSh4SehNestedFilters() == STATUS_INVALID_PARAMETER)
         Passed |= 0x08;
 
     /* 5: the __except block sees what the __try block stored */
+    DPRINT1("SEH self-test 5 (%02lx)\n", Passed);
     _SEH2_TRY
     {
         Progress = 1;

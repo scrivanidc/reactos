@@ -25,6 +25,7 @@
 
 /* Number of references emulated, and how many of them were reported */
 ULONG KiSh4AlignmentFixupCount;
+KI_SH4_ADDRESS_ERROR KiSh4LastAddressError;
 #define KI_SH4_ALIGNMENT_REPORTS    4
 
 #define REG(TrapFrame, Index)       ((&(TrapFrame)->R0)[(Index)])
@@ -133,44 +134,64 @@ KiSh4DecodeDelayedBranch(
     return FALSE;
 }
 
-/* Emulate one MOV.W/MOV.L instruction; FALSE if it is not one */
+/* A decoded MOV.W/MOV.L data reference */
+typedef struct _KI_SH4_MOVE
+{
+    ULONG_PTR Address;      /* Effective address */
+    ULONG Size;             /* 2 or 4 */
+    BOOLEAN Store;
+    ULONG Register;         /* Loaded or stored register */
+    LONG Adjust;            /* @Rm+ / @-Rn: added to register Base after */
+    ULONG Base;
+} KI_SH4_MOVE, *PKI_SH4_MOVE;
+
+/* Decode one MOV.W/MOV.L instruction; FALSE if it is not one */
 static
 BOOLEAN
-KiSh4EmulateMove(
-    _Inout_ PKTRAP_FRAME TrapFrame,
-    _In_ USHORT Instruction)
+KiSh4DecodeMove(
+    _In_ PKTRAP_FRAME TrapFrame,
+    _In_ USHORT Instruction,
+    _Out_ PKI_SH4_MOVE Move)
 {
     ULONG N = (Instruction >> 8) & 0x0F;
     ULONG M = (Instruction >> 4) & 0x0F;
     ULONG Disp4 = Instruction & 0x0F;
     ULONG Disp8 = Instruction & 0xFF;
-    ULONG Size;
+    ULONG Low = Instruction & 0x000F;
+
+    Move->Adjust = 0;
+    Move->Base = 0;
 
     switch (Instruction & 0xF00F)
     {
         /* Loads */
         case 0x6001: /* MOV.W @Rm,Rn */
         case 0x6002: /* MOV.L @Rm,Rn */
-            Size = (Instruction & 0x000F) == 0x1 ? 2 : 4;
-            REG(TrapFrame, N) = KiSh4ReadUnaligned(REG(TrapFrame, M), Size);
+            Move->Size = (Low == 0x1) ? 2 : 4;
+            Move->Store = FALSE;
+            Move->Register = N;
+            Move->Address = REG(TrapFrame, M);
             return TRUE;
 
         case 0x6005: /* MOV.W @Rm+,Rn */
         case 0x6006: /* MOV.L @Rm+,Rn */
-        {
-            ULONG_PTR Address = REG(TrapFrame, M);
-
-            Size = (Instruction & 0x000F) == 0x5 ? 2 : 4;
+            Move->Size = (Low == 0x5) ? 2 : 4;
+            Move->Store = FALSE;
+            Move->Register = N;
+            Move->Address = REG(TrapFrame, M);
             if (N != M)
-                REG(TrapFrame, M) = Address + Size;
-            REG(TrapFrame, N) = KiSh4ReadUnaligned(Address, Size);
+            {
+                Move->Base = M;
+                Move->Adjust = Move->Size;
+            }
             return TRUE;
-        }
 
         case 0x000D: /* MOV.W @(R0,Rm),Rn */
         case 0x000E: /* MOV.L @(R0,Rm),Rn */
-            Size = (Instruction & 0x000F) == 0xD ? 2 : 4;
-            REG(TrapFrame, N) = KiSh4ReadUnaligned(TrapFrame->R0 + REG(TrapFrame, M), Size);
+            Move->Size = (Low == 0xD) ? 2 : 4;
+            Move->Store = FALSE;
+            Move->Register = N;
+            Move->Address = TrapFrame->R0 + REG(TrapFrame, M);
             return TRUE;
 
         case 0x5000: case 0x5001: case 0x5002: case 0x5003:
@@ -178,31 +199,37 @@ KiSh4EmulateMove(
         case 0x5008: case 0x5009: case 0x500A: case 0x500B:
         case 0x500C: case 0x500D: case 0x500E: case 0x500F:
             /* MOV.L @(disp,Rm),Rn */
-            REG(TrapFrame, N) = KiSh4ReadUnaligned(REG(TrapFrame, M) + Disp4 * 4, 4);
+            Move->Size = 4;
+            Move->Store = FALSE;
+            Move->Register = N;
+            Move->Address = REG(TrapFrame, M) + Disp4 * 4;
             return TRUE;
 
         /* Stores */
         case 0x2001: /* MOV.W Rm,@Rn */
         case 0x2002: /* MOV.L Rm,@Rn */
-            Size = (Instruction & 0x000F) == 0x1 ? 2 : 4;
-            KiSh4WriteUnaligned(REG(TrapFrame, N), Size, REG(TrapFrame, M));
+            Move->Size = (Low == 0x1) ? 2 : 4;
+            Move->Store = TRUE;
+            Move->Register = M;
+            Move->Address = REG(TrapFrame, N);
             return TRUE;
 
         case 0x2005: /* MOV.W Rm,@-Rn */
         case 0x2006: /* MOV.L Rm,@-Rn */
-        {
-            ULONG Value = REG(TrapFrame, M);
-
-            Size = (Instruction & 0x000F) == 0x5 ? 2 : 4;
-            REG(TrapFrame, N) -= Size;
-            KiSh4WriteUnaligned(REG(TrapFrame, N), Size, Value);
+            Move->Size = (Low == 0x5) ? 2 : 4;
+            Move->Store = TRUE;
+            Move->Register = M;
+            Move->Address = REG(TrapFrame, N) - Move->Size;
+            Move->Base = N;
+            Move->Adjust = -(LONG)Move->Size;
             return TRUE;
-        }
 
         case 0x0005: /* MOV.W Rm,@(R0,Rn) */
         case 0x0006: /* MOV.L Rm,@(R0,Rn) */
-            Size = (Instruction & 0x000F) == 0x5 ? 2 : 4;
-            KiSh4WriteUnaligned(TrapFrame->R0 + REG(TrapFrame, N), Size, REG(TrapFrame, M));
+            Move->Size = (Low == 0x5) ? 2 : 4;
+            Move->Store = TRUE;
+            Move->Register = M;
+            Move->Address = TrapFrame->R0 + REG(TrapFrame, N);
             return TRUE;
 
         case 0x1000: case 0x1001: case 0x1002: case 0x1003:
@@ -210,29 +237,47 @@ KiSh4EmulateMove(
         case 0x1008: case 0x1009: case 0x100A: case 0x100B:
         case 0x100C: case 0x100D: case 0x100E: case 0x100F:
             /* MOV.L Rm,@(disp,Rn) */
-            KiSh4WriteUnaligned(REG(TrapFrame, N) + Disp4 * 4, 4, REG(TrapFrame, M));
+            Move->Size = 4;
+            Move->Store = TRUE;
+            Move->Register = M;
+            Move->Address = REG(TrapFrame, N) + Disp4 * 4;
             return TRUE;
     }
+
+    /* The remaining forms move R0 */
+    Move->Register = 0;
 
     switch (Instruction & 0xFF00)
     {
         case 0x8500: /* MOV.W @(disp,Rm),R0 */
-            TrapFrame->R0 = KiSh4ReadUnaligned(REG(TrapFrame, M) + Disp4 * 2, 2);
+            Move->Size = 2;
+            Move->Store = FALSE;
+            Move->Address = REG(TrapFrame, M) + Disp4 * 2;
             return TRUE;
         case 0x8100: /* MOV.W R0,@(disp,Rn) */
-            KiSh4WriteUnaligned(REG(TrapFrame, M) + Disp4 * 2, 2, TrapFrame->R0);
+            Move->Size = 2;
+            Move->Store = TRUE;
+            Move->Address = REG(TrapFrame, M) + Disp4 * 2;
             return TRUE;
         case 0xC500: /* MOV.W @(disp,GBR),R0 */
-            TrapFrame->R0 = KiSh4ReadUnaligned(TrapFrame->GBR + Disp8 * 2, 2);
+            Move->Size = 2;
+            Move->Store = FALSE;
+            Move->Address = TrapFrame->GBR + Disp8 * 2;
             return TRUE;
         case 0xC600: /* MOV.L @(disp,GBR),R0 */
-            TrapFrame->R0 = KiSh4ReadUnaligned(TrapFrame->GBR + Disp8 * 4, 4);
+            Move->Size = 4;
+            Move->Store = FALSE;
+            Move->Address = TrapFrame->GBR + Disp8 * 4;
             return TRUE;
         case 0xC100: /* MOV.W R0,@(disp,GBR) */
-            KiSh4WriteUnaligned(TrapFrame->GBR + Disp8 * 2, 2, TrapFrame->R0);
+            Move->Size = 2;
+            Move->Store = TRUE;
+            Move->Address = TrapFrame->GBR + Disp8 * 2;
             return TRUE;
         case 0xC200: /* MOV.L R0,@(disp,GBR) */
-            KiSh4WriteUnaligned(TrapFrame->GBR + Disp8 * 4, 4, TrapFrame->R0);
+            Move->Size = 4;
+            Move->Store = TRUE;
+            Move->Address = TrapFrame->GBR + Disp8 * 4;
             return TRUE;
     }
 
@@ -243,6 +288,10 @@ KiSh4EmulateMove(
  * Called for a data address error with interrupts enabled as in the
  * interrupted code. Returns TRUE if the reference was emulated and the
  * trap frame now resumes after it.
+ *
+ * The decoded effective address must be the one the CPU reported (TEA):
+ * anything else means the instruction or the registers are not what this
+ * code thinks, and emulating it would touch the wrong memory.
  */
 BOOLEAN
 NTAPI
@@ -252,8 +301,16 @@ KiSh4FixAlignment(
     ULONG_PTR Address = TrapFrame->FaultAddress;
     ULONG Pc = TrapFrame->Spc;
     ULONG Next, Target;
-    USHORT Instruction;
+    USHORT Instruction = 0;
     BOOLEAN Delayed, Call = FALSE;
+    KI_SH4_MOVE Move;
+
+    KiSh4LastAddressError.EventCode = TrapFrame->EventCode;
+    KiSh4LastAddressError.Pc = Pc;
+    KiSh4LastAddressError.Address = Address;
+    KiSh4LastAddressError.Ssr = TrapFrame->Ssr;
+    KiSh4LastAddressError.Instruction = 0;
+    KiSh4LastAddressError.Emulated = FALSE;
 
     /* A misaligned instruction fetch is not a data reference */
     if ((Pc & 1) || (Address == Pc))
@@ -279,24 +336,45 @@ KiSh4FixAlignment(
     {
         /* The faulting reference is in the delay slot */
         Instruction = *(volatile USHORT *)(Pc + 2);
+        KiSh4LastAddressError.Pc = Pc + 2;
         Next = Target;
     }
     else
     {
         Next = Pc + 2;
     }
+    KiSh4LastAddressError.Instruction = Instruction;
 
-    if (!KiSh4EmulateMove(TrapFrame, Instruction))
+    if (!KiSh4DecodeMove(TrapFrame, Instruction, &Move) ||
+        (Move.Address != Address))
+    {
+        DPRINT1("Address error not emulated: instruction %04x at %08lx, tea %08lx\n",
+                Instruction, KiSh4LastAddressError.Pc, Address);
         return FALSE;
+    }
+
+    if (Move.Store)
+    {
+        KiSh4WriteUnaligned(Move.Address, Move.Size, REG(TrapFrame, Move.Register));
+    }
+    else
+    {
+        ULONG Value = KiSh4ReadUnaligned(Move.Address, Move.Size);
+
+        REG(TrapFrame, Move.Register) = Value;
+    }
+    if (Move.Adjust)
+        REG(TrapFrame, Move.Base) += Move.Adjust;
 
     if (Call)
         TrapFrame->PR = Pc + 4;
     TrapFrame->Spc = Next;
+    KiSh4LastAddressError.Emulated = TRUE;
 
     if (KiSh4AlignmentFixupCount++ < KI_SH4_ALIGNMENT_REPORTS)
     {
         DPRINT1("Alignment fixup: instruction %04x at %08lx, address %08lx\n",
-                Instruction, Delayed ? Pc + 2 : Pc, Address);
+                Instruction, KiSh4LastAddressError.Pc, Address);
     }
     return TRUE;
 }
