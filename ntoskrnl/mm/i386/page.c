@@ -685,6 +685,10 @@ MmCreateVirtualMappingUnsafeEx(
     PointerPte = MiAddressToPte(Address);
 
     MI_MAKE_HARDWARE_PTE(&TempPte, PointerPte, ProtectionMask, Page);
+#if defined(_M_SH)
+    /* Cache colors: like MI_WRITE_VALID_PTE (sh4/mm.h) */
+    MiSh4PrepareValidPte(PointerPte, &TempPte);
+#endif
 
     Pte = InterlockedExchangePte(PointerPte, TempPte.u.Long);
     /* There should not have been anything valid here */
@@ -874,6 +878,11 @@ MmSetPageProtect(PEPROCESS Process, PVOID Address, ULONG flProtect)
     /* Keep dirty & accessed bits */
     TempPte.u.Hard.Accessed = PointerPte->u.Hard.Accessed;
     TempPte.u.Hard.Dirty = PointerPte->u.Hard.Dirty;
+#if defined(_M_SH)
+    /* Cache colors: like MI_WRITE_VALID_PTE (sh4/mm.h) */
+    if (TempPte.u.Hard.Valid)
+        MiSh4PrepareValidPte(PointerPte, &TempPte);
+#endif
 
     OldPte.u.Long = InterlockedExchangePte(PointerPte, TempPte.u.Long);
 
