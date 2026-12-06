@@ -469,6 +469,12 @@ void DcLdrStartKernel(const DC_VIDEO_MODE *Mode, uint32_t MemorySize, uint32_t B
     DcLoaderExtension.Size = sizeof(LOADER_PARAMETER_EXTENSION);
     DcLoaderExtension.MajorVersion = 5;
     DcLoaderExtension.MinorVersion = 2;
+
+    /* Pages from physical 0 to the end of the boot images (KSEG0_BASE +
+       physical address, as on x86; the kernel sizes its boot image area
+       from it) */
+    DcLoaderExtension.LoaderPagesSpanned =
+        DC_PAGE((DcHiveBase - (PUCHAR)SH4_P1_BASE) + DcHiveSize + PAGE_SIZE - 1);
     LoaderBlock->Extension = &DcLoaderExtension;
 
     LoaderBlock->u.Sh4.InterruptStack = (ULONG)&DcInterruptStack[DC_STACK_SIZE];

@@ -75,8 +75,14 @@ MiInitSystemMemoryAreas(VOID)
     MiCreateArm3StaticMemoryArea((PVOID)MI_REAL_SYSTEM_RANGE_START, PTE_BASE - MI_REAL_SYSTEM_RANGE_START, FALSE);
 #endif /* _M_AMD64 */
 
+#ifdef _M_SH
+    // P1 and P2: the untranslated windows on physical memory, holding the
+    // boot images, the PCR and KUSER_SHARED_DATA. Never allocated by Mm.
+    MiCreateArm3StaticMemoryArea((PVOID)KSEG0_BASE, 0x40000000, TRUE);
+#else
     // The loader mappings. The only Executable area.
     MiCreateArm3StaticMemoryArea((PVOID)KSEG0_BASE, MmBootImageSize, TRUE);
+#endif
 
     // The PTE base
     MiCreateArm3StaticMemoryArea((PVOID)PTE_BASE, PTE_TOP - PTE_BASE + 1, FALSE);
@@ -111,7 +117,7 @@ MiInitSystemMemoryAreas(VOID)
 #if defined(_X86_)
     // Reserved HAL area (includes KUSER_SHARED_DATA and KPCR)
     MiCreateArm3StaticMemoryArea((PVOID)MM_HAL_VA_START, MM_HAL_VA_END - MM_HAL_VA_START + 1, FALSE);
-#else /* _X86_ */
+#elif !defined(_M_SH) /* P1 holds both on SH-4, see above */
 #ifndef _M_AMD64
     // KPCR, one page per CPU. Only for 32-bit kernel.
     MiCreateArm3StaticMemoryArea(PCR, PAGE_SIZE * KeNumberProcessors, FALSE);
