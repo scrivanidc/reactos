@@ -177,19 +177,6 @@ KdDebuggerInitialize0(
         Success = (Success || NT_SUCCESS(DispatchTable[i].InitStatus));
     }
 
-#ifdef _M_SH
-    /* Bring-up: the serial provider does not print yet, show why */
-    {
-        extern VOID NTAPI KiSh4EarlyPrint(_In_z_ PCSTR String);
-        CHAR Buffer[128];
-
-        sprintf(Buffer, "[sh4] KD mode %lx, port %lu, baud %lu, screen %lx, serial %lx\n",
-                KdpDebugMode.Value, SerialPortNumber, SerialPortInfo.BaudRate,
-                DispatchTable[0].InitStatus, DispatchTable[1].InitStatus);
-        KiSh4EarlyPrint(Buffer);
-    }
-#endif
-
     /* Return success if at least one of the providers succeeded */
     return (Success ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL);
 }

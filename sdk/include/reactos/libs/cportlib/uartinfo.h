@@ -38,8 +38,9 @@ static const ULONG BaseArray[] = {0, 0x80006000, 0x80007000};
 static const ULONG BaseArray[] = {0, 0xF1012000};
 // #define QEMUUART ((ULONG)0x09000000)
 #elif defined(_M_SH)
-/* No 16550 UART: the Dreamcast serial port is the SH-4 SCIF */
-static const ULONG BaseArray[] = {0};
+/* No 16550 UART: COM1 is the Dreamcast serial port, the SH-4 SCIF
+   (ntoskrnl/kd/sh4/kdserial.c drives it) */
+static const ULONG BaseArray[] = {0, 0xFFE80000};
 #else
 #error Unknown architecture
 #endif
