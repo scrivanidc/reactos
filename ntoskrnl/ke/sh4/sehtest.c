@@ -163,6 +163,17 @@ KiSh4SehSelfTest(VOID)
             (Passed == KI_SEH_TEST_ALL) ? "OK" : "FAILED",
             Passed,
             (ULONG)KI_SEH_TEST_ALL);
+
+    /* Also straight to the serial port (DbgPrint does not reach it yet) */
+    {
+        CHAR Buffer[64];
+
+        sprintf(Buffer, "[sh4] SEH self-test: %s (passed %02lx of %02lx)\n",
+                (Passed == KI_SEH_TEST_ALL) ? "OK" : "FAILED",
+                Passed,
+                (ULONG)KI_SEH_TEST_ALL);
+        KiSh4EarlyPrint(Buffer);
+    }
 }
 
 /* EOF */

@@ -2538,6 +2538,13 @@ MiWriteProtectSystemImage(
         return;
     }
 
+#ifdef _M_SH
+    /* The boot stub loads the kernel image into P1, which no page table
+       maps: there is nothing to write-protect */
+    if (MI_IS_PHYSICAL_ADDRESS(ImageBase))
+        return;
+#endif
+
     /* Large page mapped images are not supported */
     NT_ASSERT(!MI_IS_PHYSICAL_ADDRESS(ImageBase));
 
