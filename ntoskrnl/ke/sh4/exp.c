@@ -33,6 +33,68 @@
 VOID NTAPI RtlpBreakWithStatusInstruction(VOID);
 
 #if KI_SH4_CONTINUE_AFTER_BREAKPOINT
+/* To the debug port, and to the screen once the boot video driver owns it
+   (debugger output is buffered) */
+static
+VOID
+KiSh4Report(
+    _In_z_ PCSTR String)
+{
+    KiSh4EarlyPrint(String);
+    if (InbvIsBootDriverInstalled())
+        InbvDisplayString((PCHAR)String);
+}
+
+/*
+ * Print the words of the stack that look like return addresses into the
+ * kernel code: a heuristic call trace, resolved with the kernel map.
+ */
+static
+VOID
+KiSh4ReportStack(
+    _In_ ULONG_PTR StackPointer)
+{
+    PIMAGE_NT_HEADERS NtHeaders;
+    ULONG_PTR CodeStart, CodeEnd, Value;
+    PULONG_PTR Stack = (PULONG_PTR)(StackPointer & ~3);
+    CHAR Buffer[96];
+    ULONG Found = 0, Length = 0, i;
+
+    if (!PsNtosImageBase)
+        return;
+
+    NtHeaders = RtlImageNtHeader((PVOID)PsNtosImageBase);
+    if (!NtHeaders)
+        return;
+    CodeStart = PsNtosImageBase + NtHeaders->OptionalHeader.BaseOfCode;
+    CodeEnd = CodeStart + NtHeaders->OptionalHeader.SizeOfCode;
+
+    KiSh4Report("*** Stack (possible return addresses):\n");
+    for (i = 0; (i < 256) && (Found < 18); i++)
+    {
+        /* Stay inside the stack page we started in, and the next one */
+        if (((ULONG_PTR)&Stack[i] ^ (ULONG_PTR)Stack) & ~(2 * PAGE_SIZE - 1))
+            break;
+
+        Value = Stack[i];
+        if ((Value < CodeStart) || (Value >= CodeEnd) || (Value & 1))
+            continue;
+
+        Length += sprintf(Buffer + Length, " %08lx", Value);
+        if ((++Found % 6) == 0)
+        {
+            strcpy(Buffer + Length, "\n");
+            KiSh4Report(Buffer);
+            Length = 0;
+        }
+    }
+    if (Length)
+    {
+        strcpy(Buffer + Length, "\n");
+        KiSh4Report(Buffer);
+    }
+}
+
 /* Print the preserved registers, and the strings they point to */
 static
 VOID
@@ -44,7 +106,7 @@ KiSh4ReportAssertion(
     PCSTR String;
     ULONG i, j;
 
-    KiSh4EarlyPrint("*** Assertion failed, RtlAssert registers:\n");
+    KiSh4Report("*** Assertion failed, RtlAssert registers:\n");
     for (i = 0; i <= 6; i++)
     {
         ULONG Value = (i < 6) ? Registers[i] : Context->R14;
@@ -66,9 +128,10 @@ KiSh4ReportAssertion(
         }
         Buffer[j++] = '\n';
         Buffer[j] = ANSI_NULL;
-        KiSh4EarlyPrint(Buffer);
+        KiSh4Report(Buffer);
     }
-    KiSh4EarlyPrint("*** System halted\n");
+    KiSh4ReportStack(Context->R15);
+    KiSh4Report("*** System halted\n");
 }
 #endif
 
@@ -341,11 +404,12 @@ KiDispatchException(IN PEXCEPTION_RECORD ExceptionRecord,
                     sprintf(Buffer, "*** STOP: 0x%08lx (0x%08lx, 0x%08lx, 0x%08lx, 0x%08lx)\n",
                             KiBugCheckData[0], KiBugCheckData[1], KiBugCheckData[2],
                             KiBugCheckData[3], KiBugCheckData[4]);
-                    KiSh4EarlyPrint(Buffer);
+                    KiSh4Report(Buffer);
                 }
                 if (Context.R4 == DBG_STATUS_BUGCHECK_SECOND)
                 {
-                    KiSh4EarlyPrint("*** System halted\n");
+                    KiSh4ReportStack(Context.R15);
+                    KiSh4Report("*** System halted\n");
                     _disable();
                     for (;;);
                 }
