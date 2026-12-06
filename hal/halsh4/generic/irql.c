@@ -4,30 +4,41 @@
  * PURPOSE:     IRQL management and software interrupts
  * COPYRIGHT:   Copyright 2026 ReactOS SH-4 port contributors
  *
- * SR.IMASK is the hardware IRQL: levels 3-15 map 1:1, PASSIVE/APC/DISPATCH
- * run with IMASK 0. The PCR keeps the current IRQL and the matching SR bits
- * (read by _enable()). APC and DISPATCH requests are flags in the PCR,
- * delivered when the IRQL drops below their level.
+ * SR.IMASK is the hardware IRQL: levels 3-14 map 1:1, HIGH_LEVEL (and
+ * PROFILE_LEVEL, 15) maps to 14, PASSIVE/APC/DISPATCH run with IMASK 0.
+ * IMASK 15 is reserved for _disable(): no interrupt source is programmed
+ * at priority 15 (TMU0 uses 13, the Holly IRLs 13/11/9), so HIGH_LEVEL
+ * still masks everything, and IMASK 15 always means "interrupts disabled".
+ * The PCR keeps the current IRQL and the matching SR bits (read by
+ * _enable()). APC and DISPATCH requests are flags in the PCR, delivered
+ * when the IRQL drops below their level.
  */
 
 #include <hal.h>
 
 #undef KeGetCurrentIrql
 
+#define HALP_MAXIMUM_IRQL_IMASK     14
+
 FORCEINLINE
 ULONG
 HalpIrqlToSrImask(
     _In_ KIRQL Irql)
 {
-    return ((Irql > DISPATCH_LEVEL) ? (ULONG)Irql : 0) << SH4_SR_IMASK_SHIFT;
+    if (Irql <= DISPATCH_LEVEL)
+        return 0;
+    return (ULONG)min(Irql, HALP_MAXIMUM_IRQL_IMASK) << SH4_SR_IMASK_SHIFT;
 }
 
 /*
  * Set the IRQL in the PCR and in SR.IMASK. SR.IMASK doubles as the
- * interrupt enable: code that called _disable() runs with IMASK = 15 above
- * the mask of its IRQL, and changing the IRQL keeps interrupts disabled for
- * it, like the x86 IF flag. Interrupt routines (HalBeginSystemInterrupt)
- * pass Enable = TRUE to let higher priority interrupts in.
+ * interrupt enable: code that called _disable() runs with IMASK = 15, which
+ * no IRQL uses, and changing the IRQL keeps interrupts disabled for it,
+ * like the x86 IF flag. (When HIGH_LEVEL also used 15, a raise to HIGH
+ * then a lower with interrupts disabled re-enabled them: the clock then
+ * broke into KdEnterDebugger's locked section, SPIN_LOCK_ALREADY_OWNED on
+ * KdpDebuggerLock.) Interrupt routines (HalBeginSystemInterrupt) pass
+ * Enable = TRUE to let higher priority interrupts in.
  */
 static
 VOID
@@ -37,9 +48,7 @@ HalpSetIrqlEx(
     _In_ BOOLEAN Enable)
 {
     ULONG Sr = __sh4_read_sr();
-    BOOLEAN Disabled = !Enable &&
-                       ((Sr & SH4_SR_IMASK) == SH4_SR_IMASK) &&
-                       (Pcr->IrqlSrImask != SH4_SR_IMASK);
+    BOOLEAN Disabled = !Enable && ((Sr & SH4_SR_IMASK) == SH4_SR_IMASK);
 
     __sh4_write_sr(Sr | SH4_SR_IMASK);
     Pcr->CurrentIrql = NewIrql;
