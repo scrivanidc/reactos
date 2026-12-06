@@ -1164,11 +1164,19 @@ MmFreeLoaderBlock(IN PLOADER_PARAMETER_BLOCK LoaderBlock)
             }
             else if (BasePage)
             {
+#ifdef _M_SH
+                /* The boot stub hands over its data through P1, which no
+                   page table maps: there is no PTE to clear, only the
+                   page to drop */
+                if (!MI_IS_PHYSICAL_ADDRESS(MiPteToAddress(Pfn1->PteAddress)))
+#endif
+                {
                 /* It has a reference, so simply drop it */
                 ASSERT(MI_IS_PHYSICAL_ADDRESS(MiPteToAddress(Pfn1->PteAddress)) == FALSE);
 
                 /* Drop a dereference on this page, which should delete it */
                 Pfn1->PteAddress->u.Long = 0;
+                }
                 MI_SET_PFN_DELETED(Pfn1);
                 MiDecrementShareCount(Pfn1, BasePage);
                 LoaderPages++;
