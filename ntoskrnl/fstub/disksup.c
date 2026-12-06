@@ -622,8 +622,14 @@ HalpNextDriveLetter(
         return 0xFF;
 
     /* And for removable devices */
+#if !defined(_M_SH)
     if (!IsRemovable)
         return 0;
+#else
+    /* SH-4 (Dreamcast): no mount manager yet, so the boot disk (a fixed
+       disk) is linked manually below, like a removable device */
+    UNREFERENCED_PARAMETER(IsRemovable);
+#endif
 
     /* The removable device might be a floppy or CD-ROM */
 
