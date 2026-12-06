@@ -244,6 +244,67 @@ PsLocateSystemDll(VOID)
             if (NT_SUCCESS(TestStatus))
                 ZwClose(FileHandle);
         }
+
+        /* And what the file system sees in the root directory */
+        {
+            static WCHAR Root[] = L"\\Device\\Harddisk0\\Partition1\\";
+            UNICODE_STRING Name = RTL_CONSTANT_STRING(Root);
+            PFILE_NAMES_INFORMATION Entry;
+            PUCHAR Listing;
+            BOOLEAN First = TRUE;
+
+            InitializeObjectAttributes(&ObjectAttributes,
+                                       &Name,
+                                       OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
+                                       NULL,
+                                       NULL);
+            Status = ZwOpenFile(&FileHandle,
+                                FILE_LIST_DIRECTORY | SYNCHRONIZE,
+                                &ObjectAttributes,
+                                &IoStatusBlock,
+                                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT);
+            DPRINT1("Root directory %wZ: 0x%lx\n", &Name, Status);
+            Listing = ExAllocatePoolWithTag(PagedPool, PAGE_SIZE, 'dlsP');
+            for (i = 0; NT_SUCCESS(Status) && Listing && (i < 8); i++)
+            {
+                Status = ZwQueryDirectoryFile(FileHandle,
+                                              NULL,
+                                              NULL,
+                                              NULL,
+                                              &IoStatusBlock,
+                                              Listing,
+                                              PAGE_SIZE,
+                                              FileNamesInformation,
+                                              FALSE,
+                                              NULL,
+                                              First);
+                First = FALSE;
+                if (!NT_SUCCESS(Status))
+                {
+                    DPRINT1("  end of listing: 0x%lx\n", Status);
+                    break;
+                }
+
+                for (Entry = (PFILE_NAMES_INFORMATION)Listing; ; )
+                {
+                    UNICODE_STRING EntryName;
+
+                    EntryName.Buffer = Entry->FileName;
+                    EntryName.Length = (USHORT)Entry->FileNameLength;
+                    EntryName.MaximumLength = EntryName.Length;
+                    DPRINT1("  [%wZ]\n", &EntryName);
+                    if (Entry->NextEntryOffset == 0)
+                        break;
+                    Entry = (PFILE_NAMES_INFORMATION)((PUCHAR)Entry + Entry->NextEntryOffset);
+                }
+            }
+            if (Listing)
+                ExFreePoolWithTag(Listing, 'dlsP');
+            if (NT_SUCCESS(Status) || (Status == STATUS_NO_MORE_FILES))
+                ZwClose(FileHandle);
+            Status = STATUS_OBJECT_PATH_NOT_FOUND;
+        }
 #endif
         /* Failed, bugcheck */
         KeBugCheckEx(PROCESS1_INITIALIZATION_FAILED, Status, 2, 0, 0);
