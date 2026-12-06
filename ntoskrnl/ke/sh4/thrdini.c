@@ -84,6 +84,7 @@ KiInitializeContextThread(IN PKTHREAD Thread,
         /* GBR points to the TEB in user mode */
         TrapFrame->GBR = (ULONG)(ULONG_PTR)Thread->Teb;
         TrapFrame->PreviousMode = UserMode;
+        TrapFrame->PreviousPreviousMode = UserMode;   /* KiExceptionExit */
         TrapFrame->ExceptionList = EXCEPTION_CHAIN_END;
 
         /* Initial FPU state, loaded the first time the thread uses it */

@@ -472,6 +472,34 @@ ExitCall:
     return TrapFrame;
 }
 
+/* trap.S */
+DECLSPEC_NORETURN
+VOID
+KiSh4ExitTrapFrame(
+    _In_ PKTRAP_FRAME TrapFrame);
+
+/*
+ * Leave a system service through its trap frame without returning to the
+ * dispatcher (NtContinue, NtRaiseException, new user threads), like
+ * KiServiceExit2 on i386: restore what the system service entry saved, the
+ * SEH chain (reset to EXCEPTION_CHAIN_END while the service runs) and the
+ * previous mode. Without this, a kernel-mode ZwContinue (RtlUnwind) would
+ * resume with an empty SEH chain.
+ */
+DECLSPEC_NORETURN
+VOID
+KiExceptionExit(
+    _In_ PKTRAP_FRAME TrapFrame,
+    _In_ PKEXCEPTION_FRAME ExceptionFrame)
+{
+    UNREFERENCED_PARAMETER(ExceptionFrame);
+
+    _disable();
+    KeGetPcr()->NtTib.ExceptionList = TrapFrame->ExceptionList;
+    KeGetCurrentThread()->PreviousMode = (KPROCESSOR_MODE)TrapFrame->PreviousPreviousMode;
+    KiSh4ExitTrapFrame(TrapFrame);
+}
+
 /*
  * Debug service (trapa #0x23): R4 = service, R5/R6 = arguments 1/2, R7/R1
  * = arguments 3/4 (read by kdtrap.c from the context). Dispatched as a

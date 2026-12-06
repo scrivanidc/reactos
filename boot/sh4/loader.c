@@ -102,7 +102,7 @@ static ARC_DISK_SIGNATURE DcBootDiskSignature;
 static BOOLEAN DcHaveBootDisk;
 static CHAR DcNtBootPath[] = "\\ReactOS\\";
 /* Kernel debugger output on the screen and on the SCIF */
-static CHAR DcLoadOptions[] = "DEBUG DEBUGPORT=SCREEN DEBUGPORT=COM1 BAUDRATE=115200 SOS";
+static CHAR DcLoadOptions[] = "DEBUG DEBUGPORT=SCREEN DEBUGPORT=COM1 BAUDRATE=57600 SOS";
 
 static WCHAR DcKernelFullName[] = L"\\SystemRoot\\system32\\ntoskrnl.exe";
 static WCHAR DcKernelBaseName[] = L"ntoskrnl.exe";

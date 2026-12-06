@@ -336,13 +336,13 @@ _KiSh4TrapExit:
     nop
 
 /*
- * VOID KiExceptionExit(PKTRAP_FRAME TrapFrame, PKEXCEPTION_FRAME ExceptionFrame)
- * Leave an exception through its trap frame. SH-4 trap frames hold every
- * register, so the exception frame carries nothing extra. (Placed after the
- * exit path: the trap entry falls through into _KiSh4TrapExit.)
+ * VOID KiSh4ExitTrapFrame(PKTRAP_FRAME TrapFrame)
+ * Leave through a trap frame (KiExceptionExit in trapc.c restores the
+ * thread state first). SH-4 trap frames hold every register. (Placed after
+ * the exit path: the trap entry falls through into _KiSh4TrapExit.)
  */
-    .global _KiExceptionExit
-_KiExceptionExit:
+    .global _KiSh4ExitTrapFrame
+_KiSh4ExitTrapFrame:
     bra     _KiSh4TrapExit
     mov     r4, r15
 

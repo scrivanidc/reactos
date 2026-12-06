@@ -14,7 +14,10 @@
 #define NDEBUG
 #include <debug.h>
 
-#define SCIF_DEFAULT_BAUD_RATE  115200
+/* The SCIF divides Pphi (50 MHz) by 32 * (SCBRR2 + 1): 115200 baud comes
+   out 4.3% off (120192), which USB serial adapters (FT232R) do not
+   receive; 57600 is 0.5% off (57870) */
+#define SCIF_DEFAULT_BAUD_RATE  57600
 
 /* SCFSR2 bits */
 #define SCFSR2_ER               0x0080
@@ -68,8 +71,9 @@ KdPortInitializeEx(
     WRITE_REGISTER_USHORT((PUSHORT)SH4_REG_SCIF_SCSCR2, 0);
     WRITE_REGISTER_USHORT((PUSHORT)SH4_REG_SCIF_SCFCR2, 0x06);
     WRITE_REGISTER_USHORT((PUSHORT)SH4_REG_SCIF_SCSMR2, 0);
+    /* Nearest divisor */
     WRITE_REGISTER_UCHAR((PUCHAR)SH4_REG_SCIF_SCBRR2,
-                         (UCHAR)((SH4_PERIPHERAL_CLOCK / (32 * BaudRate)) - 1));
+                         (UCHAR)(((SH4_PERIPHERAL_CLOCK + 16 * BaudRate) / (32 * BaudRate)) - 1));
     KdpScifDelay();
 
     WRITE_REGISTER_USHORT((PUSHORT)SH4_REG_SCIF_SCFCR2, 0x40);

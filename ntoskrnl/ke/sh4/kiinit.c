@@ -253,7 +253,7 @@ KiInitializeSystem(
     /* Serial debug output first, so everything after it can be traced (it
        also goes to the boot stub's screen console, see kd/sh4/kdserial.c) */
     KeLoaderBlock = LoaderBlock;
-    KiSh4EarlyPort.BaudRate = 115200;
+    KiSh4EarlyPort.BaudRate = 57600;
     KiSh4EarlyPortReady = KdPortInitializeEx(&KiSh4EarlyPort, 0);
     KiSh4EarlyPrint("\nntoskrnl: KiSystemStartup on SH-4\n");
 
