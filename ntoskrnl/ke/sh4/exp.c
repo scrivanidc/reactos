@@ -432,26 +432,25 @@ KiDispatchException(IN PEXCEPTION_RECORD ExceptionRecord,
                R4) before and after displaying: stay on its screen */
             if (Context.Fir == (ULONG_PTR)RtlpBreakWithStatusInstruction)
             {
-                if ((Context.R4 == DBG_STATUS_BUGCHECK_FIRST) ||
-                    (Context.R4 == DBG_STATUS_BUGCHECK_SECOND))
+                /* Report at the first break: the bug check display between
+                   the two may itself hang (a bug check raised with the
+                   debugger lock held, for example) */
+                if (Context.R4 == DBG_STATUS_BUGCHECK_FIRST)
                 {
                     sprintf(Buffer, "*** STOP: 0x%08lx (0x%08lx, 0x%08lx, 0x%08lx, 0x%08lx)\n",
                             KiBugCheckData[0], KiBugCheckData[1], KiBugCheckData[2],
                             KiBugCheckData[3], KiBugCheckData[4]);
                     KiSh4Report(Buffer);
+                    KiSh4ReportStack(Context.R15);
+                    KiSh4ReportFaults();
+                    Context.Fir += KD_BREAKPOINT_SIZE;
+                    goto Handled;
                 }
                 if (Context.R4 == DBG_STATUS_BUGCHECK_SECOND)
                 {
-                    KiSh4ReportStack(Context.R15);
-                    KiSh4ReportFaults();
                     KiSh4Report("*** System halted\n");
                     _disable();
                     for (;;);
-                }
-                if (Context.R4 == DBG_STATUS_BUGCHECK_FIRST)
-                {
-                    Context.Fir += KD_BREAKPOINT_SIZE;
-                    goto Handled;
                 }
             }
 
