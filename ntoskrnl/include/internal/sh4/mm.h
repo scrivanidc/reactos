@@ -75,7 +75,10 @@
 #define MI_MAX_ALLOCATION_FRAGMENT              (2  * _1MB)
 
 /* Misc constants */
-#define MM_PTE_SOFTWARE_PROTECTION_BITS         5
+
+/* Position of MMPTE_SOFTWARE.Protection: bits 4:0 on SH-4 (the Valid bit is
+   bit 8, so the software fields are laid out differently from i386) */
+#define MM_PTE_SOFTWARE_PROTECTION_BITS         0
 /* One page color per operand cache color (MI_SH4_CACHE_COLORS) */
 #define MI_MIN_SECONDARY_COLORS                 4
 #define MI_SECONDARY_COLORS                     4
