@@ -44,7 +44,9 @@
 
 #include "pseh2_64.h"
 
-#elif defined(_USE_DUMMY_PSEH) || defined (__arm__) || defined(_M_AMD64)
+#elif defined(_USE_DUMMY_PSEH) || defined (__arm__) || defined(_M_AMD64) || \
+      (defined(_M_SH) && defined(__cplusplus))
+/* SH-4: the GCC PSEH2 below needs nested functions, which G++ lacks */
 
 #ifdef __cplusplus
 extern"C"
@@ -162,11 +164,27 @@ _SEH2TryLevel_t;
 typedef struct __SEH2HandleTryLevel
 {
 	_SEH2TryLevel_t  SHT_Common;
+#if defined(_M_SH)
+	/* What _SEH2EnterHandleTrylevel saves (sh4/framebased-gcchack-asm.S,
+	   offsets hard-coded there): the stack pointer and the registers a
+	   call preserves in the Renesas ABI */
+	void * volatile SHT_R15;
+	void * volatile SHT_R8;
+	void * volatile SHT_R9;
+	void * volatile SHT_R10;
+	void * volatile SHT_R11;
+	void * volatile SHT_R12;
+	void * volatile SHT_R13;
+	void * volatile SHT_R14;
+	void * volatile SHT_Mach;
+	void * volatile SHT_Macl;
+#else
 	void * volatile SHT_Esp;
 	void * volatile SHT_Ebp;
 	void * volatile SHT_Ebx;
 	void * volatile SHT_Esi;
 	void * volatile SHT_Edi;
+#endif
 }
 _SEH2HandleTryLevel_t;
 
@@ -262,7 +280,12 @@ static inline __attribute__((always_inline)) __attribute__((returns_twice)) void
 #define __SEH_ENTER_HANDLE_TRYLEVEL(TRYLEVEL_, HANDLE_) _SEH2EnterHandleTrylevel(_SEH2FrameP, (TRYLEVEL_), (HANDLE_))
 
 #define __SEH_ENTER_SCOPE(TRYLEVEL_) (_SEHTopTryLevel ? __SEH_ENTER_FRAME_AND_TRYLEVEL(TRYLEVEL_) : __SEH_ENTER_TRYLEVEL(TRYLEVEL_))
+#if defined(_M_SH)
+/* The SH call instructions do not touch the stack: the helper saves r15 */
+#define __SEH_ENTER_HANDLE_SCOPE(TRYLEVEL_, HANDLE_) (({ __SEH_BARRIER; }), (_SEHTopTryLevel ? __SEH_ENTER_FRAME_AND_HANDLE_TRYLEVEL((TRYLEVEL_), (HANDLE_)) : __SEH_ENTER_HANDLE_TRYLEVEL((TRYLEVEL_), (HANDLE_))))
+#else
 #define __SEH_ENTER_HANDLE_SCOPE(TRYLEVEL_, HANDLE_) (({ __SEH_BARRIER; __asm__ __volatile__("mov %%esp, %0" : "=m" ((TRYLEVEL_)->SHT_Esp)); __SEH_BARRIER; }), (_SEHTopTryLevel ? __SEH_ENTER_FRAME_AND_HANDLE_TRYLEVEL((TRYLEVEL_), (HANDLE_)) : __SEH_ENTER_HANDLE_TRYLEVEL((TRYLEVEL_), (HANDLE_))))
+#endif
 
 #define __SEH_LEAVE_TRYLEVEL() \
 	if(!_SEHTopTryLevel) \
@@ -388,9 +411,9 @@ static inline __attribute__((always_inline)) __attribute__((returns_twice)) void
 		{ \
 			__attribute__((unused)) struct _EXCEPTION_POINTERS * volatile _SEHExceptionInformation; \
  \
-			if(__builtin_constant_p((__VA_ARGS__)) && (__VA_ARGS__) <= 0) \
+			if(__builtin_constant_p((__VA_ARGS__)) && ((__VA_ARGS__) + 0L) <= 0) \
 			{ \
-				if((__VA_ARGS__) < 0) \
+				if(((__VA_ARGS__) + 0L) < 0) \
 				{ \
 					_SEHTryLevel.ST_Filter = (void *)-1; \
 					_SEHTryLevel.ST_Body = 0; \
@@ -407,7 +430,7 @@ static inline __attribute__((always_inline)) __attribute__((returns_twice)) void
 			} \
 			else \
 			{ \
-				if(__builtin_constant_p((__VA_ARGS__)) && (__VA_ARGS__) > 0) \
+				if(__builtin_constant_p((__VA_ARGS__)) && ((__VA_ARGS__) + 0L) > 0) \
 					_SEHHandleTryLevel.SHT_Common.ST_Filter = (void *)1; \
 				else \
 				{ \

@@ -164,6 +164,11 @@ NTAPI
 KiSh4FixAlignment(
     _Inout_ PKTRAP_FRAME TrapFrame);
 
+/* sehtest.c */
+VOID
+NTAPI
+KiSh4SehSelfTest(VOID);
+
 /* usercall.c */
 VOID
 NTAPI

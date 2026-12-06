@@ -61,7 +61,9 @@ VOID
 NTAPI
 KiInitMachineDependent(VOID)
 {
-    /* Nothing to do: there are no optional processor features to enable */
+    /* No optional processor features to enable. Phase 1 at PASSIVE_LEVEL,
+       before the built-in drivers start: check exception handling. */
+    KiSh4SehSelfTest();
 }
 
 static

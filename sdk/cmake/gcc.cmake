@@ -22,9 +22,10 @@ endif()
 
 if(NOT DEFINED USE_PSEH3)
     if(ARCH STREQUAL "sh4")
-        # No SEH implementation for SH-4 yet: __try runs the body only
+        # PSEH3 is i386 only: SH-4 uses the GCC PSEH2 (frame based, nested
+        # functions; sdk/lib/pseh/sh4)
         set(USE_PSEH3 0)
-        set(USE_DUMMY_PSEH 1)
+        set(USE_DUMMY_PSEH 0)
     else()
         set(USE_PSEH3 1)
     endif()

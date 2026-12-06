@@ -34,6 +34,11 @@ else()
             i386/framebased.S
             i386/framebased-gcchack.c
             i386/framebased-gcchack-asm.S)
+    elseif(ARCH STREQUAL "sh4")
+        # GCC PSEH2, frame based like i386 (the registration list is at GBR)
+        list(APPEND SOURCE
+            sh4/framebased-gcchack.c
+            sh4/framebased-gcchack-asm.S)
     endif()
 
     add_library(pseh ${SOURCE} ${ASM_SOURCE})
