@@ -409,6 +409,7 @@ elseif(ARCH STREQUAL "sh4")
     list(APPEND SOURCE
         ${REACTOS_SOURCE_DIR}/ntoskrnl/config/sh4/cmhardwr.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/kd64/sh4/kdsh4.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/align.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/cache.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/cpu.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/exp.c

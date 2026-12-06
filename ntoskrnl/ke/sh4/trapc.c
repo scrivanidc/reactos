@@ -525,6 +525,10 @@ KiSh4ExceptionDispatch(
         case SH4_EXC_ADDRESS_WRITE:
             KiSh4EnableInterruptsFromTrap(TrapFrame);
 
+            /* Misaligned MOV.W/MOV.L: emulate it and resume (align.c) */
+            if (KiSh4FixAlignment(TrapFrame))
+                break;
+
             /* User code touching P1-P4 gets an address error, not a TLB
                fault: report an access violation like for any kernel page */
             if (KiUserTrap(TrapFrame) && (Address >= 0x80000000))

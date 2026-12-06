@@ -158,6 +158,12 @@ KiSh4DispatchException(
     _In_ ULONG_PTR Parameter2,
     _In_ ULONG_PTR Parameter3);
 
+/* align.c */
+BOOLEAN
+NTAPI
+KiSh4FixAlignment(
+    _Inout_ PKTRAP_FRAME TrapFrame);
+
 /* usercall.c */
 VOID
 NTAPI
