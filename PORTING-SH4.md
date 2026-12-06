@@ -16,7 +16,7 @@ paging file. The G1 ATA driver will use DMA only.
 | 1b | Port the NT headers to SH-4; stub hands a `LOADER_PARAMETER_BLOCK` to `KiSystemStartup`; the stock `lfbbvid` boot video driver prints | done (Flycast); SCIF debug output at 115200 |
 | 2a | Exceptions and interrupts (trap frames), IRQL in the HAL, TMU clock | done (Flycast) |
 | 2b | MMU on: page tables, TLB refill, cache colors | done (console only: Flycast has no MMU emulation here) |
-| 2c | Link the generic kernel (Ke, Rtl, Ex, Mm, Ob...) and run KiInitializeKernel | kernel links as a PE image, the stub loads it; reaches the KD banner in Flycast, the rest needs the console |
+| 2c | Link the generic kernel (Ke, Rtl, Ex, Mm, Ob...) and run KiInitializeKernel | done (console): executive phases 0 and 1, threads, clock, paged pool; stops with INACCESSIBLE_BOOT_DEVICE (no disk driver yet) |
 | 3a | SD card on the SCI port (hardware SPI + DMA), disk class stack, FAT; FreeLoader for SH-4 loading PE images | |
 | 3b | G1 ATA DMA driver (IDE disk or SSD) under the same disk stack | |
 | 4 | Paging file on the disk, native user mode (smss, a shell) | |
