@@ -158,6 +158,7 @@ set(NTDLL_IMAGE_BASE 0x7C900000)
 add_custom_command(
     OUTPUT ${NTDLL_PE} ${NTDLL_PE_STRIPPED}
     COMMAND ${SH4_PE_LD}
+        -T ${SH4_PE_LDSCRIPT}
         --dll
         --subsystem console
         --image-base ${NTDLL_IMAGE_BASE}
@@ -173,6 +174,7 @@ add_custom_command(
     COMMAND ${SH4_PE_OBJCOPY} --strip-debug --remove-section=.comment
         ${NTDLL_PE} ${NTDLL_PE_STRIPPED}
     DEPENDS
+        ${SH4_PE_LDSCRIPT}
         ${NTDLL_EDATA_OBJ}
         ${NTDLL_OBJECTS}
         ${NTDLL_OBJECT_LIBS}

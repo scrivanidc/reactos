@@ -740,6 +740,12 @@ KeBugCheckWithTf(IN ULONG BugCheckCode,
     PULONG_PTR HardErrorParameters;
     KIRQL OldIrql;
 
+#if defined(_M_SH)
+    /* One processor: with interrupts masked from here on, no other thread
+       can start a bugcheck of its own and mix its report with this one */
+    _disable();
+#endif
+
     /* Set active bugcheck */
     KeBugCheckActive = TRUE;
     KiBugCheckDriver = NULL;

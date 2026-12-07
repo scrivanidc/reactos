@@ -19,6 +19,9 @@
  *     uncached, after the lines of the page's own color are written back
  *     and invalidated (MiSh4PrepareValidPte). The page allocator is asked
  *     for the right color where the address is known, so this stays rare.
+ *   - The instruction cache is not coherent with the operand cache: a user
+ *     page is written back and the instruction cache invalidated whenever
+ *     it is mapped or its protection changes (MiSh4PrepareValidPte).
  */
 
 #include <ntoskrnl.h>
@@ -74,6 +77,7 @@ MiSh4PrepareValidPte(
 {
     PFN_NUMBER PageFrameIndex = TempPte->u.Hard.PageFrameNumber;
     PVOID Address;
+    BOOLEAN UserPage, Mismatch;
 
     /* PDEs: the page tables they map are accessed uncached. Drop any line
        left in the cache (by zeroing the page) before it can be written back
@@ -89,24 +93,40 @@ MiSh4PrepareValidPte(
     }
 
     /* Only self-mapped PTEs tell which address they map */
-    if (!TempPte->u.Hard.Cached ||
-        ((ULONG_PTR)PointerPte < PTE_BASE) || ((ULONG_PTR)PointerPte > PTE_TOP))
-    {
+    if (((ULONG_PTR)PointerPte < PTE_BASE) || ((ULONG_PTR)PointerPte > PTE_TOP))
         return;
-    }
 
     Address = MiPteToAddress(PointerPte);
-    if (MI_SH4_CACHE_COLOR(Address) == (PageFrameIndex & (MI_SH4_CACHE_COLORS - 1)))
-        return;
+    UserPage = (Address <= MM_HIGHEST_USER_ADDRESS);
+    Mismatch = TempPte->u.Hard.Cached &&
+               (MI_SH4_CACHE_COLOR(Address) != (PageFrameIndex & (MI_SH4_CACHE_COLORS - 1)));
 
-    /* Write back and drop the lines of the page's own color, then map it
-       uncached so no line of the other color can go stale */
-    KiSh4FlushDcacheRange((PVOID)SH4_P1(PageFrameIndex << PAGE_SHIFT),
-                          PAGE_SIZE,
-                          TRUE,
-                          TRUE);
-    TempPte->u.Hard.Cached = 0;
-    MiSh4ColorMismatches++;
+    /*
+     * A color mismatch: write back and drop the lines of the page's own
+     * color, then map it uncached so no line of the other color can go
+     * stale.
+     * A user page may hold code that the CPU wrote: an image page that the
+     * kernel read or copied, or relocated by ntdll through a writable view
+     * (the protection change comes here too). The instruction cache fetches
+     * from memory and may hold instructions of the page's earlier contents:
+     * write the data back and drop them.
+     */
+    if (Mismatch || UserPage)
+    {
+        KiSh4FlushDcacheRange((PVOID)SH4_P1(PageFrameIndex << PAGE_SHIFT),
+                              PAGE_SIZE,
+                              TRUE,
+                              Mismatch);
+    }
+
+    if (Mismatch)
+    {
+        TempPte->u.Hard.Cached = 0;
+        MiSh4ColorMismatches++;
+    }
+
+    if (UserPage)
+        KiSh4InvalidateIcache();
 }
 
 /* PRIVATE FUNCTIONS *********************************************************/

@@ -100,6 +100,7 @@ endforeach()
 add_custom_command(
     OUTPUT ${NTOSKRNL_PE} ${NTOSKRNL_PE_STRIPPED}
     COMMAND ${SH4_PE_LD}
+        -T ${SH4_PE_LDSCRIPT}
         --subsystem native
         --image-base ${SH4_KERNEL_IMAGE_BASE}
         --section-alignment 0x1000 --file-alignment 0x1000
@@ -120,6 +121,7 @@ add_custom_command(
     COMMAND ${SH4_PE_OBJCOPY} --strip-debug --remove-section=.comment
         ${NTOSKRNL_PE} ${NTOSKRNL_PE_STRIPPED}
     DEPENDS
+        ${SH4_PE_LDSCRIPT}
         $<TARGET_OBJECTS:sh4_kernel_exports>
         $<TARGET_OBJECTS:sh4_ntos_full>
         $<TARGET_OBJECTS:sh4_hal>

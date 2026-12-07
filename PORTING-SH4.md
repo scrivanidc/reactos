@@ -18,9 +18,10 @@ paging file. The G1 ATA driver will use DMA only.
 | 2b | MMU on: page tables, TLB refill, cache colors | done (console only: Flycast has no MMU emulation here) |
 | 2c | Link the generic kernel (Ke, Rtl, Ex, Mm, Ob...) and run KiInitializeKernel | done (console): executive phases 0 and 1, threads, clock, paged pool; stops with INACCESSIBLE_BOOT_DEVICE (no disk driver yet) |
 | 3a | SD card on the SCI port, disk driver, FAT file system | done (console): built-in SD disk driver (read-only, polled SPI) and fastfat mount the card; `PsLocateSystemDll` opens and reads `\ReactOS\System32\ntdll.dll`. Later: writes, DMA |
-| 3b | G1 ATA DMA driver (IDE disk or SSD) under the same disk stack | |
-| 4 | Paging file on the disk, native user mode (smss, a shell) | |
-| 5 | Minimal GUI (csrss + win32k + framebuffer display driver + Maple input) | |
+| 3b | G1 ATA DMA driver (IDE disk or SSD) under the same disk stack, paging file | |
+| 4 | Native user mode: ntdll, smss and a native program from the SD card | done (console): smss initializes the session and starts `dchello.exe`, which keeps running |
+| 5 | Win32 base: kernel32, csrss with basesrv | next |
+| 6 | Minimal GUI (win32k + framebuffer display driver + Maple input) | |
 
 ## Toolchain
 
@@ -100,6 +101,13 @@ each area borrows from the closest existing design:
   (`MiSh4PrepareValidPte`, called by `MI_WRITE_VALID_PTE` and friends). ARM3
   runs with 4 page colors, and allocations whose address is known ask for its
   color (more call sites to convert later), so this fallback stays rare.
+* **Instruction cache.** It is not coherent with the operand cache and is
+  physically tagged, so code written by the CPU needs a write-back and an
+  invalidation. `MiSh4PrepareValidPte` does both whenever a user page is
+  mapped or its protection changes (image pages the kernel read or copied,
+  pages ntdll relocated through a writable view); `KeFlushIoBuffers` does it
+  for programmed I/O reads; `KeSweepICache` (`NtFlushInstructionCache`)
+  flushes the whole operand cache when given no address.
 * **Kernel stacks in P1.** The exception entry writes the trap frame on the
   kernel stack with SR.BL set, where a TLB miss resets the CPU, so kernel
   stacks are physically contiguous pages used through P1 (the KSEG0 idea of
@@ -143,8 +151,7 @@ each area borrows from the closest existing design:
   kernel `NtCurrentTeb()` reads `PCR->NtTib.Self`.
 * **SEH.** Frame-based like i386 (`excpt.h`, `CONTEXT` without unwind
   tables); `RtlDispatchException`/`RtlUnwind` come from `rtl/i386/except.c`
-  (`RtlUnwind` gets its context from an assembly wrapper). The build still
-  uses the dummy PSEH (`__try` runs the body only).
+  (`RtlUnwind` gets its context from an assembly wrapper). PSEH: see below.
 * **Context switch** (`ke/sh4/ctxswitch.S`, `thrdini.c`). As on i386: the
   preserved registers (R8-R14, MACH, MACL, PR) go in a switch frame, C code
   does the rest. The FPU is switched lazily: the first FPU instruction of a
@@ -225,6 +232,32 @@ each area borrows from the closest existing design:
 * **trapa vectors.** 0x20 system call, 0x21 64-bit compare-exchange,
   0x22 breakpoint, 0x23 debug service, 0x24 fast fail
   (`sdk/include/vcruntime/mingw32/intrin_sh4.h`).
+* **User-mode images** (`boot/sh4/pe`). Targets with the `SH4_USER_MODE`
+  property compile with the user-mode ABI (FPU on, gUSA atomics);
+  `sh4_user_mode_clone` rebuilds a kernel-mode library (rtl, pseh...) that
+  way. `gen-edata.py` writes the export directory of a DLL from its `.def`;
+  `gen-idata.py` writes an image's import directory from the symbols its
+  objects leave undefined and the exporting DLL's import `.def`, with a
+  jump thunk per imported function (sh-elf-gcc ignores `dllimport`). Both are
+  assembled by sh-pe `as`, which needs `sdk/tools/sh4/binutils-sh-rva.patch`
+  for `.rva`. `gen-ldscript.py` makes the linker script of every PE image:
+  the default one with the ELF read-only sections (`.rodata*`, `.eh_frame`)
+  merged into `.rdata`, which would otherwise each take a section and a page.
+  ntdll's user-mode entry points (`KiUserExceptionDispatcher`, APC and
+  callback dispatchers, system call stubs) are in `dll/ntdll/dispatch/sh4`.
+* **Boot from the SD card.** The kernel boots with `MININT` (the LiveCD and
+  WinPE mode): the registry hives (`System32\Config` on the card, built by
+  `mkhive`) are opened read-only and kept in memory, as the card driver
+  cannot write. There is no mount manager yet, so `HalpNextDriveLetter`
+  links `C:` to the boot partition itself. `config/sh4/cmhardwr.c` creates
+  the `CentralProcessor` keys smss reads to build its environment.
+* **Native-only boot** (`boot/sh4/dreamcast.inf`, applied after the
+  standard hive files). Until csrss and win32k are ported, the registry
+  drops `Kmode` (win32k.sys), requires only the `Debug` subsystem, and
+  makes `dchello.exe` the initial command instead of winlogon. smss waits
+  only for the initial command when no csrss runs. `boot/sh4/dchello` is a
+  native program that prints its process and the memory state every 10
+  seconds; it must never exit, as smss treats that as fatal.
 
 ## Source layout
 
@@ -243,6 +276,11 @@ ntoskrnl/mm/ARM3/sh4/, ntoskrnl/mm/sh4/      memory manager initialization, cach
 ntoskrnl/kd/sh4/, ntoskrnl/kd64/sh4/         SCIF debug port, KD support routines
 hal/halsh4/                                 IRQL, clock and performance counter (TMU), RTC (AICA), spinlocks
 boot/sh4/ntos/                              kernel image build (PE link, export directory)
+boot/sh4/pe/                                user-mode PE helpers: export/import directories, linker script
+boot/sh4/ntdll/, smss/, dchello/            user-mode image builds (ntdll.dll, smss.exe, dchello.exe)
+boot/sh4/dreamcast.inf                      registry settings of the native-only boot
+dll/ntdll/dispatch/sh4/                     ntdll user-mode dispatchers and system call stubs
+ntoskrnl/config/sh4/                        CentralProcessor registry keys
 drivers/base/bootvid/framebuf/              reused unchanged (lfbbvid)
 drivers/storage/dcsd/                       SD card over SCI: SPI core (stub + kernel) and disk driver
 drivers/filesystems/fastfat/                reused unchanged, built into ntoskrnl.exe
@@ -269,11 +307,15 @@ drivers/filesystems/fastfat/                reused unchanged, built into ntoskrn
 2. Configure and build from the root (see "Building the root project"):
 
    ```
-   ninja -C ../reactos-dc-build/sh4 cdi
+   ninja -C ../reactos-dc-build/sh4 cdi sdcard
    ```
 
+3. Copy the `ReactOS` folder that `sdcard` writes to the output folder
+   (`System32` with ntdll.dll, smss.exe, dchello.exe and `Config` with the
+   hives) to the root of the FAT32 card in the SCI adapter.
+
 The CDI boots in Flycast and on real hardware through a GDEMU. Debug output
-goes to the SCIF serial port at 115200 8N1 (Flycast: enable
+goes to the SCIF serial port at 57600 8N1 (Flycast: enable
 `Debug.SerialConsoleEnabled`). Flycast hides some hardware behavior (for
 example the boot ROM starts with the caches off on real hardware, which
 Flycast cannot show), so every phase must also be checked on a real console.

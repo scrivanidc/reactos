@@ -210,43 +210,11 @@ PsLocateSystemDll(VOID)
     if (!NT_SUCCESS(Status))
     {
 #if defined(_M_SH)
-        /* Bring-up: tell which part of the path is missing */
-        static PCWSTR const Paths[] =
-        {
-            L"\\SystemRoot",
-            L"\\SystemRoot\\System32",
-            L"\\Device\\Harddisk0\\Partition1\\ReactOS",
-            L"\\Device\\Harddisk0\\Partition1\\ReactOS\\System32",
-            L"\\Device\\Harddisk0\\Partition1\\ReactOS\\System32\\ntdll.dll",
-            L"\\??\\C:\\ReactOS\\System32\\ntdll.dll",
-        };
-        ULONG i;
-
+        /* The boot disk is a card the user fills by hand: show what the
+           file system sees in its root directory */
         DPRINT1("Cannot open %wZ: 0x%lx\n", &PsNtDllPathName, Status);
-        for (i = 0; i < RTL_NUMBER_OF(Paths); i++)
         {
-            UNICODE_STRING Name;
-            NTSTATUS TestStatus;
-
-            RtlInitUnicodeString(&Name, Paths[i]);
-            InitializeObjectAttributes(&ObjectAttributes,
-                                       &Name,
-                                       OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
-                                       NULL,
-                                       NULL);
-            TestStatus = ZwOpenFile(&FileHandle,
-                                    FILE_READ_ATTRIBUTES | SYNCHRONIZE,
-                                    &ObjectAttributes,
-                                    &IoStatusBlock,
-                                    FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                    0);
-            DPRINT1("  %wZ: 0x%lx\n", &Name, TestStatus);
-            if (NT_SUCCESS(TestStatus))
-                ZwClose(FileHandle);
-        }
-
-        /* And what the file system sees in the root directory */
-        {
+            ULONG i;
             static WCHAR Root[] = L"\\Device\\Harddisk0\\Partition1\\";
             UNICODE_STRING Name = RTL_CONSTANT_STRING(Root);
             PFILE_NAMES_INFORMATION Entry;

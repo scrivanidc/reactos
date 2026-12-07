@@ -102,6 +102,19 @@ target_compile_definitions(sh4_fastfat PRIVATE DriverEntry=FatDriverEntry)
 target_compile_options(sh4_fastfat PRIVATE ${SH4_KERNEL_OPTIONS})
 add_dependencies(sh4_fastfat xdk psdk bugcodes)
 
+# Linker script of every PE image: the default one with the ELF read-only
+# sections merged into .rdata
+set(SH4_PE_LDSCRIPT ${CMAKE_CURRENT_BINARY_DIR}/sh4pe.ld)
+execute_process(
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/pe/gen-ldscript.py
+            ${SH4_PE_LD} ${SH4_PE_LDSCRIPT}
+    RESULT_VARIABLE SH4_PE_LDSCRIPT_RESULT)
+if(NOT SH4_PE_LDSCRIPT_RESULT EQUAL 0)
+    message(FATAL_ERROR "Cannot generate ${SH4_PE_LDSCRIPT}")
+endif()
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+             ${CMAKE_CURRENT_SOURCE_DIR}/pe/gen-ldscript.py)
+
 # The kernel image: generic ntoskrnl sources, ke/sh4, the HAL, the boot
 # video driver and the boot disk drivers linked into ntoskrnl.exe (sets
 # NTOSKRNL_PE_STRIPPED)

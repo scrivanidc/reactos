@@ -151,29 +151,31 @@ KeFlushIoBuffers(
     ULONG Remaining = Mdl->ByteCount;
     ULONG Length;
 
-    if (!DmaOperation)
-    {
-        /* Programmed I/O into memory may leave stale instructions */
-        if (ReadOperation)
-            KiSh4InvalidateIcache();
+    /* Programmed I/O to the device reads the data through the cache */
+    if (!DmaOperation && !ReadOperation)
         return;
-    }
 
     while (Remaining)
     {
         Length = min(Remaining, PAGE_SIZE - Offset);
 
-        /* Write the data out before the device reads it; for a device
-           write, drop the lines so the CPU sees the new data */
+        /* DMA: write the data out before the device reads it; for a device
+           write, drop the lines so the CPU sees the new data. Programmed
+           I/O from the device: the CPU stored the data through the cache,
+           write it to memory, where the instruction cache fetches from. */
         KiSh4FlushDcacheRange((PVOID)SH4_P1((*Page << PAGE_SHIFT) + Offset),
                               Length,
                               TRUE,
-                              ReadOperation);
+                              DmaOperation && ReadOperation);
 
         Remaining -= Length;
         Offset = 0;
         Page++;
     }
+
+    /* The data may be code, drop stale instructions */
+    if (ReadOperation)
+        KiSh4InvalidateIcache();
 }
 
 /* SYSTEM CALLS NOT VALID ON THIS CPU ****************************************/

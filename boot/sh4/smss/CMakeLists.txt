@@ -58,6 +58,7 @@ set(SMSS_PE_STRIPPED ${SMSS_PE_STRIPPED} PARENT_SCOPE)
 add_custom_command(
     OUTPUT ${SMSS_PE} ${SMSS_PE_STRIPPED}
     COMMAND ${SH4_PE_LD}
+        -T ${SH4_PE_LDSCRIPT}
         --subsystem native
         --image-base 0x48580000
         --section-alignment 0x1000 --file-alignment 0x200
@@ -71,7 +72,7 @@ add_custom_command(
         ${SH4_USER_LIBGCC}
     COMMAND ${SH4_PE_OBJCOPY} --strip-debug --remove-section=.comment
         ${SMSS_PE} ${SMSS_PE_STRIPPED}
-    DEPENDS ${SMSS_IDATA_OBJ} ${SMSS_OBJECTS} sh4_smss_objs sh4_um_pseh
+    DEPENDS ${SMSS_IDATA_OBJ} ${SMSS_OBJECTS} sh4_smss_objs sh4_um_pseh ${SH4_PE_LDSCRIPT}
     COMMAND_EXPAND_LISTS
     VERBATIM
     COMMENT "Linking smss.exe (PE)")

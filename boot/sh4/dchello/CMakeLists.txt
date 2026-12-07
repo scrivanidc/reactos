@@ -34,6 +34,7 @@ set(DCHELLO_PE_STRIPPED ${DCHELLO_PE_STRIPPED} PARENT_SCOPE)
 add_custom_command(
     OUTPUT ${DCHELLO_PE} ${DCHELLO_PE_STRIPPED}
     COMMAND ${SH4_PE_LD}
+        -T ${SH4_PE_LDSCRIPT}
         --subsystem native
         --image-base 0x00400000
         --section-alignment 0x1000 --file-alignment 0x200
@@ -47,7 +48,7 @@ add_custom_command(
         ${SH4_USER_LIBGCC}
     COMMAND ${SH4_PE_OBJCOPY} --strip-debug --remove-section=.comment
         ${DCHELLO_PE} ${DCHELLO_PE_STRIPPED}
-    DEPENDS ${DCHELLO_IDATA_OBJ} ${DCHELLO_OBJECTS} sh4_dchello_objs
+    DEPENDS ${DCHELLO_IDATA_OBJ} ${DCHELLO_OBJECTS} sh4_dchello_objs ${SH4_PE_LDSCRIPT}
     COMMAND_EXPAND_LISTS
     VERBATIM
     COMMENT "Linking dchello.exe (PE)")

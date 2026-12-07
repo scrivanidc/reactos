@@ -116,9 +116,13 @@ KeSweepICache(IN PVOID BaseAddress,
               IN SIZE_T FlushSize)
 {
     //
-    // Write the new code back to memory, then drop the stale instructions
+    // Write the new code back to memory, then drop the stale instructions.
+    // No address (ntdll after relocating an image) means everything.
     //
-    KiSh4FlushDcacheRange(BaseAddress, FlushSize, TRUE, FALSE);
+    if (BaseAddress == NULL)
+        KiSh4FlushDcache();
+    else
+        KiSh4FlushDcacheRange(BaseAddress, FlushSize, TRUE, FALSE);
     KiSh4InvalidateIcache();
 }
 
