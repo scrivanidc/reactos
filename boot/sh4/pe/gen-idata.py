@@ -95,7 +95,7 @@ def main():
         functions = sorted(s for s, (_, data) in symbols.items()
                            if not data and "_" + s in undefined and s not in taken)
         data_imports = sorted(s for s in symbols
-                              if "__imp_" + s in undefined and s not in functions
+                              if "___imp_" + s in undefined and s not in functions
                               and s not in taken)
         taken.update(functions, data_imports)
         tag = re.sub(r"[^A-Za-z0-9]", "_", dll)
@@ -133,8 +133,13 @@ def main():
         out.append("    .balign 4")
         out.append("Liat_%s:" % tag)
         for i, symbol in enumerate(imports):
+            # __imp_F for the thunks, ___imp_F for C (sh-elf GCC prefixes
+            # an underscore to C names)
             out.append("    .global __imp_%s" % symbol)
             out.append("__imp_%s:" % symbol)
+            if symbol in data_imports:
+                out.append("    .global ___imp_%s" % symbol)
+                out.append("___imp_%s:" % symbol)
             out.append("    .rva    Lhint_%s_%d" % (tag, i))
         out.append("    .long   0\n")
 

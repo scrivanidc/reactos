@@ -11,7 +11,8 @@
 # but for sh-pe-as with .rva fields, so the DLL may load at any base.
 # The name pointer table is sorted (the loader searches it binarily).
 # Exports with no symbol (-stub entries without an implementation) are
-# the caller's business: the link fails on them.
+# the caller's business: the link fails on them. "Name=dll.Function"
+# exports are forwarders: their address is the RVA of that string.
 #
 
 import argparse
@@ -69,10 +70,14 @@ def main():
            "",
            "Lfunctions:"]
     for ordinal in range(base, base + function_count):
-        if ordinal in functions:
-            out.append("    .rva    _%s" % functions[ordinal])
-        else:
+        if ordinal not in functions:
             out.append("    .long   0")
+        elif "." in functions[ordinal]:
+            # Forwarder ("ntdll.RtlAllocateHeap"): the address points to
+            # the string, inside the export directory
+            out.append("    .rva    Lforward%d" % ordinal)
+        else:
+            out.append("    .rva    _%s" % functions[ordinal])
     out.append("Lnames:")
     out += ["    .rva    Lname%d" % i for i in range(count)]
     out.append("Lordinals:")
@@ -83,6 +88,10 @@ def main():
     for i, n in enumerate(names):
         out.append("Lname%d:" % i)
         out.append('    .asciz  "%s"' % n)
+    for ordinal in sorted(functions):
+        if "." in functions[ordinal]:
+            out.append("Lforward%d:" % ordinal)
+            out.append('    .asciz  "%s"' % functions[ordinal])
 
     with open(args.output, "w") as f:
         f.write("\n".join(out) + "\n")

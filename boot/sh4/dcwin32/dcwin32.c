@@ -1,0 +1,232 @@
+/*
+ * PROJECT:     ReactOS SH-4 (Sega Dreamcast) port
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Win32 test program, started by smss as the initial command
+ * COPYRIGHT:   Copyright 2026 ReactOS SH-4 port contributors
+ *
+ * Exercises kernel32 without a console or a window (there is no console
+ * server or win32k yet, so it is a GUI-subsystem image that opens none):
+ * system information, files, a thread, and a child process created with
+ * CreateProcess (the kernel32 -> csrss/basesrv path). The output goes to
+ * the boot screen and, through OutputDebugString, to the serial port.
+ * It never exits: smss treats the end of the initial command as fatal.
+ */
+
+#include <stdarg.h>
+
+#define WIN32_NO_STATUS
+#include <windows.h>
+
+#define NTOS_MODE_USER
+#include <ndk/exfuncs.h>
+#include <ndk/rtlfuncs.h>
+
+/* From ntdll.dll */
+int __cdecl _vsnprintf(char *Buffer, size_t Count, const char *Format, va_list Arguments);
+
+static
+VOID
+DcPrint(
+    _In_ PCSTR Format,
+    ...)
+{
+    CHAR Buffer[256];
+    WCHAR WideBuffer[256];
+    UNICODE_STRING Text;
+    va_list Arguments;
+    int Length;
+
+    va_start(Arguments, Format);
+    Length = _vsnprintf(Buffer, sizeof(Buffer) - 1, Format, Arguments);
+    va_end(Arguments);
+    if (Length < 0)
+        Length = sizeof(Buffer) - 1;
+    Buffer[Length] = ANSI_NULL;
+
+    /* Serial port: OutputDebugString raises DBG_PRINTEXCEPTION_C and
+       prints from its handler, a test of user-mode SEH on its own */
+    OutputDebugStringA(Buffer);
+
+    /* Boot screen */
+    Length = MultiByteToWideChar(CP_ACP, 0, Buffer, -1, WideBuffer, RTL_NUMBER_OF(WideBuffer));
+    if (Length > 0)
+    {
+        RtlInitUnicodeString(&Text, WideBuffer);
+        NtDisplayString(&Text);
+    }
+}
+
+static HANDLE DcThreadEvent;
+
+static
+DWORD
+WINAPI
+DcThread(
+    _In_ LPVOID Parameter)
+{
+    DcPrint("dcwin32: thread %lu running, parameter %p\r\n",
+            GetCurrentThreadId(), Parameter);
+    SetEvent(DcThreadEvent);
+    return 7;
+}
+
+static
+VOID
+DcTestSystem(VOID)
+{
+    OSVERSIONINFOA Version;
+    SYSTEM_INFO SystemInfo;
+    MEMORYSTATUS Memory;
+    CHAR Directory[MAX_PATH];
+
+    Version.dwOSVersionInfoSize = sizeof(Version);
+    if (GetVersionExA(&Version))
+    {
+        DcPrint("dcwin32: Windows %lu.%lu build %lu %s\r\n",
+                Version.dwMajorVersion, Version.dwMinorVersion,
+                Version.dwBuildNumber, Version.szCSDVersion);
+    }
+
+    GetSystemInfo(&SystemInfo);
+    DcPrint("dcwin32: processor architecture %u, level %u, %lu processor(s), page size %lu\r\n",
+            SystemInfo.wProcessorArchitecture, SystemInfo.wProcessorLevel,
+            SystemInfo.dwNumberOfProcessors, SystemInfo.dwPageSize);
+
+    Memory.dwLength = sizeof(Memory);
+    GlobalMemoryStatus(&Memory);
+    DcPrint("dcwin32: memory %lu KB, %lu KB free\r\n",
+            (ULONG)(Memory.dwTotalPhys / 1024), (ULONG)(Memory.dwAvailPhys / 1024));
+
+    if (GetSystemDirectoryA(Directory, sizeof(Directory)))
+        DcPrint("dcwin32: system directory %s\r\n", Directory);
+}
+
+static
+VOID
+DcTestFiles(VOID)
+{
+    WIN32_FIND_DATAA FindData;
+    CHAR Header[2];
+    HANDLE File, Find;
+    DWORD Read;
+
+    File = CreateFileA("C:\\ReactOS\\System32\\kernel32.dll", GENERIC_READ, FILE_SHARE_READ,
+                       NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+    {
+        DcPrint("dcwin32: CreateFile failed, error %lu\r\n", GetLastError());
+    }
+    else
+    {
+        if (ReadFile(File, Header, sizeof(Header), &Read, NULL) && (Read == sizeof(Header)))
+        {
+            DcPrint("dcwin32: kernel32.dll is %lu bytes, starts with %c%c\r\n",
+                    GetFileSize(File, NULL), Header[0], Header[1]);
+        }
+        else
+        {
+            DcPrint("dcwin32: ReadFile failed, error %lu\r\n", GetLastError());
+        }
+        CloseHandle(File);
+    }
+
+    Find = FindFirstFileA("C:\\ReactOS\\System32\\*.*", &FindData);
+    if (Find == INVALID_HANDLE_VALUE)
+    {
+        DcPrint("dcwin32: FindFirstFile failed, error %lu\r\n", GetLastError());
+        return;
+    }
+    do
+    {
+        DcPrint("dcwin32:   %-14s %8lu%s\r\n", FindData.cFileName, FindData.nFileSizeLow,
+                (FindData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? " <DIR>" : "");
+    } while (FindNextFileA(Find, &FindData));
+    FindClose(Find);
+}
+
+static
+VOID
+DcTestThread(VOID)
+{
+    HANDLE Thread;
+    DWORD ThreadId, ExitCode = 0;
+
+    DcThreadEvent = CreateEventA(NULL, FALSE, FALSE, NULL);
+    Thread = CreateThread(NULL, 0, DcThread, (LPVOID)0x1234, 0, &ThreadId);
+    if (!Thread)
+    {
+        DcPrint("dcwin32: CreateThread failed, error %lu\r\n", GetLastError());
+        return;
+    }
+
+    if (WaitForSingleObject(DcThreadEvent, 5000) != WAIT_OBJECT_0)
+        DcPrint("dcwin32: the thread did not signal its event\r\n");
+    WaitForSingleObject(Thread, 5000);
+    GetExitCodeThread(Thread, &ExitCode);
+    DcPrint("dcwin32: thread %lu exited with %lu\r\n", ThreadId, ExitCode);
+    CloseHandle(Thread);
+}
+
+static
+VOID
+DcTestProcess(VOID)
+{
+    CHAR CommandLine[] = "C:\\ReactOS\\System32\\dcwin32.exe child";
+    STARTUPINFOA StartupInfo;
+    PROCESS_INFORMATION ProcessInfo;
+    DWORD ExitCode = 0;
+
+    ZeroMemory(&StartupInfo, sizeof(StartupInfo));
+    StartupInfo.cb = sizeof(StartupInfo);
+    if (!CreateProcessA(NULL, CommandLine, NULL, NULL, FALSE, 0, NULL, NULL,
+                        &StartupInfo, &ProcessInfo))
+    {
+        DcPrint("dcwin32: CreateProcess failed, error %lu\r\n", GetLastError());
+        return;
+    }
+
+    DcPrint("dcwin32: started process %lu\r\n", ProcessInfo.dwProcessId);
+    if (WaitForSingleObject(ProcessInfo.hProcess, 30000) != WAIT_OBJECT_0)
+        DcPrint("dcwin32: the child process did not exit\r\n");
+    GetExitCodeProcess(ProcessInfo.hProcess, &ExitCode);
+    DcPrint("dcwin32: process %lu exited with %lu\r\n", ProcessInfo.dwProcessId, ExitCode);
+    CloseHandle(ProcessInfo.hThread);
+    CloseHandle(ProcessInfo.hProcess);
+}
+
+DWORD
+WINAPI
+DcWin32Startup(VOID)
+{
+    MEMORYSTATUS Memory;
+    PCSTR CommandLine = GetCommandLineA();
+
+    /* The child that DcTestProcess starts */
+    if (strstr(CommandLine, " child"))
+    {
+        DcPrint("dcwin32: child process %lu running, command line \"%s\"\r\n",
+                GetCurrentProcessId(), CommandLine);
+        Sleep(1000);
+        ExitProcess(42);
+    }
+
+    DcPrint("\r\ndcwin32: Win32 (kernel32) on the Dreamcast (SH-4), process %lu\r\n",
+            GetCurrentProcessId());
+    DcTestSystem();
+    DcTestFiles();
+    DcTestThread();
+    DcTestProcess();
+    DcPrint("dcwin32: tests done\r\n");
+
+    /* Report every 10 seconds, forever */
+    for (;;)
+    {
+        Memory.dwLength = sizeof(Memory);
+        GlobalMemoryStatus(&Memory);
+        DcPrint("dcwin32: up %lu s, %lu KB free\r\n",
+                GetTickCount() / 1000, (ULONG)(Memory.dwAvailPhys / 1024));
+        Sleep(10000);
+    }
+}
+
+/* EOF */

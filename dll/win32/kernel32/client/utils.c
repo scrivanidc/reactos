@@ -672,6 +672,34 @@ BaseInitializeContext(IN PCONTEXT Context,
 
     /* Give it some room for the Parameter */
     Context->Sp -= sizeof(PVOID);
+#elif defined(_M_SH)
+    ULONG ContextFlags = Context->ContextFlags;
+    DPRINT("BaseInitializeContext: %p\n", Context);
+
+    RtlZeroMemory(Context, sizeof(*Context));
+
+    /* The start routines take their arguments in R4 and R5: they are
+       entered directly, without the thunks of i386 */
+    Context->R4 = (ULONG_PTR)StartAddress;
+    Context->R5 = (ULONG_PTR)Parameter;
+    Context->R15 = (ULONG_PTR)StackAddress;
+    Context->Psr = SH4_SR_USER_INITIAL;
+    Context->Fpscr = SH4_FPSCR_USER_INITIAL;
+    Context->ContextFlags = CONTEXT_FULL | CONTEXT_FLOATING_POINT;
+
+    if (ContextType == 1)      /* For Threads */
+    {
+        Context->Fir = (ULONG_PTR)BaseThreadStartup;
+    }
+    else if (ContextType == 2) /* For Fibers */
+    {
+        Context->Fir = (ULONG_PTR)BaseFiberStartup;
+        Context->ContextFlags |= ContextFlags;
+    }
+    else                       /* For first thread in a Process */
+    {
+        Context->Fir = (ULONG_PTR)BaseProcessStartup;
+    }
 #else
 #warning Unknown architecture
     UNIMPLEMENTED;

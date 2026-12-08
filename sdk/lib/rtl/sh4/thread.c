@@ -10,13 +10,6 @@
 #define NDEBUG
 #include <debug.h>
 
-/* User-mode SR: register bank 0, interrupts enabled (IMASK 0), FPU off
-   until the first floating point instruction (lazy FPU switching) */
-#define SH4_SR_USER_INITIAL     0x00008000
-
-/* FPSCR: single precision, round to nearest, denormals flushed to zero */
-#define SH4_FPSCR_USER_INITIAL  0x00040000
-
 /*
  * Build the initial context of a user thread: it starts at
  * ThreadStartAddress with ThreadStartParam as its first argument (r4)

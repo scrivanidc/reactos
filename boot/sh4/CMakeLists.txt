@@ -129,7 +129,11 @@ add_subdirectory(dchello)
 # Windows subsystem server: csrss.exe, csrsrv.dll, basesrv.dll
 # (sh4_pe_module: SH4_PE_<name> global properties)
 add_subdirectory(csr)
-set(DC_SDCARD_MODULES csrsrv basesrv csrss)
+
+# Win32 base: kernel32.dll, and the dcwin32.exe test program
+add_subdirectory(kernel32)
+add_subdirectory(dcwin32)
+set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32)
 
 # NLS tables: ANSI (1252) and OEM (437) code pages, and the case table
 set(DC_NLS_DIR ${CMAKE_CURRENT_BINARY_DIR}/nls)
@@ -250,7 +254,9 @@ add_custom_target(sdcard
     COMMAND ${CMAKE_COMMAND} -E copy ${DCHELLO_PE_STRIPPED} ${DC_SDCARD_SYSTEM32}/dchello.exe
     ${DC_SDCARD_MODULE_COMMANDS}
     ${DC_SDCARD_HIVE_COMMANDS}
+    COMMAND ${CMAKE_COMMAND} -E copy ${DC_NLS_ANSI} ${DC_NLS_OEM} ${DC_NLS_CASE} ${DC_SDCARD_SYSTEM32}/
     DEPENDS ntdll_pe smss_pe dchello_pe ${DC_SDCARD_MODULE_TARGETS} ${DC_HIVE_FILES}
+            ${DC_NLS_ANSI} ${DC_NLS_OEM}
     COMMENT "Collecting the SD card files in ${DC_OUTPUT_DIR}/sdcard")
 
 add_custom_target(cdi

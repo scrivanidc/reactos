@@ -32,6 +32,14 @@ typedef enum
 #define LDT_ENTRY               ULONG
 
 //
+// Initial user-mode SR: register bank 0, interrupts enabled (IMASK 0), FPU
+// off until the first floating point instruction (lazy FPU switching);
+// FPSCR: single precision, round to nearest, denormals flushed to zero
+//
+#define SH4_SR_USER_INITIAL     0x00008000
+#define SH4_FPSCR_USER_INITIAL  0x00040000
+
+//
 // IPI Types (the Dreamcast is uniprocessor, but the generic code uses them)
 //
 #define IPI_APC                 1

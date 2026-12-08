@@ -397,8 +397,19 @@ C_ASSERT(HEAP_CREATE_VALID_MASK == 0x0007F0FF);
 // Codepage Tags
 //
 #ifdef NTOS_MODE_USER
+#if defined(_M_SH) && !defined(_NTSYSTEM_) && !defined(__NTDLL__)
+/* sh-elf GCC ignores dllimport: read the data imports through their
+   import address table slots */
+extern BOOLEAN *__imp_NlsMbCodePageTag;
+extern BOOLEAN *__imp_NlsMbOemCodePageTag;
+#undef NLS_MB_CODE_PAGE_TAG
+#undef NLS_MB_OEM_CODE_PAGE_TAG
+#define NLS_MB_CODE_PAGE_TAG     (*__imp_NlsMbCodePageTag)
+#define NLS_MB_OEM_CODE_PAGE_TAG (*__imp_NlsMbOemCodePageTag)
+#else
 extern BOOLEAN NTSYSAPI NLS_MB_CODE_PAGE_TAG;
 extern BOOLEAN NTSYSAPI NLS_MB_OEM_CODE_PAGE_TAG;
+#endif
 
 //
 // Constant String Macro

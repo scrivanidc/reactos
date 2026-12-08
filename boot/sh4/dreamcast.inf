@@ -16,5 +16,6 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\SubSystems","Kmode"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\SubSystems","Required",0x00010000,"Debug","Windows"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\SubSystems","Windows",0x00020000,"%SystemRoot%\system32\csrss.exe ObjectDirectory=\Windows SharedSection=1024,12288,512 Windows=On SubSystemType=Windows ServerDll=basesrv,1 ProfileControl=Off MaxRequestThreads=16"
 
-; Initial command: the native test program, instead of winlogon
-HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager","Execute",0x00010000,"dchello.exe"
+; Initial command: the Win32 test program, instead of winlogon (dchello.exe,
+; the native one, stays on the card)
+HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager","Execute",0x00010000,"dcwin32.exe"
