@@ -126,6 +126,11 @@ add_subdirectory(ntdll)
 add_subdirectory(smss)
 add_subdirectory(dchello)
 
+# Windows subsystem server: csrss.exe, csrsrv.dll, basesrv.dll
+# (sh4_pe_module: SH4_PE_<name> global properties)
+add_subdirectory(csr)
+set(DC_SDCARD_MODULES csrsrv basesrv csrss)
+
 # NLS tables: ANSI (1252) and OEM (437) code pages, and the case table
 set(DC_NLS_DIR ${CMAKE_CURRENT_BINARY_DIR}/nls)
 set(DC_NLS_ANSI ${DC_NLS_DIR}/c_1252.nls)
@@ -230,13 +235,22 @@ foreach(HIVE ${DC_HIVE_NAMES})
     list(APPEND DC_SDCARD_HIVE_COMMANDS
          COMMAND ${CMAKE_COMMAND} -E copy ${DC_HIVE_DIR}/${HIVE_FILE} ${DC_SDCARD_SYSTEM32}/Config/${HIVE})
 endforeach()
+set(DC_SDCARD_MODULE_COMMANDS)
+set(DC_SDCARD_MODULE_TARGETS)
+foreach(MODULE ${DC_SDCARD_MODULES})
+    get_property(MODULE_PE GLOBAL PROPERTY SH4_PE_${MODULE})
+    list(APPEND DC_SDCARD_MODULE_COMMANDS
+         COMMAND ${CMAKE_COMMAND} -E copy ${MODULE_PE} ${DC_SDCARD_SYSTEM32}/)
+    list(APPEND DC_SDCARD_MODULE_TARGETS ${MODULE}_pe)
+endforeach()
 add_custom_target(sdcard
     COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_SDCARD_SYSTEM32}/Config
     COMMAND ${CMAKE_COMMAND} -E copy ${NTDLL_PE_STRIPPED} ${DC_SDCARD_SYSTEM32}/ntdll.dll
     COMMAND ${CMAKE_COMMAND} -E copy ${SMSS_PE_STRIPPED} ${DC_SDCARD_SYSTEM32}/smss.exe
     COMMAND ${CMAKE_COMMAND} -E copy ${DCHELLO_PE_STRIPPED} ${DC_SDCARD_SYSTEM32}/dchello.exe
+    ${DC_SDCARD_MODULE_COMMANDS}
     ${DC_SDCARD_HIVE_COMMANDS}
-    DEPENDS ntdll_pe smss_pe dchello_pe ${DC_HIVE_FILES}
+    DEPENDS ntdll_pe smss_pe dchello_pe ${DC_SDCARD_MODULE_TARGETS} ${DC_HIVE_FILES}
     COMMENT "Collecting the SD card files in ${DC_OUTPUT_DIR}/sdcard")
 
 add_custom_target(cdi

@@ -52,6 +52,7 @@ add_custom_command(
     DEPENDS ${NTDLL_DIR}/def/ntdll.spec native-spec2def)
 add_custom_target(ntdll_implib_def DEPENDS ${NTDLL_IMPLIB_DEF})
 set(NTDLL_IMPLIB_DEF ${NTDLL_IMPLIB_DEF} PARENT_SCOPE)
+set_property(GLOBAL PROPERTY SH4_IMPLIB_DEF_ntdll ${NTDLL_IMPLIB_DEF})
 
 set(NTDLL_EDATA ${CMAKE_CURRENT_BINARY_DIR}/edata.S)
 set(NTDLL_EDATA_OBJ ${CMAKE_CURRENT_BINARY_DIR}/edata.obj)

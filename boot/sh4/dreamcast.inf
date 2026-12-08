@@ -11,8 +11,10 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\SubSystems","Kmode"
 
 [AddReg]
 
-; No Windows subsystem (csrss) yet: only the internal debug entry
-HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\SubSystems","Required",0x00010000,"Debug"
+; Windows subsystem: csrss with the base server only (winsrv, the USER and
+; console servers, needs win32k)
+HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\SubSystems","Required",0x00010000,"Debug","Windows"
+HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\SubSystems","Windows",0x00020000,"%SystemRoot%\system32\csrss.exe ObjectDirectory=\Windows SharedSection=1024,12288,512 Windows=On SubSystemType=Windows ServerDll=basesrv,1 ProfileControl=Off MaxRequestThreads=16"
 
 ; Initial command: the native test program, instead of winlogon
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager","Execute",0x00010000,"dchello.exe"

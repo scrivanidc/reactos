@@ -111,3 +111,145 @@ function(sh4_pe_assemble OBJECT SOURCE)
         COMMAND ${SH4_PE_AS} --little -o ${OBJECT} ${SOURCE}
         DEPENDS ${SOURCE} ${ARGN})
 endfunction()
+
+#
+# sh4_pe_module(<name>
+#     FILE <file name>              image file name (csrsrv.dll)
+#     BASE <address>                image base
+#     ENTRY <symbol|0>              entry point, as an ELF symbol (_DllMain)
+#     SUBSYSTEM <native|console|windows>
+#     [DLL]                         build a DLL
+#     [SPEC <spec file>]            exports (and -stub entries) of a DLL
+#     OBJECTS <targets...>          OBJECT libraries linked whole
+#     [LIBRARIES <targets...>]      OBJECT libraries linked as an archive
+#                                   (only the members the module needs)
+#     [IMPORTS <names...>])         DLLs it imports from (ntdll csrsrv)
+#
+# Links a user-mode PE image (target <name>_pe). A DLL with a SPEC gets
+# its export directory and an import .def for the modules importing from
+# it (target <name>_implib_def). Each DLL in IMPORTS must be defined
+# before. Sets the global properties SH4_PE_<name> (the stripped image)
+# and SH4_IMPLIB_DEF_<name>.
+#
+function(sh4_pe_module NAME)
+    cmake_parse_arguments(M "DLL" "FILE;BASE;ENTRY;SUBSYSTEM;SPEC"
+                          "OBJECTS;LIBRARIES;IMPORTS" ${ARGN})
+    set(_bin ${CMAKE_CURRENT_BINARY_DIR}/${NAME})
+    file(MAKE_DIRECTORY ${_bin})
+
+    set(_targets ${M_OBJECTS})
+    set(_first_inputs)
+    set(_depends)
+
+    # Exports, stubs and the import .def
+    if(M_SPEC)
+        set(_def ${_bin}/${NAME}.def)
+        set(_stubs ${_bin}/${NAME}_stubs.c)
+        sh4_spec2def(${_def} ${_stubs} ${M_SPEC} ${M_FILE})
+        add_library(${NAME}_stubs OBJECT ${_stubs})
+        set_target_properties(${NAME}_stubs PROPERTIES SH4_USER_MODE TRUE)
+        add_dependencies(${NAME}_stubs psdk xdk)
+        list(APPEND _targets ${NAME}_stubs)
+
+        set(_implib_def ${_bin}/${NAME}_implib.def)
+        add_custom_command(
+            OUTPUT ${_implib_def}
+            COMMAND native-spec2def -a=sh4 --version=${DLL_EXPORT_VERSION}
+                    -n=${M_FILE} --implib -d=${_implib_def} ${M_SPEC}
+            DEPENDS ${M_SPEC} native-spec2def)
+        add_custom_target(${NAME}_implib_def DEPENDS ${_implib_def})
+        set_property(GLOBAL PROPERTY SH4_IMPLIB_DEF_${NAME} ${_implib_def})
+
+        set(_edata ${_bin}/edata.S)
+        add_custom_command(
+            OUTPUT ${_edata}
+            COMMAND python3 ${SH4_PE_DIR}/gen-edata.py --def ${_def}
+                    --name ${M_FILE} --output ${_edata}
+            DEPENDS ${_def} ${SH4_PE_DIR}/gen-edata.py)
+        sh4_pe_assemble(${_bin}/edata.obj ${_edata})
+        list(APPEND _first_inputs ${_bin}/edata.obj)
+    endif()
+
+    set(_objects)
+    foreach(_target ${_targets})
+        list(APPEND _objects $<TARGET_OBJECTS:${_target}>)
+    endforeach()
+
+    # The libraries go into one archive
+    set(_archive)
+    if(M_LIBRARIES)
+        set(_archive ${_bin}/lib${NAME}_um.a)
+        set(_library_objects)
+        foreach(_target ${M_LIBRARIES})
+            list(APPEND _library_objects $<TARGET_OBJECTS:${_target}>)
+        endforeach()
+        add_custom_command(
+            OUTPUT ${_archive}
+            COMMAND ${CMAKE_COMMAND} -E rm -f ${_archive}
+            COMMAND ${CMAKE_AR} rcs ${_archive} ${_library_objects}
+            DEPENDS ${_library_objects} ${M_LIBRARIES}
+            COMMAND_EXPAND_LISTS
+            VERBATIM)
+        list(APPEND _depends ${_archive})
+    endif()
+
+    # The import directory (one file for all the DLLs: see gen-idata.py)
+    if(M_IMPORTS)
+        set(_import_options)
+        set(_import_depends)
+        foreach(_import ${M_IMPORTS})
+            get_property(_import_def GLOBAL PROPERTY SH4_IMPLIB_DEF_${_import})
+            if(NOT _import_def)
+                message(FATAL_ERROR "${NAME}: ${_import} has no import .def (define it first)")
+            endif()
+            list(APPEND _import_options --dll ${_import}.dll --def ${_import_def})
+            list(APPEND _import_depends ${_import}_implib_def ${_import_def})
+        endforeach()
+        set(_idata ${_bin}/imports.S)
+        add_custom_command(
+            OUTPUT ${_idata}
+            COMMAND python3 ${SH4_PE_DIR}/gen-idata.py --nm ${SH4_ELF_NM}
+                    ${_import_options} --output ${_idata} --terminator
+                    ${_objects} ${_archive}
+            DEPENDS ${_objects} ${_targets} ${_archive} ${_import_depends}
+                    ${SH4_PE_DIR}/gen-idata.py
+            COMMAND_EXPAND_LISTS
+            VERBATIM)
+        sh4_pe_assemble(${_bin}/imports.obj ${_idata})
+        list(APPEND _first_inputs ${_bin}/imports.obj)
+    endif()
+
+    set(_dll_option)
+    if(M_DLL)
+        set(_dll_option --dll)
+    endif()
+
+    set(_pe ${_bin}/${M_FILE})
+    set(_stripped ${_bin}/stripped/${M_FILE})
+    add_custom_command(
+        OUTPUT ${_pe} ${_stripped}
+        COMMAND ${SH4_PE_LD}
+            -T ${SH4_PE_LDSCRIPT}
+            ${_dll_option}
+            --subsystem ${M_SUBSYSTEM}
+            --image-base ${M_BASE}
+            --section-alignment 0x1000 --file-alignment 0x200
+            --entry ${M_ENTRY}
+            --dynamicbase
+            -Map ${_bin}/${NAME}.map
+            -o ${_pe}
+            ${_first_inputs}
+            -b elf32-shl
+            ${_objects}
+            --start-group ${_archive} ${SH4_USER_LIBGCC} --end-group
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${_bin}/stripped
+        COMMAND ${SH4_PE_OBJCOPY} --strip-debug --remove-section=.comment
+            ${_pe} ${_stripped}
+        DEPENDS ${_first_inputs} ${_objects} ${_targets} ${_depends} ${SH4_PE_LDSCRIPT}
+        COMMAND_EXPAND_LISTS
+        VERBATIM
+        COMMENT "Linking ${M_FILE} (PE)")
+
+    add_custom_target(${NAME}_pe DEPENDS ${_stripped})
+    set_property(GLOBAL PROPERTY SH4_PE_${NAME} ${_stripped})
+endfunction()
