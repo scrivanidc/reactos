@@ -1052,16 +1052,26 @@ CsrConnectToUser(VOID)
         }
     }
 
-    /* Connect to user32 */
-    _SEH2_TRY
+    /* Without user32 in the process (no USER server DLL, as on SH-4
+       until win32k is ported) there is nothing to connect to: retrying
+       would keep the API threads from ever serving */
+    if (!CsrClientThreadSetup)
     {
-        Connected = CsrClientThreadSetup();
+        Connected = TRUE;
     }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    else
     {
-        Connected = FALSE;
+        /* Connect to user32 */
+        _SEH2_TRY
+        {
+            Connected = CsrClientThreadSetup();
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Connected = FALSE;
+        }
+        _SEH2_END;
     }
-    _SEH2_END;
 
     if (!Connected)
     {
