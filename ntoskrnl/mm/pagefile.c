@@ -142,6 +142,31 @@ MmShowOutOfSpaceMessagePagingFile(VOID)
     }
 }
 
+#if defined(_M_SH)
+/* SH-4 bring-up: report paging file traffic every 256 pages (the SD card
+   is slow enough for this to matter) */
+static ULONG MiSh4PageFileWrites, MiSh4PageFileReads;
+
+static
+VOID
+MiSh4CountPageFileIo(
+    _Inout_ PULONG Counter,
+    _In_ NTSTATUS Status)
+{
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("Paging file %s failed: 0x%lx\n",
+                (Counter == &MiSh4PageFileWrites) ? "write" : "read", Status);
+        return;
+    }
+    if ((++*Counter % 256) == 0)
+    {
+        DPRINT1("Paging file: %lu pages written, %lu read\n",
+                MiSh4PageFileWrites, MiSh4PageFileReads);
+    }
+}
+#endif
+
 NTSTATUS
 NTAPI
 MmWriteToSwapPage(SWAPENTRY SwapEntry, PFN_NUMBER Page)
@@ -195,6 +220,9 @@ MmWriteToSwapPage(SWAPENTRY SwapEntry, PFN_NUMBER Page)
     {
         MmUnmapLockedPages (Mdl->MappedSystemVa, Mdl);
     }
+#if defined(_M_SH)
+    MiSh4CountPageFileIo(&MiSh4PageFileWrites, Status);
+#endif
     return(Status);
 }
 
@@ -263,6 +291,9 @@ MiReadPageFile(
     {
         MmUnmapLockedPages (Mdl->MappedSystemVa, Mdl);
     }
+#if defined(_M_SH)
+    MiSh4CountPageFileIo(&MiSh4PageFileReads, Status);
+#endif
     return(Status);
 }
 

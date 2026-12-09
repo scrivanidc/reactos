@@ -41,6 +41,14 @@ PISECURITY_DESCRIPTOR SmpKnownDllsSecurityDescriptor, SmpApiPortSecurityDescript
 ULONG SmpAllowProtectedRenames, SmpProtectionMode = 1;
 BOOLEAN MiniNTBoot = FALSE;
 
+#if defined(_M_SH)
+/* The SH-4 (Dreamcast) port boots MININT from a writable SD card and keeps
+   its paging file there */
+#define SMP_PAGING_FILES_IN_MININT TRUE
+#else
+#define SMP_PAGING_FILES_IN_MININT FALSE
+#endif
+
 #define SMSS_CHECKPOINT(x, y)           \
 {                                       \
     SmpInitProgressByLine = __LINE__;   \
@@ -2428,7 +2436,7 @@ SmpLoadDataFromRegistry(OUT PUNICODE_STRING InitialCommand)
     }
 
     /* Create the needed page files */
-    if (!MiniNTBoot)
+    if (!MiniNTBoot || SMP_PAGING_FILES_IN_MININT)
     {
         /* Loop every page file */
         Head = &SmpPagingFileList;

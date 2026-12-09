@@ -78,7 +78,12 @@
 #endif
 
 /* This should be 32 MB, but we need more than that for 2nd stage setup */
+#if defined(_M_SH)
+/* The SH-4 (Dreamcast) port pages to an SD card of a few GB at most */
+#define MINIMUM_TO_KEEP_FREE            (16 * MEGABYTE)
+#else
 #define MINIMUM_TO_KEEP_FREE            (256 * MEGABYTE)
+#endif
 #define FUZZ_FACTOR                     (16 * MEGABYTE)
 
 //
