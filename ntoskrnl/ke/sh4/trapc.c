@@ -217,6 +217,96 @@ KiSh4RecordFault(
     Record->Pte = Pte ? Pte->u.Long : 0xFFFFFFFF;
 }
 
+/*
+ * Grow a user stack past its guard page.
+ *
+ * On x86 and ARM, a function whose frame is larger than a page probes its
+ * stack page by page (_chkstk), so the guard page below the committed part
+ * of the stack is always touched first and MmAccessFault moves it down.
+ * sh-elf-gcc has no stack probing: such a frame (FindFirstFileExW has a
+ * 4 KB one) jumps over the guard page into reserved, uncommitted memory.
+ * A fault there, inside the current thread's stack reservation, commits
+ * the stack down to the faulting page and puts the guard page below it,
+ * as the probes would have.
+ */
+static
+BOOLEAN
+KiSh4GrowUserStack(
+    _In_ ULONG_PTR Address)
+{
+    static ULONG Reports;
+    PTEB Teb = (PTEB)KeGetCurrentThread()->Teb;
+    ULONG_PTR Limit, Deallocation;
+    PVOID Base;
+    SIZE_T Size;
+    NTSTATUS Status;
+
+    if (!Teb ||
+        (Address > (ULONG_PTR)MM_HIGHEST_USER_ADDRESS) ||
+        KeIsAttachedProcess() ||
+        PsGetCurrentThread()->AddressSpaceOwner)
+    {
+        return FALSE;
+    }
+
+    _SEH2_TRY
+    {
+        Limit = (ULONG_PTR)Teb->NtTib.StackLimit;
+        Deallocation = (ULONG_PTR)Teb->DeallocationStack;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+
+    /* Below the committed part, leaving room for a guard page above the
+       end of the reservation (closer than that is a stack overflow) */
+    if ((Address >= Limit) ||
+        ((ULONG_PTR)PAGE_ALIGN(Address) < Deallocation + 2 * PAGE_SIZE))
+    {
+        return FALSE;
+    }
+
+    /* Commit from the faulting page up to the old limit (and the page at
+       it, so that a guard page there or just below becomes normal) */
+    Base = PAGE_ALIGN(Address);
+    Size = (ULONG_PTR)PAGE_ALIGN(Limit) + PAGE_SIZE - (ULONG_PTR)Base;
+    Status = ZwAllocateVirtualMemory(NtCurrentProcess(), &Base, 0, &Size,
+                                     MEM_COMMIT, PAGE_READWRITE);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("Stack growth to %p failed (Status %lx)\n", (PVOID)Address, Status);
+        return FALSE;
+    }
+
+    /* The new guard page */
+    Base = (PVOID)((ULONG_PTR)PAGE_ALIGN(Address) - PAGE_SIZE);
+    Size = PAGE_SIZE;
+    Status = ZwAllocateVirtualMemory(NtCurrentProcess(), &Base, 0, &Size,
+                                     MEM_COMMIT, PAGE_READWRITE | PAGE_GUARD);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("No new stack guard page at %p (Status %lx)\n", Base, Status);
+
+    _SEH2_TRY
+    {
+        Teb->NtTib.StackLimit = PAGE_ALIGN(Address);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        NOTHING;
+    }
+    _SEH2_END;
+
+    if (Reports < 8)
+    {
+        Reports++;
+        DPRINT1("Stack of thread %p grown from %p to %p\n",
+                PsGetCurrentThreadId(), (PVOID)Limit, PAGE_ALIGN(Address));
+    }
+    return TRUE;
+}
+
 /* TLB miss, protection violation or initial page write */
 static
 VOID
@@ -287,6 +377,13 @@ KiSh4PageFault(
                                (FaultCode & KI_FAULT_WRITE) ? 1 : 0,
                                Address,
                                0);
+        return;
+    }
+
+    /* A large stack frame that jumped over the guard page */
+    if ((Status == STATUS_ACCESS_VIOLATION) && KiSh4GrowUserStack(Address))
+    {
+        KiSh4FlushTlbEntry((PVOID)Address);
         return;
     }
 

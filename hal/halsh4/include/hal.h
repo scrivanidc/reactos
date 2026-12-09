@@ -28,6 +28,10 @@ HalpInitializeClock(VOID);
 
 VOID
 NTAPI
+HalpSetClockIncrement(VOID);
+
+VOID
+NTAPI
 HalpInitializePerformanceCounter(VOID);
 
 /* Exported by the kernel */

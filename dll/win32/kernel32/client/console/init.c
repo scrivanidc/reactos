@@ -715,6 +715,19 @@ ConDllInitialize(IN ULONG Reason,
      */
     InitializeCtrlHandling();
 
+#if defined(_M_SH)
+    /*
+     * The SH-4 (Dreamcast) port runs csrss without the console server
+     * (winsrv needs win32k): a process that needs no console goes on
+     * without connecting to it.
+     */
+    if (!ConnectInfo.IsConsoleApp)
+    {
+        DPRINT("No console server, not a console app\n");
+        return TRUE;
+    }
+#endif
+
     /* Connect to the Console Server */
     if (!ConnectConsole(SessionDir,
                         &ConnectInfo,

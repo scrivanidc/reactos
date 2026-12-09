@@ -57,6 +57,9 @@ HalInitSystem(
 
         /* Free-running TMU1: performance counter and stall calibration */
         HalpInitializePerformanceCounter();
+
+        /* The clock starts in phase 1, but its tick length is needed now */
+        HalpSetClockIncrement();
     }
     else if (BootPhase == 1)
     {

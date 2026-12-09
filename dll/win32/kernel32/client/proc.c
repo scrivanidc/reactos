@@ -4147,6 +4147,13 @@ StartScan:
         case IMAGE_FILE_MACHINE_AMD64:
             CreateProcessMsg->ProcessorArchitecture = PROCESSOR_ARCHITECTURE_AMD64;
             break;
+#if defined(_M_SH)
+        /* The SH-4 port's images carry the machine of sh-pe binutils, SH3 */
+        case IMAGE_FILE_MACHINE_SH3:
+        case IMAGE_FILE_MACHINE_SH4:
+            CreateProcessMsg->ProcessorArchitecture = PROCESSOR_ARCHITECTURE_SHX;
+            break;
+#endif
 
         /* Anything else results in image unknown -- but no failure */
         default:

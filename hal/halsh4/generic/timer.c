@@ -155,6 +155,18 @@ HalpClockInterrupt(
     HalEndSystemInterrupt(OldIrql, TrapFrame);
 }
 
+/*
+ * Phase 0: tell the kernel how long a tick lasts. The executive computes
+ * the tick count multiplier (GetTickCount) from it in phase 0, before the
+ * clock starts in phase 1.
+ */
+VOID
+NTAPI
+HalpSetClockIncrement(VOID)
+{
+    KeSetTimeIncrement(HALP_CLOCK_INCREMENT, HALP_CLOCK_INCREMENT);
+}
+
 VOID
 NTAPI
 HalpInitializeClock(VOID)
@@ -162,9 +174,6 @@ HalpInitializeClock(VOID)
     PKIPCR Pcr = (PKIPCR)KeGetPcr();
     ULONG Count = (HALP_TMU_CLOCK / HALP_CLOCK_RATE) - 1;
     USHORT Priority;
-
-    /* Tell the kernel how long a tick lasts */
-    KeSetTimeIncrement(HALP_CLOCK_INCREMENT, HALP_CLOCK_INCREMENT);
 
     /* Stop channel 0 and program a periodic underflow interrupt */
     WRITE_REGISTER_UCHAR((PUCHAR)SH4_REG_TMU_TSTR,
