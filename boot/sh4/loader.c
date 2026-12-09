@@ -28,6 +28,7 @@
 #include <arc/arc.h>
 #include <drivers/bootvid/framebuf.h>
 #include "dcldr.h"
+#include "sdspi.h"
 
 /* Kernel entry point: KiSystemStartup (ntoskrnl/ke/sh4/boot.S) */
 typedef
@@ -105,6 +106,9 @@ static CHAR DcNtBootPath[] = "\\ReactOS\\";
    disk is read-only (like the LiveCD), so the registry hives are opened
    read-only and kept in memory. */
 static CHAR DcLoadOptions[] = "DEBUG DEBUGPORT=SCREEN DEBUGPORT=COM1 BAUDRATE=57600 SOS MININT";
+/* With the SD card on the SCIF, the serial port is not for debugging */
+static CHAR DcLoadOptionsNoSerial[] = "DEBUG DEBUGPORT=SCREEN SOS MININT";
+static ULONG DcSdPort;
 
 static WCHAR DcKernelFullName[] = L"\\SystemRoot\\system32\\ntoskrnl.exe";
 static WCHAR DcKernelBaseName[] = L"ntoskrnl.exe";
@@ -331,6 +335,11 @@ DcLoadBootData(VOID)
     DcLoaderBlock.RegistryLength = DcHiveSize;
 }
 
+void DcLdrSetSdPort(int Port)
+{
+    DcSdPort = (ULONG)Port;
+}
+
 void DcLdrSetBootDisk(const uint8_t *MasterBootRecord)
 {
     ULONG CheckSum = 0, i;
@@ -516,7 +525,7 @@ void DcLdrStartKernel(const DC_VIDEO_MODE *Mode, uint32_t MemorySize, uint32_t B
     LoaderBlock->ArcHalDeviceName = DcArcBootDevice;
     LoaderBlock->NtBootPathName = DcNtBootPath;
     LoaderBlock->NtHalPathName = DcNtBootPath;
-    LoaderBlock->LoadOptions = DcLoadOptions;
+    LoaderBlock->LoadOptions = (DcSdPort == DC_SD_PORT_SCIF) ? DcLoadOptionsNoSerial : DcLoadOptions;
 
     DcLoaderExtension.Size = sizeof(LOADER_PARAMETER_EXTENSION);
     DcLoaderExtension.MajorVersion = 5;
@@ -540,6 +549,7 @@ void DcLdrStartKernel(const DC_VIDEO_MODE *Mode, uint32_t MemorySize, uint32_t B
     LoaderBlock->u.Sh4.BootRomVbr = BootRomVbr;
     LoaderBlock->u.Sh4.PageDirectory = DcBuildPageDirectory();
     LoaderBlock->u.Sh4.EarlyConsolePutChar = (ULONG)(ULONG_PTR)DcConPutChar;
+    LoaderBlock->u.Sh4.SdPort = DcSdPort;
 
     DcPrintf("Starting the kernel at %p\n", DcKernelEntryPoint);
     DcKernelEntryPoint(LoaderBlock);

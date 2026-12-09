@@ -761,6 +761,9 @@ typedef struct _SH4_LOADER_BLOCK
     ULONG EarlyConsolePutChar;      // VOID (*)(CHAR): the boot stub's
                                     // framebuffer console, usable until the
                                     // boot video driver takes the display
+    ULONG SdPort;                   // Port of the boot SD card: 0 SCI,
+                                    // 1 SCIF (then the serial port carries
+                                    // no debug output)
 } SH4_LOADER_BLOCK, *PSH4_LOADER_BLOCK;
 
 //

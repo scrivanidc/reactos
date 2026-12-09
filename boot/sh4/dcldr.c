@@ -105,20 +105,32 @@ static void DcLabel(const char *Label)
     DcConSetColors(COLOR_VALUE, COLOR_BACK);
 }
 
-/* The SD card on the SCI: report it and, if it holds an MBR partition
-   table, make it the boot disk */
+/* The SD card: on the serial port (SCIF) if a card answers there, else on
+   the SCI (the order DOSBox DC uses). Report it and, if it holds an MBR
+   partition table, make it the boot disk. A card on the SCIF takes the
+   serial port: the kernel then sends no debug output there. */
 static void DcReportSdCard(void)
 {
     static uint8_t Mbr[512] __attribute__((aligned(4)));
     uint32_t Sectors;
     unsigned i;
 
-    DcLabel("SD card (SCI)");
-    if (DcSdInit() != 0)
+    DcSdSelectPort(DC_SD_PORT_SCIF);
+    if (DcSdInit() == 0)
     {
-        DcPrintf("%s\n", DcSdStatus());
-        return;
+        DcLabel("SD card (SCIF)");
     }
+    else
+    {
+        DcSdSelectPort(DC_SD_PORT_SCI);
+        DcLabel("SD card (SCI)");
+        if (DcSdInit() != 0)
+        {
+            DcPrintf("%s (none on SCIF either)\n", DcSdStatus());
+            return;
+        }
+    }
+    DcLdrSetSdPort(DcSdGetPort());
     DcPrintf("%s", DcSdStatus());
     if (DcSdReadCapacity(&Sectors) == 0)
         DcPrintf(", %u MB", Sectors / 2048);

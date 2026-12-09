@@ -4,6 +4,9 @@
  * PURPOSE:     Disk driver for the SD card on the SCI port
  * COPYRIGHT:   Copyright 2026 ReactOS SH-4 port contributors
  *
+ * The card sits on the SCI or on the serial port (SCIF), whichever the boot
+ * stub found it on (u.Sh4.SdPort).
+ *
  * A legacy (non-PnP) disk driver, linked into the kernel image and started
  * as a built-in driver (IoCreateDriver) since the Dreamcast boot stub loads
  * no driver images. It plays the roles of the class driver and of the
@@ -14,12 +17,16 @@
  *   \Device\Harddisk0\PartitionN   the primary partitions in use (not
  *                                  extended), numbered from 1 in MBR order
  *
- * The card is read-only for now. Transfers are programmed I/O through
- * sdspi.c, serialized by a guarded mutex.
+ * Transfers are programmed I/O through sdspi.c, one 512-byte block at a
+ * time, serialized by a guarded mutex. Writes complete when the card has
+ * stored the data, so flushes have nothing left to do.
  *
  * Cache coherency: every cached mapping of a page shares the cache color
  * of its P1 alias (mappings of another color are uncached, see sh4/mm.h),
- * so the data is stored through P1 and written back to memory from there.
+ * so read data is stored through P1 and written back to memory from
+ * there. Data to write is first written back to memory from P1, then read
+ * through the uncached P2 alias: a clean P1 line left from earlier could be
+ * older than what an uncached mapping stored since.
  */
 
 #include <ntddk.h>
@@ -36,8 +43,9 @@
 #define DCSD_MAX_PARTITIONS     4
 #define DCSD_TAG                'DSCD'
 
-/* P1: the cached, untranslated alias of a physical address */
+/* P1: the cached, untranslated alias of a physical address; P2: uncached */
 #define DCSD_P1(Physical)       ((PUCHAR)(0x80000000UL | (ULONG_PTR)(Physical)))
+#define DCSD_P2(Physical)       ((PUCHAR)(0xA0000000UL | (ULONG_PTR)(Physical)))
 
 typedef struct _DCSD_EXTENSION
 {
@@ -55,6 +63,10 @@ static ULONG DcSdSignature;
 static UCHAR DcSdBuffer[DCSD_SECTOR_SIZE] __attribute__((aligned(32)));
 
 DRIVER_INITIALIZE DcSdDriverEntry;
+
+/* Where the boot stub found the card (ke/sh4/kiinit.c); the kernel does not
+   probe the SCIF itself, which would disturb the serial debug output */
+extern ULONG KiSh4BootSdPort;
 
 /* Fill the geometry the class driver would report: 255 heads, 63 sectors */
 static
@@ -133,6 +145,50 @@ DcSdReadToMdl(
     return STATUS_SUCCESS;
 }
 
+/* Write sectors from the buffer an MDL describes, through its P2 alias */
+static
+NTSTATUS
+DcSdWriteFromMdl(
+    _In_ PMDL Mdl,
+    _In_ ULONGLONG Sector,
+    _In_ ULONG Length)
+{
+    PPFN_NUMBER Page = MmGetMdlPfnArray(Mdl);
+    ULONG Offset = MmGetMdlByteOffset(Mdl);
+    ULONG Done, Chunk, Copied, Retries;
+
+    /* Dirty cached data to memory first (see the top of this file) */
+    KeFlushIoBuffers(Mdl, FALSE, TRUE);
+
+    for (Done = 0; Done < Length; Done += DCSD_SECTOR_SIZE, Sector++)
+    {
+        /* A sector may straddle two pages of the buffer */
+        for (Copied = 0; Copied < DCSD_SECTOR_SIZE; Copied += Chunk)
+        {
+            ULONG Position = Offset + Done + Copied;
+
+            Chunk = min(DCSD_SECTOR_SIZE - Copied, PAGE_SIZE - (Position & (PAGE_SIZE - 1)));
+            RtlCopyMemory(DcSdBuffer + Copied,
+                          DCSD_P2((Page[Position >> PAGE_SHIFT] << PAGE_SHIFT) +
+                                  (Position & (PAGE_SIZE - 1))),
+                          Chunk);
+        }
+
+        Retries = DcSdRetryCount();
+        if (DcSdWriteBlock((ULONG)Sector, DcSdBuffer) != 0)
+        {
+            DPRINT1("DcSd: writing sector %I64u: %s\n", Sector, DcSdStatus());
+            return STATUS_IO_DEVICE_ERROR;
+        }
+        if (DcSdRetryCount() != Retries)
+        {
+            DPRINT1("DcSd: sector %I64u written %lu more time(s): %s\n",
+                    Sector, DcSdRetryCount() - Retries, DcSdStatus());
+        }
+    }
+    return STATUS_SUCCESS;
+}
+
 static
 NTSTATUS
 DcSdCompleteRequest(
@@ -170,9 +226,6 @@ DcSdReadWrite(
     ULONG Length = Stack->Parameters.Read.Length;
     NTSTATUS Status;
 
-    if (Stack->MajorFunction == IRP_MJ_WRITE)
-        return DcSdCompleteRequest(Irp, STATUS_MEDIA_WRITE_PROTECTED, 0);
-
     if ((Offset | Length) & (DCSD_SECTOR_SIZE - 1))
         return DcSdCompleteRequest(Irp, STATUS_INVALID_PARAMETER, 0);
     if ((Offset >> DCSD_SECTOR_SHIFT) >= Extension->SectorCount)
@@ -185,9 +238,18 @@ DcSdReadWrite(
         return DcSdCompleteRequest(Irp, STATUS_INVALID_PARAMETER, 0);
 
     KeAcquireGuardedMutex(&DcSdLock);
-    Status = DcSdReadToMdl(Irp->MdlAddress,
-                           Extension->StartingSector + (Offset >> DCSD_SECTOR_SHIFT),
-                           Length);
+    if (Stack->MajorFunction == IRP_MJ_WRITE)
+    {
+        Status = DcSdWriteFromMdl(Irp->MdlAddress,
+                                  Extension->StartingSector + (Offset >> DCSD_SECTOR_SHIFT),
+                                  Length);
+    }
+    else
+    {
+        Status = DcSdReadToMdl(Irp->MdlAddress,
+                               Extension->StartingSector + (Offset >> DCSD_SECTOR_SHIFT),
+                               Length);
+    }
     KeReleaseGuardedMutex(&DcSdLock);
 
     return DcSdCompleteRequest(Irp, Status, NT_SUCCESS(Status) ? Length : 0);
@@ -275,7 +337,7 @@ DcSdDeviceControl(
             return DcSdCompleteRequest(Irp, STATUS_SUCCESS, 0);
 
         case IOCTL_DISK_IS_WRITABLE:
-            return DcSdCompleteRequest(Irp, STATUS_MEDIA_WRITE_PROTECTED, 0);
+            return DcSdCompleteRequest(Irp, STATUS_SUCCESS, 0);
 
         default:
             DPRINT("DcSd: IOCTL %lx not supported\n", Code);
@@ -361,9 +423,11 @@ DcSdDriverEntry(
 
     KeInitializeGuardedMutex(&DcSdLock);
 
+    DcSdSelectPort((KiSh4BootSdPort == DC_SD_PORT_SCIF) ? DC_SD_PORT_SCIF : DC_SD_PORT_SCI);
     if (DcSdInit() != 0 || DcSdReadCapacity(&DcSdSectorCount) != 0)
     {
-        DPRINT1("DcSd: no SD card on the SCI port: %s\n", DcSdStatus());
+        DPRINT1("DcSd: no SD card on the %s port: %s\n",
+                (DcSdGetPort() == DC_SD_PORT_SCIF) ? "SCIF" : "SCI", DcSdStatus());
         return STATUS_NO_SUCH_DEVICE;
     }
 
@@ -380,6 +444,9 @@ DcSdDriverEntry(
     DriverObject->MajorFunction[IRP_MJ_CREATE] = DcSdCreateClose;
     DriverObject->MajorFunction[IRP_MJ_CLOSE] = DcSdCreateClose;
     DriverObject->MajorFunction[IRP_MJ_CLEANUP] = DcSdCreateClose;
+    /* Writes are synchronous: nothing to flush */
+    DriverObject->MajorFunction[IRP_MJ_FLUSH_BUFFERS] = DcSdCreateClose;
+    DriverObject->MajorFunction[IRP_MJ_SHUTDOWN] = DcSdCreateClose;
     DriverObject->MajorFunction[IRP_MJ_READ] = DcSdReadWrite;
     DriverObject->MajorFunction[IRP_MJ_WRITE] = DcSdReadWrite;
     DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = DcSdDeviceControl;
@@ -419,7 +486,8 @@ DcSdDriverEntry(
         }
     }
 
-    DPRINT1("DcSd: SD card %s, %lu MB, signature %08lx, %lu partition(s), CRC %s\n",
+    DPRINT1("DcSd: SD card on %s, %s, %lu MB, signature %08lx, %lu partition(s), CRC %s\n",
+            (DcSdGetPort() == DC_SD_PORT_SCIF) ? "SCIF" : "SCI",
             DcSdStatus(), DcSdSectorCount / 2048, DcSdSignature, Partitions,
             DcSdCrcEnabled() ? "checked" : "unchecked");
     return STATUS_SUCCESS;

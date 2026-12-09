@@ -86,6 +86,9 @@ size_t strlen(const char *String);
    partition becomes the ARC boot device); call before DcLdrStartKernel */
 void DcLdrSetBootDisk(const uint8_t *MasterBootRecord);
 
+/* The port of the boot SD card (DC_SD_PORT_*, sdspi.h) */
+void DcLdrSetSdPort(int Port);
+
 /* loader.c: build the LOADER_PARAMETER_BLOCK and call KiSystemStartup */
 void DcLdrStartKernel(const DC_VIDEO_MODE *Mode, uint32_t MemorySize, uint32_t BootRomVbr)
     __attribute__((noreturn));

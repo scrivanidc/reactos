@@ -23,6 +23,8 @@
 
 /* From ntdll.dll */
 int __cdecl _vsnprintf(char *Buffer, size_t Count, const char *Format, va_list Arguments);
+int __cdecl _snprintf(char *Buffer, size_t Count, const char *Format, ...);
+unsigned long __cdecl strtoul(const char *String, char **End, int Base);
 
 static
 VOID
@@ -182,6 +184,86 @@ DcTestThread(VOID)
     CloseHandle(Thread);
 }
 
+/* Writes to the SD card: a boot counter that survives restarts, and a
+   64 KB file written, read back and compared */
+static
+VOID
+DcTestWrite(VOID)
+{
+    static ULONG Data[64 * 1024 / sizeof(ULONG)];
+    CHAR Text[32];
+    HANDLE File;
+    DWORD Done, i, Errors;
+    ULONG Count = 0;
+
+    File = CreateFileA("C:\\dcboot.txt", GENERIC_READ | GENERIC_WRITE, 0, NULL,
+                       OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+    {
+        DcPrint("dcwin32: cannot open C:\\dcboot.txt, error %lu\r\n", GetLastError());
+        return;
+    }
+    if (ReadFile(File, Text, sizeof(Text) - 1, &Done, NULL) && Done)
+    {
+        Text[Done] = ANSI_NULL;
+        Count = strtoul(Text, NULL, 10);
+    }
+    Count++;
+    Done = (DWORD)_snprintf(Text, sizeof(Text), "%lu\r\n", Count);
+    SetFilePointer(File, 0, NULL, FILE_BEGIN);
+    if (WriteFile(File, Text, Done, &Done, NULL) && SetEndOfFile(File) &&
+        FlushFileBuffers(File))
+    {
+        DcPrint("dcwin32: boot %lu with this card (C:\\dcboot.txt)\r\n", Count);
+    }
+    else
+    {
+        DcPrint("dcwin32: cannot update C:\\dcboot.txt, error %lu\r\n", GetLastError());
+    }
+    CloseHandle(File);
+
+    /* A larger file: many sectors, several pages */
+    for (i = 0; i < RTL_NUMBER_OF(Data); i++)
+        Data[i] = (i * 2654435761UL) ^ Count;
+    File = CreateFileA("C:\\dcwrite.bin", GENERIC_READ | GENERIC_WRITE, 0, NULL,
+                       CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+    {
+        DcPrint("dcwin32: cannot create C:\\dcwrite.bin, error %lu\r\n", GetLastError());
+        return;
+    }
+    if (!WriteFile(File, Data, sizeof(Data), &Done, NULL) || (Done != sizeof(Data)) ||
+        !FlushFileBuffers(File))
+    {
+        DcPrint("dcwin32: writing C:\\dcwrite.bin failed, error %lu\r\n", GetLastError());
+        CloseHandle(File);
+        return;
+    }
+    CloseHandle(File);
+
+    /* Read it back from a new handle */
+    RtlZeroMemory(Data, sizeof(Data));
+    File = CreateFileA("C:\\dcwrite.bin", GENERIC_READ, 0, NULL, OPEN_EXISTING,
+                       FILE_ATTRIBUTE_NORMAL, NULL);
+    if ((File == INVALID_HANDLE_VALUE) ||
+        !ReadFile(File, Data, sizeof(Data), &Done, NULL) || (Done != sizeof(Data)))
+    {
+        DcPrint("dcwin32: reading C:\\dcwrite.bin failed, error %lu\r\n", GetLastError());
+        if (File != INVALID_HANDLE_VALUE)
+            CloseHandle(File);
+        return;
+    }
+    CloseHandle(File);
+
+    for (i = 0, Errors = 0; i < RTL_NUMBER_OF(Data); i++)
+    {
+        if (Data[i] != ((i * 2654435761UL) ^ Count))
+            Errors++;
+    }
+    DcPrint("dcwin32: C:\\dcwrite.bin: %lu bytes written and read back, %lu bad words\r\n",
+            (ULONG)sizeof(Data), Errors);
+}
+
 static
 VOID
 DcTestResources(VOID)
@@ -275,6 +357,7 @@ DcWin32Startup(VOID)
             GetCurrentProcessId());
     DcTestSystem();
     DcTestFiles();
+    DcTestWrite();
     DcTestResources();
     DcTestThread();
     DcTestProcess();

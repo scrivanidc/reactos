@@ -21,6 +21,27 @@
 
 #include "sdspi.h"
 
+/* SCIF (channel 2) registers. The SCIF has no clocked synchronous mode:
+   SPI is driven through its port register, the pin wiring of the usual
+   serial port SD adapters (as KallistiOS does): RTS = card select, CTS =
+   clock, TxD = data to the card, RxD = data from the card. */
+#define SCIF_SCSMR2         0xFFE80000  /* 16 bits: serial mode */
+#define SCIF_SCSCR2         0xFFE80008  /* 16 bits: serial control */
+#define SCIF_SCFSR2         0xFFE80010  /* 16 bits: serial status */
+#define SCIF_SCFCR2         0xFFE80018  /* 16 bits: FIFO control */
+#define SCIF_SCSPTR2        0xFFE80020  /* 16 bits: port */
+#define SCIF_SCLSR2         0xFFE80024  /* 16 bits: line status */
+
+#define SCSPTR2_RTSIO       0x0080      /* RTS is an output... */
+#define SCSPTR2_RTSDT       0x0040      /* ...driven high: card deselected */
+#define SCSPTR2_CTSIO       0x0020      /* CTS is an output... */
+#define SCSPTR2_CTSDT       0x0010      /* ...the clock */
+#define SCSPTR2_SPB2IO      0x0002      /* TxD is an output... */
+#define SCSPTR2_SPB2DT      0x0001      /* ...its level; reads give RxD */
+
+/* Half clock period while the card initializes (at most 400 kHz) */
+#define SCIF_SLOW_DELAY     16          /* port register reads, ~1.5 us */
+
 /* SCI (channel 1) registers */
 #define SCI_SCSMR1          0xFFE00000  /* 8 bits: serial mode */
 #define SCI_SCBRR1          0xFFE00004  /* 8 bits: bit rate */
@@ -62,7 +83,9 @@
 #define SD_CMD8_SEND_IF_COND        8
 #define SD_CMD9_SEND_CSD            9
 #define SD_CMD16_SET_BLOCKLEN       16
+#define SD_CMD13_SEND_STATUS        13
 #define SD_CMD17_READ_SINGLE_BLOCK  17
+#define SD_CMD24_WRITE_BLOCK        24
 #define SD_CMD59_CRC_ON_OFF         59
 #define SD_CMD55_APP_CMD            55
 #define SD_CMD58_READ_OCR           58
@@ -71,9 +94,19 @@
 #define SD_R1_IDLE                  0x01
 #define SD_R1_ILLEGAL_COMMAND       0x04
 #define SD_TOKEN_START_BLOCK        0xFE
+#define SD_DATA_RESPONSE_MASK       0x1F
+#define SD_DATA_ACCEPTED            0x05
+#define SD_DATA_CRC_ERROR           0x0B
+#define SD_DATA_WRITE_ERROR         0x0D
+
+/* A block write keeps the card busy up to 250 ms (SDSC); allow seconds */
+#define SD_BUSY_LOOPS               (SD_WAIT_LOOPS * 10)
 
 #define SD_READ_ATTEMPTS            5
 
+static int SdPort = DC_SD_PORT_SCI;
+static int SdScifSlow;
+static uint16_t SdScifPort;     /* SCSPTR2 outputs, clock and data low */
 static int SdReady;
 static int SdBlockAddressing;
 static int SdCrcEnabled;
@@ -106,9 +139,77 @@ static void SdDelay(unsigned Loops)
         ;
 }
 
+static inline uint16_t ScifRead16(uintptr_t Address)
+{
+    return *(volatile uint16_t *)Address;
+}
+
+static inline void ScifWrite16(uintptr_t Address, uint16_t Value)
+{
+    *(volatile uint16_t *)Address = Value;
+}
+
+/* Take the SCIF pins over: no UART, all four lines driven by software */
+static void SdScifSetup(int Fast)
+{
+    ScifWrite16(SCIF_SCSCR2, 0);
+    ScifWrite16(SCIF_SCFCR2, 0x06);     /* Empty the FIFOs */
+    ScifWrite16(SCIF_SCFCR2, 0);
+    ScifWrite16(SCIF_SCSMR2, 0);
+    ScifWrite16(SCIF_SCFSR2, 0);
+    ScifWrite16(SCIF_SCLSR2, 0);
+    SdScifPort = SCSPTR2_RTSIO | SCSPTR2_CTSIO | SCSPTR2_SPB2IO |
+                 (SdScifPort & SCSPTR2_RTSDT);
+    ScifWrite16(SCIF_SCSPTR2, SdScifPort);
+    SdScifSlow = !Fast;
+}
+
+static void SdScifDelay(void)
+{
+    unsigned i;
+
+    for (i = 0; i < SCIF_SLOW_DELAY; i++)
+        (void)ScifRead16(SCIF_SCSPTR2);
+}
+
+/* SPI mode 0, most significant bit first: the data is set while the clock
+   is low, both sides sample on the rising edge */
+static uint8_t SdScifExchange(uint8_t Value)
+{
+    uint16_t Low = SdScifPort, Bit;
+    uint8_t Received = 0;
+    int i;
+
+    for (i = 7; i >= 0; i--)
+    {
+        Bit = (Value >> i) & 1;
+        ScifWrite16(SCIF_SCSPTR2, Low | Bit);
+        if (SdScifSlow)
+            SdScifDelay();
+        ScifWrite16(SCIF_SCSPTR2, Low | Bit | SCSPTR2_CTSDT);
+        if (SdScifSlow)
+            SdScifDelay();
+        Received = (uint8_t)((Received << 1) | (ScifRead16(SCIF_SCSPTR2) & SCSPTR2_SPB2DT));
+    }
+    ScifWrite16(SCIF_SCSPTR2, Low);
+    return Received;
+}
+
 static void SdSetSelect(int Selected)
 {
-    uint16_t Data = *(volatile uint16_t *)BSC_PDTRA;
+    uint16_t Data;
+
+    if (SdPort == DC_SD_PORT_SCIF)
+    {
+        if (Selected)
+            SdScifPort &= ~SCSPTR2_RTSDT;
+        else
+            SdScifPort |= SCSPTR2_RTSDT;
+        ScifWrite16(SCIF_SCSPTR2, SdScifPort);
+        return;
+    }
+
+    Data = *(volatile uint16_t *)BSC_PDTRA;
 
     if (Selected)
         Data &= ~PA7_DATA;
@@ -150,6 +251,9 @@ static uint8_t SdExchange(uint8_t Value)
 {
     unsigned Wait;
     uint8_t Status;
+
+    if (SdPort == DC_SD_PORT_SCIF)
+        return SdScifExchange(Value);
 
     for (Wait = 0; !(SciRead8(SCI_SCSSR1) & SCSSR_TDRE); Wait++)
     {
@@ -280,6 +384,32 @@ static int SdFail(const char *Message)
     return -1;
 }
 
+void DcSdSelectPort(int Port)
+{
+    SdPort = (Port == DC_SD_PORT_SCIF) ? DC_SD_PORT_SCIF : DC_SD_PORT_SCI;
+    SdReady = 0;
+    SdError = "not initialized";
+}
+
+int DcSdGetPort(void)
+{
+    return SdPort;
+}
+
+/* Initialization (slow) or full clock rate on the selected port */
+static void SdPortSetup(int Fast)
+{
+    if (SdPort == DC_SD_PORT_SCIF)
+    {
+        SdScifPort |= SCSPTR2_RTSDT;    /* Deselected */
+        SdScifSetup(Fast);
+    }
+    else
+    {
+        SdSciSetup(Fast ? SCI_BRR_12M5 : SCI_BRR_312K5);
+    }
+}
+
 int DcSdInit(void)
 {
     uint8_t Response, Ocr[4];
@@ -288,7 +418,7 @@ int DcSdInit(void)
 
     SdReady = 0;
     SdRetries = 0;
-    SdSciSetup(SCI_BRR_312K5);
+    SdPortSetup(0);
 
     /* At least 74 clocks with the card deselected */
     for (i = 0; i < 10; i++)
@@ -351,7 +481,10 @@ int DcSdInit(void)
     SdDeselect();
 
     /* Full speed from now on */
-    SdSciSetup(SCI_BRR_12M5);
+    if (SdPort == DC_SD_PORT_SCIF)
+        SdScifSlow = 0;
+    else
+        SdSciSetup(SCI_BRR_12M5);
 
     SdReady = 1;
     SdError = SdBlockAddressing ? "SDHC/SDXC (block addressing)" : "SDSC (byte addressing)";
@@ -458,6 +591,89 @@ int DcSdReadBlock(uint32_t Block, void *Buffer)
         {
             SdDeselect();
             return 0;
+        }
+        SdDeselect();
+    }
+    return -1;
+}
+
+/* Send a data block after a write command: start token, data, CRC, then
+   the card's data response and its busy time */
+static int SdSendData(const uint8_t *Data, unsigned Length)
+{
+    uint16_t Crc = SdCrc16(Data, Length);
+    uint8_t Response = 0xFF;
+    unsigned i;
+
+    SdExchange(0xFF);   /* At least one byte between response and token */
+    SdExchange(SD_TOKEN_START_BLOCK);
+    for (i = 0; i < Length; i++)
+        SdExchange(Data[i]);
+    SdExchange((uint8_t)(Crc >> 8));
+    SdExchange((uint8_t)Crc);
+
+    /* The data response follows the CRC (xxx0sss1) */
+    for (i = 0; i < 8; i++)
+    {
+        Response = SdExchange(0xFF);
+        if ((Response & 0x11) == 0x01)
+            break;
+    }
+    switch (Response & SD_DATA_RESPONSE_MASK)
+    {
+        case SD_DATA_ACCEPTED:
+            break;
+        case SD_DATA_CRC_ERROR:
+            SdError = "write data CRC error";
+            return -1;
+        case SD_DATA_WRITE_ERROR:
+            SdError = "write error";
+            return -1;
+        default:
+            SdError = "no data response";
+            return -1;
+    }
+
+    /* The card holds the data line low while it programs the block */
+    for (i = 0; i < SD_BUSY_LOOPS; i++)
+    {
+        if (SdExchange(0xFF) == 0xFF)
+            return 0;
+    }
+    SdError = "card busy after write";
+    return -1;
+}
+
+int DcSdWriteBlock(uint32_t Block, const void *Buffer)
+{
+    unsigned Attempt;
+    uint8_t Status;
+
+    if (!SdReady)
+        return -1;
+
+    /* Rewriting a block is harmless: try again after an error */
+    for (Attempt = 0; Attempt < SD_READ_ATTEMPTS; Attempt++)
+    {
+        if (Attempt != 0)
+            SdRetries++;
+
+        SdSetSelect(1);
+        if (SdCommand(SD_CMD24_WRITE_BLOCK, SdBlockAddressing ? Block : Block * 512) != 0)
+        {
+            SdError = "write command failed (CMD24)";
+        }
+        else if (SdSendData(Buffer, 512) == 0)
+        {
+            /* The programming status: R2 = R1 and a second status byte */
+            Status = SdCommand(SD_CMD13_SEND_STATUS, 0);
+            Status |= SdExchange(0xFF);
+            if (Status == 0)
+            {
+                SdDeselect();
+                return 0;
+            }
+            SdError = "write status error (CMD13)";
         }
         SdDeselect();
     }

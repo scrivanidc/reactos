@@ -39,6 +39,9 @@ ULONG ProcessCount;
 static CPPORT KiSh4EarlyPort;
 static BOOLEAN KiSh4EarlyPortReady;
 
+/* Port of the boot SD card (u.Sh4.SdPort: 0 SCI, 1 SCIF), for dcsd */
+ULONG KiSh4BootSdPort;
+
 /* FUNCTIONS *****************************************************************/
 
 VOID
@@ -253,8 +256,13 @@ KiInitializeSystem(
     /* Serial debug output first, so everything after it can be traced (it
        also goes to the boot stub's screen console, see kd/sh4/kdserial.c) */
     KeLoaderBlock = LoaderBlock;
-    KiSh4EarlyPort.BaudRate = 57600;
-    KiSh4EarlyPortReady = KdPortInitializeEx(&KiSh4EarlyPort, 0);
+    KiSh4BootSdPort = LoaderBlock->u.Sh4.SdPort;
+    if (KiSh4BootSdPort == 0)
+    {
+        KiSh4EarlyPort.BaudRate = 57600;
+        KiSh4EarlyPortReady = KdPortInitializeEx(&KiSh4EarlyPort, 0);
+    }
+    /* Else the SD card owns the serial port's pins: no serial output */
     KiSh4EarlyPrint("\nntoskrnl: KiSystemStartup on SH-4\n");
 
     /* Take over the exception vectors (the boot ROM ones lived in what is
