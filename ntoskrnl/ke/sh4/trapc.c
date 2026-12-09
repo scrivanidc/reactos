@@ -69,6 +69,7 @@ NTSTATUS NTAPI PsConvertToGuiThread(VOID);
 
 /* exp.c */
 VOID NTAPI KiSh4FpuDisabledTrap(_Inout_ PKTRAP_FRAME TrapFrame);
+VOID NTAPI KiSh4KernelFpuTrap(_Inout_ PKTRAP_FRAME TrapFrame);
 VOID NTAPI KiSh4FlushFpuState(_In_ PKTHREAD Thread);
 
 /* Maximum number of system service arguments (NtAccessCheck... take 17) */
@@ -559,6 +560,11 @@ KiSh4SystemService(
     }
 
 ExitCall:
+    /* Back to user mode: kernel code is done with the FPU (its registers
+       hold nothing the user thread needs, see KiSh4KernelFpuTrap) */
+    if (KiUserTrap(TrapFrame))
+        Thread->NpxState = 0;
+
     /* Restore the old trap frame, previous mode and SEH chain */
     _disable();
     Thread->TrapFrame = (PKTRAP_FRAME)TrapFrame->TrapFrame;
@@ -592,6 +598,8 @@ KiExceptionExit(
     UNREFERENCED_PARAMETER(ExceptionFrame);
 
     _disable();
+    if (KiUserTrap(TrapFrame))
+        KeGetCurrentThread()->NpxState = 0;
     KeGetPcr()->NtTib.ExceptionList = TrapFrame->ExceptionList;
     KeGetCurrentThread()->PreviousMode = (KPROCESSOR_MODE)TrapFrame->PreviousPreviousMode;
     KiSh4ExitTrapFrame(TrapFrame);
@@ -714,10 +722,11 @@ KiSh4ExceptionDispatch(
 
         case SH4_EXC_FPU_DISABLED:
         case SH4_EXC_FPU_DISABLED_SLOT:
-            /* Kernel code is built without floating point instructions */
+            /* Kernel code built with FPU registers (SH4_KERNEL_FPU) */
             if (!KiUserTrap(TrapFrame))
-                KiSh4FatalTrap(TrapFrame, TRAP_CAUSE_UNKNOWN);
-            KiSh4FpuDisabledTrap(TrapFrame);
+                KiSh4KernelFpuTrap(TrapFrame);
+            else
+                KiSh4FpuDisabledTrap(TrapFrame);
             break;
 
         case SH4_EXC_FPU:

@@ -136,6 +136,9 @@ add_subdirectory(csr)
 # Win32 base: kernel32.dll, and the dcwin32.exe test program
 add_subdirectory(kernel32)
 add_subdirectory(dcwin32)
+
+# GUI (phase 6): win32k.sys
+add_subdirectory(win32k)
 set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32)
 set(DC_SDCARD_DRIVERS null)
 

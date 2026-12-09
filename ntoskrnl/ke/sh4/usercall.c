@@ -132,7 +132,10 @@ KeUserModeCallback(IN ULONG RoutineIndex,
     UNREFERENCED_PARAMETER(Argument);
     UNREFERENCED_PARAMETER(ArgumentLength);
 
-    /* Not available before the GUI subsystem is ported */
+    /* Not available before the GUI subsystem is ported. When implemented:
+       a callback leaves kernel code that may own the FPU (NpxState, see
+       exp.c) for user mode; save that state on this stack and reload it
+       (KiSh4ReleaseFpuOwner first) when the callback returns. */
     DPRINT1("KeUserModeCallback(%lu) is not supported on SH-4 yet\n", RoutineIndex);
     *Result = NULL;
     *ResultLength = 0;

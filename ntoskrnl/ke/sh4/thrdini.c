@@ -229,6 +229,14 @@ KiSwapContextExit(IN PKTHREAD OldThread,
         KiSh4SwitchAddressSpace(NewProcess);
     }
 
+    /* Kernel code of the new thread was using the FPU: give it back its
+       registers (saving the user state they may hold since) */
+    if (NewThread->NpxState == KI_SH4_KERNEL_FPU_ACTIVE)
+    {
+        KiSh4ReleaseFpuOwner();
+        KiSh4LoadFpuState(&SwitchFrame->KernelFpu);
+    }
+
     /* Traps from user mode build their frame right below the FPU save area */
     Pcr->InitialKernelStack = (ULONG)(ULONG_PTR)KeGetFpuState(NewThread);
 
@@ -282,6 +290,10 @@ KiSwapContextEntry(IN PKSWITCHFRAME SwitchFrame,
     /* Save APC bypass disable and the exception list */
     SwitchFrame->ApcBypassDisable = WaitIrql;
     SwitchFrame->ExceptionList = Pcr->NtTib.ExceptionList;
+
+    /* The FPU registers of kernel code that uses them (see exp.c) */
+    if (OldThread->NpxState == KI_SH4_KERNEL_FPU_ACTIVE)
+        KiSh4SaveFpuState(&SwitchFrame->KernelFpu);
 
     /* Increase context switch count */
     Pcr->PrcbData.KeContextSwitches++;

@@ -324,6 +324,14 @@ KbdBuildImage(
         {
             imageBase = ((PIMAGE_NT_HEADERS32)pNt)->OptionalHeader.ImageBase;
         }
+#elif defined(_M_SH)
+        /* The SH-4 port's images carry the machine of sh-pe binutils, SH3 */
+        if (pNt->OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC &&
+            (pNt->FileHeader.Machine == IMAGE_FILE_MACHINE_SH3 ||
+             pNt->FileHeader.Machine == IMAGE_FILE_MACHINE_SH4))
+        {
+            imageBase = ((PIMAGE_NT_HEADERS32)pNt)->OptionalHeader.ImageBase;
+        }
 #else
     #error Unsupported architecture.
 #endif

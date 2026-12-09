@@ -172,9 +172,9 @@ KiSh4ReportAssertion(
 /* SR bits user code may change: T, S, Q, M */
 #define KI_SH4_SR_USER_FLAGS    (SH4_SR_T | SH4_SR_S | SH4_SR_Q | SH4_SR_M)
 
-/* fpu.S */
-VOID KiSh4SaveFpuState(_Out_ PKSH4_FPU_STATE State);
-VOID KiSh4LoadFpuState(_In_ PKSH4_FPU_STATE State);
+/* Initial FPU state of kernel code that uses the FPU (single precision,
+   denormals as zero, no FPU exceptions enabled) */
+static KSH4_FPU_STATE KiSh4KernelFpuInitial = { KI_SH4_FPSCR_INITIAL };
 
 /* FUNCTIONS *****************************************************************/
 
@@ -210,6 +210,53 @@ KiSh4DiscardFpuState(
     }
 
     KeRestoreInterrupts(Enable);
+}
+
+/* Save the user-mode FPU state that the registers hold, if any: its thread
+   reloads it at its next FPU instruction. Interrupts disabled. */
+VOID
+NTAPI
+KiSh4ReleaseFpuOwner(VOID)
+{
+    PKPRCB Prcb = KeGetCurrentPrcb();
+    PKTHREAD Owner = Prcb->FpuThread;
+
+    if (Owner)
+    {
+        KiSh4SaveFpuState(KeGetFpuState(Owner));
+        KeGetTrapFrame(Owner)->Ssr |= SH4_SR_FD;
+        Prcb->FpuThread = NULL;
+    }
+}
+
+/*
+ * FPU disabled exception from kernel mode: kernel code built with FPU
+ * registers (win32k, SH4_KERNEL_FPU) used one. The registers go to that
+ * code for the rest of the system service: the user-mode state they held is
+ * saved first, the thread is marked (NpxState), and context switches save
+ * and reload the kernel FPU state eagerly (KSWITCHFRAME.KernelFpu) until
+ * the thread returns to user mode. Kernel code that runs at raised IRQL
+ * (interrupts, DPCs) must still not use the FPU.
+ */
+VOID
+NTAPI
+KiSh4KernelFpuTrap(
+    _Inout_ PKTRAP_FRAME TrapFrame)
+{
+    PKTHREAD Thread = KeGetCurrentThread();
+    BOOLEAN Enable = KeDisableInterrupts();
+
+    /* Already marked: the registers hold its state (reloaded after a
+       switch), only the enable bit of this context is off */
+    if (Thread->NpxState != KI_SH4_KERNEL_FPU_ACTIVE)
+    {
+        KiSh4ReleaseFpuOwner();
+        KiSh4LoadFpuState(&KiSh4KernelFpuInitial);
+        Thread->NpxState = KI_SH4_KERNEL_FPU_ACTIVE;
+    }
+
+    KeRestoreInterrupts(Enable);
+    TrapFrame->Ssr &= ~SH4_SR_FD;
 }
 
 /*

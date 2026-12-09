@@ -27,12 +27,23 @@ typedef struct _KSWITCHFRAME
     ULONG Mach;
     ULONG Macl;
     ULONG Pr;
+    KSH4_FPU_STATE KernelFpu;   /* FPU registers of kernel code that uses
+                                   them (KTHREAD.NpxState, see exp.c) */
 } KSWITCHFRAME, *PKSWITCHFRAME;
 
 /* Offsets used by ctxswitch.S */
-C_ASSERT(sizeof(KSWITCHFRAME) == 0x30);
+C_ASSERT(sizeof(KSWITCHFRAME) == 0xB8);
 C_ASSERT(FIELD_OFFSET(KSWITCHFRAME, R8) == 0x08);
 C_ASSERT(FIELD_OFFSET(KSWITCHFRAME, Pr) == 0x2C);
+C_ASSERT(FIELD_OFFSET(KSWITCHFRAME, KernelFpu) == 0x30);
+
+/* KTHREAD.NpxState: kernel code of the thread (win32k) owns the FPU
+   registers. Cleared when the thread returns to user mode. */
+#define KI_SH4_KERNEL_FPU_ACTIVE    1
+
+VOID NTAPI KiSh4SaveFpuState(_Out_ PKSH4_FPU_STATE State);
+VOID NTAPI KiSh4LoadFpuState(_In_ PKSH4_FPU_STATE State);
+VOID NTAPI KiSh4ReleaseFpuOwner(VOID);
 
 /* Arguments of KiThreadStartup, right above its switch frame */
 typedef struct _KSTART_FRAME

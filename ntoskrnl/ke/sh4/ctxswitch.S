@@ -11,6 +11,7 @@
 
 /* KSWITCHFRAME (checked in ki_sh4.h) */
 #define SWITCH_FRAME_HEADER     0x08    /* ExceptionList, ApcBypassDisable */
+#define SWITCH_FRAME_FPU_HALF   0x44    /* KernelFpu: 0x88 bytes, two steps */
 
     .text
     .align  2
@@ -23,6 +24,8 @@
  */
     .global _KiSwapContext
 _KiSwapContext:
+    add     #-SWITCH_FRAME_FPU_HALF, r15    /* KernelFpu, filled in C */
+    add     #-SWITCH_FRAME_FPU_HALF, r15
     sts.l   pr, @-r15
     sts.l   macl, @-r15
     sts.l   mach, @-r15
@@ -69,8 +72,9 @@ _KiSwitchThreads:
     lds.l   @r15+, mach
     lds.l   @r15+, macl
     lds.l   @r15+, pr
+    add     #SWITCH_FRAME_FPU_HALF, r15     /* KernelFpu */
     rts
-    nop
+    add     #SWITCH_FRAME_FPU_HALF, r15
 
 /*
  * VOID FASTCALL KiRetireDpcListInDpcStack(PKPRCB Prcb, PVOID DpcStack)

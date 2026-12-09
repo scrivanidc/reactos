@@ -218,14 +218,21 @@ if(ARCH STREQUAL "sh4")
     # at all (FPU registers reserved, Renesas variadic convention, single-only
     # mode) and interrupt-masking atomics. Targets with the SH4_USER_MODE
     # property use the user-mode ABI instead: FPU available, gUSA atomics.
-    set(SH4_KERNEL_MODE_OPTIONS -m4-single-only -mrenesas -matomic-model=soft-imask -ffixed-fpul)
+    # Kernel-mode targets with the SH4_KERNEL_FPU property (win32k: GDI
+    # transforms use float) keep the kernel ABI but may use the FPU
+    # registers; the kernel hands them the FPU on first use (ke/sh4/exp.c).
+    set(SH4_KERNEL_MODE_OPTIONS -m4-single-only -mrenesas -matomic-model=soft-imask)
+    set(SH4_KERNEL_NO_FPU_OPTIONS -ffixed-fpul)
     foreach(_reg RANGE 15)
-        list(APPEND SH4_KERNEL_MODE_OPTIONS -ffixed-fr${_reg})
+        list(APPEND SH4_KERNEL_NO_FPU_OPTIONS -ffixed-fr${_reg})
     endforeach()
     set(SH4_USER_MODE_OPTIONS -m4-single -matomic-model=soft-gusa)
 
     foreach(_opt ${SH4_KERNEL_MODE_OPTIONS})
         add_compile_options("$<$<NOT:$<BOOL:$<TARGET_PROPERTY:SH4_USER_MODE>>>:${_opt}>")
+    endforeach()
+    foreach(_opt ${SH4_KERNEL_NO_FPU_OPTIONS})
+        add_compile_options("$<$<NOT:$<OR:$<BOOL:$<TARGET_PROPERTY:SH4_USER_MODE>>,$<BOOL:$<TARGET_PROPERTY:SH4_KERNEL_FPU>>>>:${_opt}>")
     endforeach()
     foreach(_opt ${SH4_USER_MODE_OPTIONS})
         add_compile_options("$<$<BOOL:$<TARGET_PROPERTY:SH4_USER_MODE>>:${_opt}>")
