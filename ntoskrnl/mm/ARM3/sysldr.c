@@ -3327,6 +3327,29 @@ LoaderScan:
         /* Dereference the section */
         ObDereferenceObject(Section);
         Section = NULL;
+
+#if defined(_M_SH)
+        /*
+         * The image now lives in its copy in system space. Its image section
+         * pages would otherwise stay cached for the file (as much memory
+         * again: 1.8 MB for win32k and ftfd, out of 16 MB), so drop them.
+         */
+        if (NT_SUCCESS(Status) && FileHandle)
+        {
+            PFILE_OBJECT ImageFileObject;
+
+            if (NT_SUCCESS(ObReferenceObjectByHandle(FileHandle,
+                                                     0,
+                                                     IoFileObjectType,
+                                                     KernelMode,
+                                                     (PVOID*)&ImageFileObject,
+                                                     NULL)))
+            {
+                MmFlushImageSection(ImageFileObject->SectionObjectPointer, MmFlushForDelete);
+                ObDereferenceObject(ImageFileObject);
+            }
+        }
+#endif
     }
 
     /* Check for failure of the load earlier */

@@ -793,6 +793,9 @@ MiSessionCreateInternal(OUT PULONG SessionId)
 
     DPRINT1("Session %lu is ready to go: 0x%p 0x%p, %lx 0x%p\n",
             *SessionId, MmSessionSpace, SessionGlobal, SessionPageDirIndex, PageTables);
+#if defined(_M_SH)
+    DPRINT1("Session %lu: %lu KB available\n", *SessionId, MmAvailablePages * (PAGE_SIZE / 1024));
+#endif
 
     /* Initialize session pool */
     //Status = MiInitializeSessionPool();

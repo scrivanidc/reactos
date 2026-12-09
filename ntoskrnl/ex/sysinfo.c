@@ -1998,6 +1998,11 @@ SSI_DEF(SystemExtendServiceTableInformation)
                                       sizeof(Win32kName));
     }
 
+#if defined(_M_SH)
+    /* SH-4 bring-up: what win32k costs of the 16 MB */
+    DPRINT1("win32k: %lu KB available before loading\n", MmAvailablePages * (PAGE_SIZE / 1024));
+#endif
+
     /* Load the image */
     Status = MmLoadSystemImage((PUNICODE_STRING)Buffer,
                                NULL,
@@ -2007,6 +2012,10 @@ SSI_DEF(SystemExtendServiceTableInformation)
                                &ImageBase);
 
     if (!NT_SUCCESS(Status)) return Status;
+
+#if defined(_M_SH)
+    DPRINT1("win32k: %lu KB available after loading the images\n", MmAvailablePages * (PAGE_SIZE / 1024));
+#endif
 
     /* Get the headers */
     NtHeader = RtlImageNtHeader(ImageBase);
@@ -2030,6 +2039,11 @@ SSI_DEF(SystemExtendServiceTableInformation)
     /* Call it */
     Status = (DriverInit)(&Win32k, NULL);
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+#if defined(_M_SH)
+    DPRINT1("win32k: %lu KB available after DriverEntry (0x%lx)\n",
+            MmAvailablePages * (PAGE_SIZE / 1024), Status);
+#endif
 
     /* Unload if we failed */
     if (!NT_SUCCESS(Status)) MmUnloadSystemImage(ModuleObject);
