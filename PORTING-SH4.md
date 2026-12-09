@@ -20,8 +20,8 @@ paging file. The G1 ATA driver will use DMA only.
 | 3a | SD card on the SCI port, disk driver, FAT file system | done (console): built-in SD disk driver (read-only, polled SPI) and fastfat mount the card; `PsLocateSystemDll` opens and reads `\ReactOS\System32\ntdll.dll`. Later: writes, DMA |
 | 3b | G1 ATA DMA driver (IDE disk or SSD) under the same disk stack, paging file | |
 | 4 | Native user mode: ntdll, smss and a native program from the SD card | done (console): smss initializes the session and starts `dchello.exe`, which keeps running |
-| 5 | Win32 base: kernel32, csrss with basesrv | next |
-| 6 | Minimal GUI (win32k + framebuffer display driver + Maple input) | |
+| 5 | Win32 base: kernel32, csrss with basesrv | done (console): csrss runs with basesrv; `dcwin32.exe`, a Win32 program, is the initial command and passes its kernel32 tests (files, threads, `CreateProcess`, system messages, locale tables) |
+| 6 | Minimal GUI (win32k + framebuffer display driver + Maple input) | next |
 
 ## Toolchain
 
@@ -31,22 +31,27 @@ paging file. The G1 ATA driver will use DMA only.
   with base relocations. Input archives are ELF: pass `-b elf32-shl` before
   them, or `ld` does not search them.
 * Known gaps:
-  * `ld` has no DLL support for SH: it ignores `.def` files and builds no
-    export table. `boot/sh4/ntos/gen-edata.cmake` writes the export directory
-    as an assembly `.edata` section, which `ld` points the PE export data
-    directory to.
+  * `ld` has no DLL support for SH: it ignores `.def` files, builds no
+    export table and makes no import libraries (`dlltool` has no SH machine
+    either). The export and import directories are generated as assembly
+    instead (`boot/sh4/ntos/gen-edata.cmake` for the kernel, `boot/sh4/pe`
+    for user mode, see "User-mode images").
   * Archive members holding only weak definitions (the GUID libraries, where
     `selectany` becomes `weak`) are not pulled in: link them whole.
-  * `dlltool` has no SH machine: import libraries come from
-    `ld --out-implib` instead.
-  * `sh-elf-gcc` ignores `__declspec(dllimport)`, so data imports need a GCC
-    plugin that rewrites them to `*__imp_<name>` (the ReactOS amd64 build
-    already uses a GCC plugin for SEH).
+  * `sh-elf-gcc` ignores `__declspec(dllimport)`: a data import must be
+    written as `*__imp_<name>` in the source, as `ndk/rtltypes.h` does for
+    `NlsMbCodePageTag` on SH. Functions need nothing (thunks, see below).
   * The PE machine field is `IMAGE_FILE_MACHINE_SH3` (0x1A2), not SH4
-    (0x1A6): the loader accepts it or `pefixup` rewrites it.
+    (0x1A6): the loader accepts it, and kernel32 maps it to
+    `PROCESSOR_ARCHITECTURE_SHX`.
+  * No stack probing: GCC has no `_chkstk` for SH, so a stack frame larger
+    than a page skips the guard page. The kernel grows the stack instead
+    (see "User stacks").
 * `windres`/`windmc` could not derive the architecture from the `pe-shl`
   target name; `sdk/tools/sh4/binutils-shl-arch.patch` fixes that and
   `sdk/tools/sh4/build-sh4pe-binutils.sh` rebuilds the tools reproducibly.
+  `sh-pe-windres` compiles the `.rc` files, with `sh-elf-gcc` (and
+  `sh4gcc.h`) as its preprocessor.
 * Mandatory flags: `-ml -m4-single -matomic-model=soft-gusa -fshort-wchar`
   plus `-include sdk/include/reactos/sh4/sh4gcc.h`, which supplies what MinGW
   GCC predefines (`_WIN32`, `__stdcall`, `__declspec`...). See
@@ -245,19 +250,58 @@ each area borrows from the closest existing design:
   merged into `.rdata`, which would otherwise each take a section and a page.
   ntdll's user-mode entry points (`KiUserExceptionDispatcher`, APC and
   callback dispatchers, system call stubs) are in `dll/ntdll/dispatch/sh4`.
+* **`sh4_pe_module`** (`boot/sh4/pe/sh4pe.cmake`) builds a user-mode image
+  from OBJECT libraries: exports from a `.spec` (with its `-stub` entries
+  and an import `.def` for the modules that import from it), the import
+  directory for the DLLs listed in `IMPORTS`, static libraries linked as an
+  archive, and `.rc` resources (English strings only). Details the tools
+  handle:
+  * All the import descriptors of an image come from one `gen-idata.py`
+    output: sh-pe `as` pads every section to 16 bytes, so descriptors from
+    separate files would have zeros between them, which end the directory.
+    Each symbol is imported from the first DLL in `IMPORTS` exporting it.
+  * Data imports (`DATA` in the `.def`) get an IAT slot labelled both
+    `__imp_X` and `___imp_X` (the C name `__imp_X` with the sh-elf
+    underscore), and no thunk.
+  * Forwarded exports (`kernel32` to `ntdll`) put the address of their
+    `"dll.Function"` string, inside the export directory, in the address
+    table.
+* **User stacks.** Thread stacks are reserved in full with a small committed
+  part and a guard page below it, as on Windows. A user access violation
+  inside the current thread's stack reservation, below the committed part,
+  is a frame that jumped over the guard page (no stack probes, see
+  "Toolchain"): `KiSh4GrowUserStack` (`ke/sh4/trapc.c`) commits the stack
+  down to the faulting page, puts a new guard page below it and updates
+  `StackLimit`, which is what the probes would have led to.
 * **Boot from the SD card.** The kernel boots with `MININT` (the LiveCD and
   WinPE mode): the registry hives (`System32\Config` on the card, built by
   `mkhive`) are opened read-only and kept in memory, as the card driver
   cannot write. There is no mount manager yet, so `HalpNextDriveLetter`
   links `C:` to the boot partition itself. `config/sh4/cmhardwr.c` creates
   the `CentralProcessor` keys smss reads to build its environment.
-* **Native-only boot** (`boot/sh4/dreamcast.inf`, applied after the
-  standard hive files). Until csrss and win32k are ported, the registry
-  drops `Kmode` (win32k.sys), requires only the `Debug` subsystem, and
-  makes `dchello.exe` the initial command instead of winlogon. smss waits
-  only for the initial command when no csrss runs. `boot/sh4/dchello` is a
-  native program that prints its process and the memory state every 10
-  seconds; it must never exit, as smss treats that as fatal.
+* **Boot without a GUI** (`boot/sh4/dreamcast.inf`, applied after the
+  standard hive files). Until win32k is ported, the registry drops `Kmode`
+  (win32k.sys), starts csrss with the base server only
+  (`ServerDll=basesrv,1`: winsrv, the USER and console servers, needs
+  win32k), and makes `dcwin32.exe` the initial command instead of winlogon.
+  The initial command must never exit, as smss treats that as fatal. smss
+  also runs the `Execute` entries as native programs first, so it reports
+  `dcwin32.exe` as "not an NT image" once before starting it as the
+  initial command; that message is harmless. `boot/sh4/dchello` (native)
+  and `boot/sh4/dcwin32` (Win32) print their process and the memory state
+  every 10 seconds; dcwin32 first runs kernel32 tests.
+* **Win32 without win32k.** Two changes let csrss and kernel32 run alone:
+  csrsrv's API threads treat a missing user32 as connected
+  (`CsrConnectToUser`, `subsystems/csr/csrsrv/api.c`), and kernel32 does not
+  connect to the console server for a process that is not a console
+  application (`ConDllInitialize`, `_M_SH` only). dcwin32 is therefore a
+  GUI-subsystem image that opens no window. Console programs need the
+  console server, which comes with phase 6.
+* **Initial thread context** (`BaseInitializeContext`, kernel32
+  `client/utils.c`). Thread and process start routines get their arguments
+  in R4/R5 (Renesas ABI) and start with `SH4_SR_USER_INITIAL` and
+  `SH4_FPSCR_USER_INITIAL`. Fibers are stubs (`client/sh4/fiber.c`), as on
+  amd64 and ARM.
 
 ## Source layout
 
@@ -278,7 +322,9 @@ hal/halsh4/                                 IRQL, clock and performance counter 
 boot/sh4/ntos/                              kernel image build (PE link, export directory)
 boot/sh4/pe/                                user-mode PE helpers: export/import directories, linker script
 boot/sh4/ntdll/, smss/, dchello/            user-mode image builds (ntdll.dll, smss.exe, dchello.exe)
-boot/sh4/dreamcast.inf                      registry settings of the native-only boot
+boot/sh4/csr/, kernel32/, dcwin32/          csrss.exe, csrsrv.dll, basesrv.dll, kernel32.dll, dcwin32.exe
+boot/sh4/dreamcast.inf                      registry settings of the boot without a GUI
+dll/win32/kernel32/client/sh4/              fiber stubs
 dll/ntdll/dispatch/sh4/                     ntdll user-mode dispatchers and system call stubs
 ntoskrnl/config/sh4/                        CentralProcessor registry keys
 drivers/base/bootvid/framebuf/              reused unchanged (lfbbvid)
@@ -311,8 +357,8 @@ drivers/filesystems/fastfat/                reused unchanged, built into ntoskrn
    ```
 
 3. Copy the `ReactOS` folder that `sdcard` writes to the output folder
-   (`System32` with ntdll.dll, smss.exe, dchello.exe and `Config` with the
-   hives) to the root of the FAT32 card in the SCI adapter.
+   (`System32` with the images, the NLS tables and `Config` with the hives)
+   to the root of the FAT32 card in the SCI adapter.
 
 The CDI boots in Flycast and on real hardware through a GDEMU. Debug output
 goes to the SCIF serial port at 57600 8N1 (Flycast: enable
