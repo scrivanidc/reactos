@@ -123,7 +123,11 @@ endfunction()
 #     OBJECTS <targets...>          OBJECT libraries linked whole
 #     [LIBRARIES <targets...>]      OBJECT libraries linked as an archive
 #                                   (only the members the module needs)
-#     [IMPORTS <names...>])         DLLs it imports from (ntdll csrsrv)
+#     [IMPORTS <names...>]          DLLs it imports from (ntdll csrsrv)
+#     [RESOURCES <.rc files...>]    resources, compiled with the include
+#                                   directories and definitions of the
+#                                   first OBJECTS target (English only)
+#     [RC_DEPENDS <targets...>])    targets generating files they include
 #
 # Links a user-mode PE image (target <name>_pe). A DLL with a SPEC gets
 # its export directory and an import .def for the modules importing from
@@ -133,7 +137,7 @@ endfunction()
 #
 function(sh4_pe_module NAME)
     cmake_parse_arguments(M "DLL" "FILE;BASE;ENTRY;SUBSYSTEM;SPEC"
-                          "OBJECTS;LIBRARIES;IMPORTS" ${ARGN})
+                          "OBJECTS;LIBRARIES;IMPORTS;RESOURCES;RC_DEPENDS" ${ARGN})
     set(_bin ${CMAKE_CURRENT_BINARY_DIR}/${NAME})
     file(MAKE_DIRECTORY ${_bin})
 
@@ -217,6 +221,40 @@ function(sh4_pe_module NAME)
             VERBATIM)
         sh4_pe_assemble(${_bin}/imports.obj ${_idata})
         list(APPEND _first_inputs ${_bin}/imports.obj)
+    endif()
+
+    # Resources: sh-pe-windres, preprocessed by the target C compiler (the
+    # .rc files see the same headers and definitions as the C sources)
+    if(M_RESOURCES)
+        list(GET M_OBJECTS 0 _rc_target)
+        set(_rc_target_definitions $<TARGET_PROPERTY:${_rc_target},COMPILE_DEFINITIONS>)
+        set(_rc_includes $<TARGET_PROPERTY:${_rc_target},INCLUDE_DIRECTORIES>)
+        set(_rc_index 0)
+        foreach(_rc ${M_RESOURCES})
+            get_filename_component(_rc ${_rc} ABSOLUTE)
+            get_filename_component(_rc_dir ${_rc} DIRECTORY)
+            set(_res ${_bin}/resources${_rc_index}.obj)
+            add_custom_command(
+                OUTPUT ${_res}
+                COMMAND ${SH4_PE_WINDRES} -O coff
+                    --preprocessor=${CMAKE_C_COMPILER}
+                    --preprocessor-arg=-E
+                    --preprocessor-arg=-nostdinc
+                    --preprocessor-arg=-xc-header
+                    --preprocessor-arg=-include
+                    --preprocessor-arg=${REACTOS_SOURCE_DIR}/sdk/include/reactos/sh4/sh4gcc.h
+                    -I${_rc_dir}
+                    "$<$<BOOL:${_rc_includes}>:-I$<JOIN:${_rc_includes},;-I>>"
+                    -DRC_INVOKED -D__WIN32__=1 -D__FLAT__=1 -DLANGUAGE_EN_US
+                    "$<$<BOOL:${_rc_target_definitions}>:-D$<JOIN:${_rc_target_definitions},;-D>>"
+                    ${_rc} ${_res}
+                DEPENDS ${_rc} ${M_RC_DEPENDS}
+                COMMAND_EXPAND_LISTS
+                VERBATIM
+                COMMENT "Compiling resources of ${M_FILE}")
+            list(APPEND _first_inputs ${_res})
+            math(EXPR _rc_index "${_rc_index} + 1")
+        endforeach()
     endif()
 
     set(_dll_option)

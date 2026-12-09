@@ -45,6 +45,7 @@ find_program(CMAKE_MC_COMPILER sh-pe-windmc PATHS "${SH4_PE_ROOT}/bin" NO_DEFAUL
 find_program(SH4_PE_OBJCOPY sh-pe-objcopy PATHS "${SH4_PE_ROOT}/bin" NO_DEFAULT_PATH)
 find_program(SH4_PE_LD sh-pe-ld PATHS "${SH4_PE_ROOT}/bin" NO_DEFAULT_PATH)
 find_program(SH4_PE_AS sh-pe-as PATHS "${SH4_PE_ROOT}/bin" NO_DEFAULT_PATH)
+find_program(SH4_PE_WINDRES sh-pe-windres PATHS "${SH4_PE_ROOT}/bin" NO_DEFAULT_PATH)
 find_program(SH4_ELF_NM sh-elf-nm PATHS "${SH4_TOOLCHAIN_ROOT}/bin" /opt/toolchains/dc/sh-elf/bin)
 
 # Code generation flags shared by every SH-4 module:

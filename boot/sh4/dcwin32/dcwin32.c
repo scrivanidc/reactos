@@ -169,6 +169,52 @@ DcTestThread(VOID)
 
 static
 VOID
+DcTestResources(VOID)
+{
+    CHAR Text[128];
+    SYSTEMTIME Time;
+    DWORD Length;
+
+    /* A system message text (kernel32 message table) */
+    Length = FormatMessageA(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+                            NULL, ERROR_FILE_NOT_FOUND, 0, Text, sizeof(Text), NULL);
+    if (Length)
+    {
+        /* Drop the trailing line break */
+        while (Length && ((Text[Length - 1] == '\r') || (Text[Length - 1] == '\n')))
+            Text[--Length] = ANSI_NULL;
+        DcPrint("dcwin32: message %lu: \"%s\"\r\n", (ULONG)ERROR_FILE_NOT_FOUND, Text);
+    }
+    else
+    {
+        DcPrint("dcwin32: FormatMessage failed, error %lu\r\n", GetLastError());
+    }
+
+    /* Locale tables */
+    if (GetLocaleInfoA(LOCALE_USER_DEFAULT, LOCALE_SENGLANGUAGE, Text, sizeof(Text)))
+    {
+        DcPrint("dcwin32: user locale %04lx, language %s\r\n",
+                (ULONG)GetUserDefaultLCID(), Text);
+    }
+    else
+    {
+        DcPrint("dcwin32: GetLocaleInfo failed, error %lu\r\n", GetLastError());
+    }
+
+    GetLocalTime(&Time);
+    if (GetDateFormatA(LOCALE_USER_DEFAULT, DATE_LONGDATE, &Time, NULL, Text, sizeof(Text)))
+        DcPrint("dcwin32: date %s\r\n", Text);
+    else
+        DcPrint("dcwin32: GetDateFormat failed, error %lu\r\n", GetLastError());
+
+    if (GetNumberFormatA(LOCALE_USER_DEFAULT, 0, "1234567.891", NULL, Text, sizeof(Text)))
+        DcPrint("dcwin32: number %s\r\n", Text);
+    else
+        DcPrint("dcwin32: GetNumberFormat failed, error %lu\r\n", GetLastError());
+}
+
+static
+VOID
 DcTestProcess(VOID)
 {
     CHAR CommandLine[] = "C:\\ReactOS\\System32\\dcwin32.exe child";
@@ -214,6 +260,7 @@ DcWin32Startup(VOID)
             GetCurrentProcessId());
     DcTestSystem();
     DcTestFiles();
+    DcTestResources();
     DcTestThread();
     DcTestProcess();
     DcPrint("dcwin32: tests done\r\n");

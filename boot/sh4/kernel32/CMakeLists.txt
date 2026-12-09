@@ -6,9 +6,8 @@
 #
 # The sources and static libraries of dll/win32/kernel32/CMakeLists.txt
 # (kernel32_shared, kernel32_vista_static, psapi_static, wine), with the
-# SH-4 fiber stubs (client/sh4). No resources yet: the locale tables and
-# message texts of kernel32.rc are missing, so GetLocaleInfo and
-# FormatMessage (system messages) fail.
+# SH-4 fiber stubs (client/sh4) and the kernel32.rc resources (version,
+# system message texts, locale tables; English strings only).
 #
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../pe/sh4pe.cmake)
@@ -109,4 +108,6 @@ sh4_pe_module(kernel32
     SPEC ${K32_DIR}/kernel32.spec
     OBJECTS sh4_kernel32_objs
     LIBRARIES sh4_kernel32_vista_objs sh4_um_wine sh4_um_pseh
-    IMPORTS ntdll)
+    IMPORTS ntdll
+    RESOURCES ${K32_DIR}/kernel32.rc
+    RC_DEPENDS errcodes)
