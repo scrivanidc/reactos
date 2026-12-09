@@ -94,9 +94,12 @@ def main():
         symbols = read_exports(def_file)
         functions = sorted(s for s, (_, data) in symbols.items()
                            if not data and "_" + s in undefined and s not in taken)
+        # Data imports: C references to __imp_X (sh4kdata.h, rtltypes.h) are
+        # ___imp_X; the WDK headers rename object types to __imp_X itself
+        # (__CREATE_NTOS_DATA_IMPORT_ALIAS, #pragma redefine_extname)
         data_imports = sorted(s for s in symbols
-                              if "___imp_" + s in undefined and s not in functions
-                              and s not in taken)
+                              if ("___imp_" + s in undefined or "__imp_" + s in undefined)
+                              and s not in functions and s not in taken)
         taken.update(functions, data_imports)
         tag = re.sub(r"[^A-Za-z0-9]", "_", dll)
         if functions or data_imports:

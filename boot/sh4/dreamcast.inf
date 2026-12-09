@@ -4,15 +4,11 @@
 [Version]
 Signature = "$Windows NT$"
 
-[DelReg]
-
-; No GUI subsystem yet: smss must not load win32k.sys
-HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\SubSystems","Kmode"
-
 [AddReg]
 
-; Windows subsystem: csrss with the base server only (winsrv, the USER and
-; console servers, needs win32k)
+; Windows subsystem: smss loads win32k.sys (Kmode, from hivesys.inf);
+; csrss runs with the base server only for now (winsrv, the USER and console
+; servers, comes next)
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\SubSystems","Required",0x00010000,"Debug","Windows"
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\SubSystems","Windows",0x00020000,"%SystemRoot%\system32\csrss.exe ObjectDirectory=\Windows SharedSection=1024,12288,512 Windows=On SubSystemType=Windows ServerDll=basesrv,1 ProfileControl=Off MaxRequestThreads=16"
 

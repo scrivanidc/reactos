@@ -119,6 +119,24 @@ function(sh4_pe_assemble OBJECT SOURCE)
 endfunction()
 
 #
+# sh4_pe_declare_import(<name> <file name> <spec file>)
+# The import .def of a module from its .spec, ahead of the module itself:
+# for modules that import from each other (win32k and ftfd).
+# sh4_pe_module() then reuses it.
+#
+function(sh4_pe_declare_import NAME FILE SPEC)
+    set(_implib_def ${CMAKE_CURRENT_BINARY_DIR}/${NAME}_implib.def)
+    add_custom_command(
+        OUTPUT ${_implib_def}
+        COMMAND native-spec2def -a=sh4 --version=${DLL_EXPORT_VERSION}
+                -n=${FILE} --implib -d=${_implib_def} ${SPEC}
+        DEPENDS ${SPEC} native-spec2def)
+    add_custom_target(${NAME}_implib_def DEPENDS ${_implib_def})
+    set_property(GLOBAL PROPERTY SH4_IMPLIB_DEF_${NAME} ${_implib_def})
+    set_property(GLOBAL PROPERTY SH4_IMPORT_FILE_${NAME} ${FILE})
+endfunction()
+
+#
 # sh4_pe_module(<name>
 #     FILE <file name>              image file name (csrsrv.dll)
 #     BASE <address>                image base
@@ -133,6 +151,7 @@ endfunction()
 #     OBJECTS <targets...>          OBJECT libraries linked whole
 #     [LIBRARIES <targets...>]      OBJECT libraries linked as an archive
 #                                   (only the members the module needs)
+#     [ARCHIVES <targets...>]       STATIC libraries, linked as they are
 #     [IMPORTS <names...>]          DLLs it imports from (ntdll csrsrv)
 #     [RESOURCES <.rc files...>]    resources, compiled with the include
 #                                   directories and definitions of the
@@ -148,7 +167,7 @@ endfunction()
 #
 function(sh4_pe_module NAME)
     cmake_parse_arguments(M "DLL;KERNEL" "FILE;BASE;ENTRY;SUBSYSTEM;SPEC"
-                          "OBJECTS;LIBRARIES;IMPORTS;RESOURCES;RC_DEPENDS" ${ARGN})
+                          "OBJECTS;LIBRARIES;ARCHIVES;IMPORTS;RESOURCES;RC_DEPENDS" ${ARGN})
     set(_bin ${CMAKE_CURRENT_BINARY_DIR}/${NAME})
     file(MAKE_DIRECTORY ${_bin})
 
@@ -162,19 +181,23 @@ function(sh4_pe_module NAME)
         set(_stubs ${_bin}/${NAME}_stubs.c)
         sh4_spec2def(${_def} ${_stubs} ${M_SPEC} ${M_FILE})
         add_library(${NAME}_stubs OBJECT ${_stubs})
-        set_target_properties(${NAME}_stubs PROPERTIES SH4_USER_MODE TRUE)
+        if(NOT M_KERNEL)
+            set_target_properties(${NAME}_stubs PROPERTIES SH4_USER_MODE TRUE)
+        endif()
         add_dependencies(${NAME}_stubs psdk xdk)
         list(APPEND _targets ${NAME}_stubs)
 
-        set(_implib_def ${_bin}/${NAME}_implib.def)
-        add_custom_command(
-            OUTPUT ${_implib_def}
-            COMMAND native-spec2def -a=sh4 --version=${DLL_EXPORT_VERSION}
-                    -n=${M_FILE} --implib -d=${_implib_def} ${M_SPEC}
-            DEPENDS ${M_SPEC} native-spec2def)
-        add_custom_target(${NAME}_implib_def DEPENDS ${_implib_def})
-        set_property(GLOBAL PROPERTY SH4_IMPLIB_DEF_${NAME} ${_implib_def})
-        set_property(GLOBAL PROPERTY SH4_IMPORT_FILE_${NAME} ${M_FILE})
+        if(NOT TARGET ${NAME}_implib_def)
+            set(_implib_def ${_bin}/${NAME}_implib.def)
+            add_custom_command(
+                OUTPUT ${_implib_def}
+                COMMAND native-spec2def -a=sh4 --version=${DLL_EXPORT_VERSION}
+                        -n=${M_FILE} --implib -d=${_implib_def} ${M_SPEC}
+                DEPENDS ${M_SPEC} native-spec2def)
+            add_custom_target(${NAME}_implib_def DEPENDS ${_implib_def})
+            set_property(GLOBAL PROPERTY SH4_IMPLIB_DEF_${NAME} ${_implib_def})
+            set_property(GLOBAL PROPERTY SH4_IMPORT_FILE_${NAME} ${M_FILE})
+        endif()
 
         set(_edata ${_bin}/edata.S)
         add_custom_command(
@@ -208,6 +231,11 @@ function(sh4_pe_module NAME)
             VERBATIM)
         list(APPEND _depends ${_archive})
     endif()
+    set(_static_archives)
+    foreach(_target ${M_ARCHIVES})
+        list(APPEND _static_archives $<TARGET_FILE:${_target}>)
+        list(APPEND _depends ${_target})
+    endforeach()
 
     # The import directory (one file for all the DLLs: see gen-idata.py)
     if(M_IMPORTS)
@@ -230,8 +258,8 @@ function(sh4_pe_module NAME)
             OUTPUT ${_idata}
             COMMAND python3 ${SH4_PE_DIR}/gen-idata.py --nm ${SH4_ELF_NM}
                     ${_import_options} --output ${_idata} --terminator
-                    ${_objects} ${_archive}
-            DEPENDS ${_objects} ${_targets} ${_archive} ${_import_depends}
+                    ${_objects} ${_archive} ${_static_archives}
+            DEPENDS ${_objects} ${_targets} ${_archive} ${M_ARCHIVES} ${_import_depends}
                     ${SH4_PE_DIR}/gen-idata.py
             COMMAND_EXPAND_LISTS
             VERBATIM)
@@ -300,7 +328,7 @@ function(sh4_pe_module NAME)
             ${_first_inputs}
             -b elf32-shl
             ${_objects}
-            --start-group ${_archive} ${_libgcc} --end-group
+            --start-group ${_archive} ${_static_archives} ${_libgcc} --end-group
         COMMAND ${CMAKE_COMMAND} -E make_directory ${_bin}/stripped
         COMMAND ${SH4_PE_OBJCOPY} --strip-debug --remove-section=.comment
             ${_pe} ${_stripped}

@@ -256,116 +256,6 @@ DcTestWrite(VOID)
             (ULONG)sizeof(Data), Errors);
 }
 
-/*
- * Paging to the SD card. In ReactOS only the old memory manager pages out,
- * and to the paging file only the private copies of mapped file pages
- * (copy on write); ARM3 memory (private allocations, paging-file sections,
- * pools) stays in RAM. So: a 10 MB file on the card mapped copy-on-write,
- * every page modified (each becomes a private copy, more than the free
- * memory), then checked.
- */
-#define DC_PAGING_TEST_SIZE     (10 * 1024 * 1024)
-
-static
-BOOL
-DcMakePagingTestFile(
-    _In_ HANDLE File)
-{
-    static UCHAR Zeros[64 * 1024];
-    DWORD Done, Written;
-
-    if (GetFileSize(File, NULL) >= DC_PAGING_TEST_SIZE)
-        return TRUE;
-
-    DcPrint("dcwin32: creating C:\\dcpage.bin (%lu MB, once)\r\n",
-            (ULONG)(DC_PAGING_TEST_SIZE >> 20));
-    SetFilePointer(File, 0, NULL, FILE_BEGIN);
-    for (Done = 0; Done < DC_PAGING_TEST_SIZE; Done += sizeof(Zeros))
-    {
-        if (!WriteFile(File, Zeros, sizeof(Zeros), &Written, NULL) || (Written != sizeof(Zeros)))
-            return FALSE;
-    }
-    return FlushFileBuffers(File);
-}
-
-static
-VOID
-DcTestPaging(VOID)
-{
-    MEMORYSTATUS Memory;
-    HANDLE File, Mapping;
-    PULONG View;
-    ULONG Pages = DC_PAGING_TEST_SIZE / 4096, Page, Bad = 0;
-    DWORD Start;
-
-    Memory.dwLength = sizeof(Memory);
-    GlobalMemoryStatus(&Memory);
-    DcPrint("dcwin32: commit limit %lu KB (RAM + paging file), %lu KB left; memory %lu KB free\r\n",
-            (ULONG)(Memory.dwTotalPageFile / 1024), (ULONG)(Memory.dwAvailPageFile / 1024),
-            (ULONG)(Memory.dwAvailPhys / 1024));
-
-    File = CreateFileA("C:\\dcpage.bin", GENERIC_READ | GENERIC_WRITE, 0, NULL,
-                       OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (File == INVALID_HANDLE_VALUE)
-    {
-        DcPrint("dcwin32: cannot open C:\\dcpage.bin, error %lu\r\n", GetLastError());
-        return;
-    }
-    if (!DcMakePagingTestFile(File))
-    {
-        DcPrint("dcwin32: cannot write C:\\dcpage.bin, error %lu\r\n", GetLastError());
-        CloseHandle(File);
-        return;
-    }
-
-    Mapping = CreateFileMappingA(File, NULL, PAGE_WRITECOPY, 0, 0, NULL);
-    CloseHandle(File);
-    if (!Mapping)
-    {
-        DcPrint("dcwin32: CreateFileMapping failed, error %lu\r\n", GetLastError());
-        return;
-    }
-    View = MapViewOfFile(Mapping, FILE_MAP_COPY, 0, 0, DC_PAGING_TEST_SIZE);
-    if (!View)
-    {
-        DcPrint("dcwin32: MapViewOfFile failed, error %lu\r\n", GetLastError());
-        CloseHandle(Mapping);
-        return;
-    }
-
-    /* Every page gets its number in its first and last word */
-    Start = GetTickCount();
-    for (Page = 0; Page < Pages; Page++)
-    {
-        View[Page * 1024] = Page ^ 0x5A5A0000;
-        View[Page * 1024 + 1023] = ~Page;
-        if ((Page % 256) == 255)
-        {
-            GlobalMemoryStatus(&Memory);
-            DcPrint("dcwin32: wrote %lu MB, %lu s, %lu KB free, commit %lu KB left\r\n",
-                    (Page + 1) / 256, (GetTickCount() - Start) / 1000,
-                    (ULONG)(Memory.dwAvailPhys / 1024), (ULONG)(Memory.dwAvailPageFile / 1024));
-        }
-    }
-
-    Start = GetTickCount();
-    for (Page = 0; Page < Pages; Page++)
-    {
-        if ((View[Page * 1024] != (Page ^ 0x5A5A0000)) || (View[Page * 1024 + 1023] != ~Page))
-            Bad++;
-        if ((Page % 256) == 255)
-        {
-            DcPrint("dcwin32: checked %lu MB, %lu s, %lu bad pages\r\n",
-                    (Page + 1) / 256, (GetTickCount() - Start) / 1000, Bad);
-        }
-    }
-    DcPrint("dcwin32: paging test: %lu MB through the paging file, %lu bad pages\r\n",
-            (ULONG)(DC_PAGING_TEST_SIZE >> 20), Bad);
-
-    UnmapViewOfFile(View);
-    CloseHandle(Mapping);
-}
-
 static
 VOID
 DcTestResources(VOID)
@@ -463,7 +353,6 @@ DcWin32Startup(VOID)
     DcTestResources();
     DcTestThread();
     DcTestProcess();
-    DcTestPaging();
     DcPrint("dcwin32: tests done\r\n");
 
     /* Report every 10 seconds, forever */

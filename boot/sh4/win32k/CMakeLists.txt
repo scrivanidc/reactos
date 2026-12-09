@@ -44,6 +44,12 @@ list(APPEND W32K_SOURCE
     ${W32K_DIR}/gdi/dib/dib32bppc.c
     ${W32K_GENDIB_FILES})
 
+# Single precision math for GDI (the kernel CRT has no floating point)
+list(APPEND W32K_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/sh4math.c)
+
+# Kernel variables imported through their import slots
+set(SH4_KDATA_INCLUDE -include ${REACTOS_SOURCE_DIR}/sdk/include/reactos/sh4/sh4kdata.h)
+
 add_library(sh4_win32k_objs OBJECT ${W32K_SOURCE} ${W32K_DIR}/gdi/ntgdi/brush.cpp)
 target_include_directories(sh4_win32k_objs PRIVATE
     ${W32K_DIR}
@@ -55,5 +61,74 @@ target_include_directories(sh4_win32k_objs PRIVATE
 target_compile_definitions(sh4_win32k_objs PRIVATE LANGPACK _WIN32K_)
 # GDI transforms and font code use float: FPU registers allowed (see exp.c)
 set_target_properties(sh4_win32k_objs PROPERTIES SH4_KERNEL_FPU TRUE)
-target_compile_options(sh4_win32k_objs PRIVATE ${SH4_KERNEL_OPTIONS})
+target_compile_options(sh4_win32k_objs PRIVATE ${SH4_KERNEL_OPTIONS} ${SH4_KDATA_INCLUDE})
+# G++ flags the (*__imp_Name) declarations sh4kdata.h produces
+target_compile_options(sh4_win32k_objs PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wno-parentheses>)
 add_dependencies(sh4_win32k_objs xdk psdk bugcodes)
+
+# win32k and the FreeType font driver import from each other
+sh4_pe_declare_import(win32k win32k.sys ${W32K_DIR}/win32k.spec)
+sh4_pe_declare_import(ftfd ftfd.dll ${W32K_DIR}/drivers/font/ftfd/ftfd.spec)
+
+# FreeType: the source list of sdk/lib/3rdparty/freetype/CMakeLists.txt
+set(FT_DIR ${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/freetype)
+file(READ ${FT_DIR}/CMakeLists.txt _ft_cmake)
+string(REGEX MATCH "set\\(SOURCES([^)]*)\\)" _ft_list "${_ft_cmake}")
+string(REGEX REPLACE "[ \t\r\n]+" ";" _ft_files "${CMAKE_MATCH_1}")
+set(FT_SOURCE)
+foreach(_file ${_ft_files})
+    if(_file MATCHES "\\.c$")
+        list(APPEND FT_SOURCE ${FT_DIR}/${_file})
+    endif()
+endforeach()
+add_library(sh4_freetype_objs OBJECT ${FT_SOURCE})
+target_include_directories(sh4_freetype_objs PRIVATE ${FT_DIR}/include)
+target_compile_definitions(sh4_freetype_objs PRIVATE
+    FT2_BUILD_LIBRARY _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS)
+target_compile_options(sh4_freetype_objs PRIVATE ${SH4_KERNEL_OPTIONS}
+    -fno-builtin-malloc -Wno-array-parameter)
+add_dependencies(sh4_freetype_objs xdk psdk)
+
+# ftfd.dll: the font driver around FreeType
+set(FTFD_DIR ${W32K_DIR}/drivers/font/ftfd)
+add_library(sh4_ftfd_objs OBJECT
+    ${FTFD_DIR}/enable.c
+    ${FTFD_DIR}/font.c
+    ${FTFD_DIR}/glyph.c
+    ${FTFD_DIR}/rosglue.c
+    ${FTFD_DIR}/sprintf.c)
+target_include_directories(sh4_ftfd_objs PRIVATE
+    ${FTFD_DIR}
+    ${FT_DIR}/include
+    ${W32K_DIR}/include
+    ${REACTOS_SOURCE_DIR}/sdk/lib/pseh/include)
+target_compile_options(sh4_ftfd_objs PRIVATE ${SH4_KERNEL_OPTIONS} ${SH4_KDATA_INCLUDE})
+# Runs in win32k's context, uses float like it
+set_target_properties(sh4_ftfd_objs PROPERTIES SH4_KERNEL_FPU TRUE)
+add_dependencies(sh4_ftfd_objs xdk psdk)
+
+sh4_pe_module(ftfd
+    KERNEL
+    DLL
+    FILE ftfd.dll
+    BASE 0x00010000
+    ENTRY _FtfdEnableDriver
+    SUBSYSTEM native
+    SPEC ${FTFD_DIR}/ftfd.spec
+    OBJECTS sh4_ftfd_objs
+    LIBRARIES sh4_freetype_objs
+    ARCHIVES libcntpr setjmp pseh
+    # A GDI driver imports from win32k only (sysldr.c rejects any other
+    # import); the kernel routines it needs are win32k forwarders
+    IMPORTS win32k)
+
+sh4_pe_module(win32k
+    KERNEL
+    FILE win32k.sys
+    BASE 0x00010000
+    ENTRY _DriverEntry
+    SUBSYSTEM native
+    SPEC ${W32K_DIR}/win32k.spec
+    OBJECTS sh4_win32k_objs
+    ARCHIVES libcntpr pseh
+    IMPORTS ntoskrnl hal ftfd)
