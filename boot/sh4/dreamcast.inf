@@ -7,10 +7,10 @@ Signature = "$Windows NT$"
 [AddReg]
 
 ; Windows subsystem: smss loads win32k.sys (Kmode, from hivesys.inf);
-; csrss runs with the base server only for now (winsrv, the USER and console
-; servers, comes next)
+; csrss runs the base server and the USER server of winsrv (the console
+; server is not built yet)
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\SubSystems","Required",0x00010000,"Debug","Windows"
-HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\SubSystems","Windows",0x00020000,"%SystemRoot%\system32\csrss.exe ObjectDirectory=\Windows SharedSection=1024,12288,512 Windows=On SubSystemType=Windows ServerDll=basesrv,1 ProfileControl=Off MaxRequestThreads=16"
+HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\SubSystems","Windows",0x00020000,"%SystemRoot%\system32\csrss.exe ObjectDirectory=\Windows SharedSection=1024,12288,512 Windows=On SubSystemType=Windows ServerDll=basesrv,1 ServerDll=winsrv:UserServerDllInitialization,3 ProfileControl=Off MaxRequestThreads=16"
 
 ; Paging file on the SD card (livecd.inf leaves PagingFiles empty; smss
 ; creates it in MININT on SH): 16 MB, growing to 32 MB
@@ -19,3 +19,21 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management","Pagin
 ; Initial command: the Win32 test program, instead of winlogon (dchello.exe,
 ; the native one, stays on the card)
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager","Execute",0x00010000,"dcwin32.exe"
+
+; Video: dcvideo.sys (drivers/video/dcvideo) describes the PowerVR2 frame
+; buffer the boot stub programs; framebuf.dll draws in it
+HKLM,"SYSTEM\CurrentControlSet\Services\dcvideo","Type",0x00010001,1
+HKLM,"SYSTEM\CurrentControlSet\Services\dcvideo","Start",0x00010001,1
+HKLM,"SYSTEM\CurrentControlSet\Services\dcvideo","ErrorControl",0x00010001,0
+HKLM,"SYSTEM\CurrentControlSet\Services\dcvideo","Group",0x00000000,"Video"
+HKLM,"SYSTEM\CurrentControlSet\Services\dcvideo","ImagePath",0x00020000,"system32\drivers\dcvideo.sys"
+HKLM,"SYSTEM\CurrentControlSet\Services\dcvideo\Device0","InstalledDisplayDrivers",0x00010000,"framebuf"
+HKLM,"SYSTEM\CurrentControlSet\Services\dcvideo\Device0","Device Description",0x00000000,"Dreamcast PowerVR2 frame buffer"
+HKLM,"SYSTEM\CurrentControlSet\Services\dcvideo\Device0","VgaCompatible",0x00010001,0
+HKLM,"SYSTEM\CurrentControlSet\Services\dcvideo\Device0","DefaultSettings.BitsPerPel",0x00010001,32
+HKLM,"SYSTEM\CurrentControlSet\Services\dcvideo\Device0","DefaultSettings.XResolution",0x00010001,640
+HKLM,"SYSTEM\CurrentControlSet\Services\dcvideo\Device0","DefaultSettings.YResolution",0x00010001,480
+HKLM,"SYSTEM\CurrentControlSet\Services\dcvideo\Device0","DefaultSettings.VRefresh",0x00010001,60
+HKLM,"SYSTEM\CurrentControlSet\Services\dcvideo\Device0","DefaultSettings.Flags",0x00010001,0
+HKLM,"SYSTEM\CurrentControlSet\Services\dcvideo\Device0","DefaultSettings.XPanning",0x00010001,0
+HKLM,"SYSTEM\CurrentControlSet\Services\dcvideo\Device0","DefaultSettings.YPanning",0x00010001,0

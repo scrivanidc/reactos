@@ -84,8 +84,14 @@ InitializeGreCSRSS(VOID)
     /* Initialize Legacy DirectX graphics driver */
     if (DxDdStartupDxGraphics(0, NULL, 0, NULL, NULL, gpepCSRSS) != STATUS_SUCCESS)
     {
+#if defined(_M_SH)
+        /* The SH-4 (Dreamcast) port has no DirectX kernel driver (dxg.sys):
+           GDI goes on without DirectDraw */
+        ERR("No DirectX graphics, going on without it\n");
+#else
         ERR("Unable to initialize DirectX graphics\n");
         return FALSE;
+#endif
     }
 
     /* Get global language ID */

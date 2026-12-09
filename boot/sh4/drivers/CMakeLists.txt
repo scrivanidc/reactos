@@ -25,3 +25,17 @@ sh4_pe_module(null
     OBJECTS sh4_null_objs
     IMPORTS ntoskrnl hal
     RESOURCES ${NULL_DIR}/null.rc)
+
+# dcvideo.sys: the video device of the PowerVR2 framebuffer
+add_library(sh4_dcvideo_objs OBJECT ${REACTOS_SOURCE_DIR}/drivers/video/dcvideo/dcvideo.c)
+target_compile_options(sh4_dcvideo_objs PRIVATE ${SH4_KERNEL_OPTIONS})
+add_dependencies(sh4_dcvideo_objs xdk psdk)
+
+sh4_pe_module(dcvideo
+    KERNEL
+    FILE dcvideo.sys
+    BASE 0x00010000
+    ENTRY _DriverEntry
+    SUBSYSTEM native
+    OBJECTS sh4_dcvideo_objs
+    IMPORTS ntoskrnl hal)

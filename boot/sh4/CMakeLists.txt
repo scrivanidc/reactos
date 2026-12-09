@@ -141,8 +141,8 @@ add_subdirectory(dcwin32)
 add_subdirectory(win32k)
 add_subdirectory(gui)
 set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 win32k ftfd
-    advapi32 gdi32 user32)
-set(DC_SDCARD_DRIVERS null)
+    advapi32 gdi32 user32 winsrv framebuf)
+set(DC_SDCARD_DRIVERS null dcvideo)
 
 # NLS tables: ANSI (1252) and OEM (437) code pages, and the case table
 set(DC_NLS_DIR ${CMAKE_CURRENT_BINARY_DIR}/nls)

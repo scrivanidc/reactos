@@ -132,3 +132,29 @@ sh4_pe_module(win32k
     OBJECTS sh4_win32k_objs
     ARCHIVES libcntpr pseh
     IMPORTS ntoskrnl hal ftfd)
+
+# framebuf.dll: the display driver of the frame buffer dcvideo.sys describes
+set(FRAMEBUF_DIR ${W32K_DIR}/drivers/displays/framebuf)
+add_library(sh4_framebuf_objs OBJECT
+    ${FRAMEBUF_DIR}/enable.c
+    ${FRAMEBUF_DIR}/palette.c
+    ${FRAMEBUF_DIR}/pointer.c
+    ${FRAMEBUF_DIR}/screen.c
+    ${FRAMEBUF_DIR}/surface.c)
+target_include_directories(sh4_framebuf_objs PRIVATE ${FRAMEBUF_DIR} ${W32K_DIR}/include)
+target_compile_options(sh4_framebuf_objs PRIVATE ${SH4_KERNEL_OPTIONS} ${SH4_KDATA_INCLUDE})
+# Runs in win32k's context, may use float like it
+set_target_properties(sh4_framebuf_objs PROPERTIES SH4_KERNEL_FPU TRUE)
+add_dependencies(sh4_framebuf_objs xdk psdk)
+
+sh4_pe_module(framebuf
+    KERNEL
+    DLL
+    FILE framebuf.dll
+    BASE 0x00010000
+    ENTRY _DrvEnableDriver
+    SUBSYSTEM native
+    OBJECTS sh4_framebuf_objs
+    ARCHIVES libcntpr
+    # A GDI driver imports from win32k only
+    IMPORTS win32k)
