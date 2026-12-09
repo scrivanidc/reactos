@@ -16,6 +16,9 @@ FORCEINLINE struct _TEB * NtCurrentTeb(VOID)
     return (struct _TEB *)(ULONG_PTR)_MoveFromCoprocessor(CP15_TPIDRURW);
 #elif defined (_M_ARM64)
     return (struct _TEB *)__readx18qword(FIELD_OFFSET(NT_TIB, Self));
+#elif defined(_M_SH)
+    /* GBR points to an NT_TIB in both modes (TEB, or the PCR NtTib) */
+    return (struct _TEB *)((PNT_TIB)__sh4_read_gbr())->Self;
 // #elif defined(_M_PPC)
 //     return (struct _TEB *)_read_teb_dword(0x18);
 #else

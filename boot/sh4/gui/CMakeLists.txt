@@ -1,0 +1,175 @@
+#
+# PROJECT:     ReactOS SH-4 (Sega Dreamcast) port
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Build the user-mode side of the GUI: gdi32.dll, user32.dll
+# COPYRIGHT:   Copyright 2026 ReactOS SH-4 port contributors
+#
+# The sources of win32ss (read from its CMakeLists.txt files), built for
+# user mode with the SH-4 helpers of boot/sh4/pe.
+#
+
+include(${CMAKE_CURRENT_SOURCE_DIR}/../pe/sh4pe.cmake)
+
+set(W32SS_DIR ${REACTOS_SOURCE_DIR}/win32ss)
+set(GUI_INCLUDES
+    ${W32SS_DIR}/include
+    ${REACTOS_SOURCE_DIR}/sdk/include/reactos/subsys
+    ${REACTOS_SOURCE_DIR}/sdk/lib/pseh/include)
+
+# Modules importing from each other, or not built here yet
+sh4_pe_declare_import(gdi32 gdi32.dll ${W32SS_DIR}/gdi/gdi32/gdi32.spec)
+sh4_pe_declare_import(user32 user32.dll ${W32SS_DIR}/user/user32/user32.spec)
+# advapi32: the registry API only (advapi32_sh4.c); its exports are the Reg*
+# entries of advapi32.spec
+set(ADVAPI32_DIR ${REACTOS_SOURCE_DIR}/dll/win32/advapi32)
+file(STRINGS ${ADVAPI32_DIR}/advapi32.spec _advapi32_lines REGEX "^@ stdcall (-[^ ]+ )*Reg")
+set(ADVAPI32_SH4_SPEC ${CMAKE_CURRENT_BINARY_DIR}/advapi32_sh4.spec)
+set(_advapi32_spec "")
+foreach(_line ${_advapi32_lines})
+    if(NOT _line MATCHES "Register")
+        string(APPEND _advapi32_spec "${_line}\n")
+    endif()
+endforeach()
+file(WRITE ${ADVAPI32_SH4_SPEC} "${_advapi32_spec}")
+sh4_pe_declare_import(advapi32 advapi32.dll ${ADVAPI32_SH4_SPEC})
+sh4_pe_declare_import(msvcrt msvcrt.dll ${REACTOS_SOURCE_DIR}/dll/win32/msvcrt/msvcrt.spec)
+
+# win32k system call stubs
+add_library(sh4_win32ksys_objs OBJECT win32ksys.S)
+target_include_directories(sh4_win32ksys_objs PRIVATE ${W32SS_DIR})
+set_target_properties(sh4_win32ksys_objs PROPERTIES SH4_USER_MODE TRUE)
+
+# Small libraries
+add_library(sh4_um_dxguid OBJECT ${REACTOS_SOURCE_DIR}/sdk/lib/dxguid/dxguid-mingw.c)
+set_target_properties(sh4_um_dxguid PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_um_dxguid psdk xdk)
+
+set(CRT_DIR ${REACTOS_SOURCE_DIR}/sdk/lib/crt)
+add_library(sh4_um_atan2 OBJECT ${CRT_DIR}/math/sh4/atan2.c)
+set_target_properties(sh4_um_atan2 PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_um_atan2 psdk xdk)
+
+add_library(sh4_um_user32_wsprintf OBJECT
+    ${CRT_DIR}/printf/streamout.c
+    ${CRT_DIR}/printf/wstreamout.c
+    ${CRT_DIR}/printf/wsprintfA.c
+    ${CRT_DIR}/printf/wsprintfW.c
+    ${CRT_DIR}/printf/wvsprintfA.c
+    ${CRT_DIR}/printf/wvsprintfW.c
+    ${CRT_DIR}/printf/wvsnprintfA.c
+    ${CRT_DIR}/printf/wvsnprintfW.c)
+target_compile_definitions(sh4_um_user32_wsprintf PRIVATE _USER32_WSPRINTF)
+target_include_directories(sh4_um_user32_wsprintf PRIVATE ${CRT_DIR}/include)
+set_target_properties(sh4_um_user32_wsprintf PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_um_user32_wsprintf psdk xdk)
+
+# gdi32
+set(GDI32_DIR ${W32SS_DIR}/gdi/gdi32)
+sh4_sources_from(GDI32_SOURCE ${GDI32_DIR}/CMakeLists.txt EXCLUDE objects/efloat.c)
+add_library(sh4_gdi32_objs OBJECT ${GDI32_SOURCE})
+target_compile_definitions(sh4_gdi32_objs PRIVATE LANGPACK UNICODE _UNICODE)
+target_include_directories(sh4_gdi32_objs PRIVATE ${GDI32_DIR}/include ${GUI_INCLUDES})
+set_target_properties(sh4_gdi32_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_gdi32_objs psdk xdk)
+
+sh4_sources_from(GDI32_WINE_SOURCE ${GDI32_DIR}/wine/CMakeLists.txt)
+add_library(sh4_gdi32_wine_objs OBJECT ${GDI32_WINE_SOURCE})
+target_compile_definitions(sh4_gdi32_wine_objs PRIVATE LANGPACK UNICODE _UNICODE)
+target_include_directories(sh4_gdi32_wine_objs PRIVATE
+    ${REACTOS_SOURCE_DIR}/sdk/include/wine ${GDI32_DIR}/include ${GUI_INCLUDES})
+set_target_properties(sh4_gdi32_wine_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_gdi32_wine_objs psdk xdk)
+
+add_library(sh4_gdi32_vista_objs OBJECT
+    ${W32SS_DIR}/gdi/gdi32_vista/dc.c
+    ${W32SS_DIR}/gdi/gdi32_vista/d3dkmt.c)
+target_include_directories(sh4_gdi32_vista_objs PRIVATE
+    ${W32SS_DIR}/gdi/gdi32_vista ${GUI_INCLUDES})
+set_target_properties(sh4_gdi32_vista_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_gdi32_vista_objs psdk xdk)
+
+# What user32 delay-loads (usp10, libpng) and missing C runtime routines
+add_library(sh4_um_gui_stubs OBJECT um_stubs.c)
+target_compile_options(sh4_um_gui_stubs PRIVATE -Wno-unused-parameter)
+set_target_properties(sh4_um_gui_stubs PROPERTIES SH4_USER_MODE TRUE)
+
+# user32
+set(USER32_DIR ${W32SS_DIR}/user/user32)
+sh4_sources_from(USER32_SOURCE ${USER32_DIR}/CMakeLists.txt)
+list(APPEND USER32_SOURCE
+    ${W32SS_DIR}/user/rtl/image.c
+    ${W32SS_DIR}/user/rtl/text.c)
+add_library(sh4_user32_objs OBJECT ${USER32_SOURCE})
+target_compile_definitions(sh4_user32_objs PRIVATE UNICODE _UNICODE)
+target_include_directories(sh4_user32_objs PRIVATE
+    ${USER32_DIR}/include ${REACTOS_SOURCE_DIR}/sdk/include/wine
+    ${REACTOS_SOURCE_DIR}/sdk/include/reactos/libs/libpng ${GUI_INCLUDES})
+set_target_properties(sh4_user32_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_user32_objs psdk xdk)
+
+set(USER32_VISTA_DIR ${W32SS_DIR}/user/user32_vista)
+add_library(sh4_user32_vista_objs OBJECT
+    ${USER32_VISTA_DIR}/dpi.c
+    ${USER32_VISTA_DIR}/wine/input.c
+    ${USER32_VISTA_DIR}/wine/misc.c
+    ${USER32_VISTA_DIR}/wine/sysparams.c
+    ${USER32_VISTA_DIR}/wine/win.c)
+target_include_directories(sh4_user32_vista_objs PRIVATE
+    ${USER32_VISTA_DIR}/include ${REACTOS_SOURCE_DIR}/sdk/include/wine ${GUI_INCLUDES})
+set_target_properties(sh4_user32_vista_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_user32_vista_objs psdk xdk)
+
+sh4_pe_module(gdi32
+    DLL
+    FILE gdi32.dll
+    BASE 0x77F00000
+    ENTRY _DllMain
+    SUBSYSTEM console
+    SPEC ${GDI32_DIR}/gdi32.spec
+    OBJECTS sh4_gdi32_objs sh4_um_dxguid
+    LIBRARIES sh4_gdi32_wine_objs sh4_gdi32_vista_objs sh4_um_wine
+              sh4_win32ksys_objs sh4_um_atan2 sh4_um_pseh
+    IMPORTS user32 advapi32 kernel32 ntdll)
+
+# The C runtime comes from ntdll, and from um_stubs.c (no msvcrt.dll yet)
+sh4_pe_module(user32
+    DLL
+    FILE user32.dll
+    BASE 0x77D00000
+    ENTRY _DllMain
+    SUBSYSTEM console
+    SPEC ${USER32_DIR}/user32.spec
+    OBJECTS sh4_user32_objs
+    LIBRARIES sh4_user32_vista_objs sh4_um_user32_wsprintf sh4_um_wine
+              sh4_win32ksys_objs sh4_um_pseh sh4_um_gui_stubs
+    IMPORTS gdi32 advapi32 kernel32 ntdll)
+
+# advapi32.h includes the RPC client headers (only the headers are used)
+set(IDL_DIR ${REACTOS_SOURCE_DIR}/sdk/include/reactos/idl)
+include_directories(${IDL_DIR})   # widl takes the directory's include paths
+add_rpc_files(client ${IDL_DIR}/seclogon.idl ${IDL_DIR}/svcctl.idl ${IDL_DIR}/winreg.idl)
+add_custom_target(sh4_advapi32_rpc_headers DEPENDS
+    ${CMAKE_CURRENT_BINARY_DIR}/seclogon_c.h
+    ${CMAKE_CURRENT_BINARY_DIR}/svcctl_c.h
+    ${CMAKE_CURRENT_BINARY_DIR}/winreg_c.h)
+
+add_library(sh4_advapi32_objs OBJECT
+    advapi32_sh4.c
+    ${ADVAPI32_DIR}/reg/reg.c
+    ${ADVAPI32_DIR}/reg/hkcr.c)
+target_compile_definitions(sh4_advapi32_objs PRIVATE _KERNEL32_ UNICODE _UNICODE)
+target_include_directories(sh4_advapi32_objs PRIVATE
+    ${ADVAPI32_DIR} ${IDL_DIR} ${CMAKE_CURRENT_BINARY_DIR} ${GUI_INCLUDES})
+set_target_properties(sh4_advapi32_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_advapi32_objs psdk xdk sh4_advapi32_rpc_headers)
+
+sh4_pe_module(advapi32
+    DLL
+    FILE advapi32.dll
+    BASE 0x77DD0000
+    ENTRY _DllMain
+    SUBSYSTEM console
+    SPEC ${ADVAPI32_SH4_SPEC}
+    OBJECTS sh4_advapi32_objs
+    LIBRARIES sh4_um_wine sh4_um_pseh
+    IMPORTS kernel32 ntdll)

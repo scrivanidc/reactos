@@ -256,6 +256,65 @@ DcTestWrite(VOID)
             (ULONG)sizeof(Data), Errors);
 }
 
+/* The GUI DLLs: the registry through advapi32.dll, then gdi32.dll (with
+   user32.dll), whose initialization makes the first win32k system calls */
+typedef LONG (WINAPI *PDC_REG_OPEN_KEY_EX_A)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY);
+typedef LONG (WINAPI *PDC_REG_QUERY_VALUE_EX_A)(HKEY, LPCSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD);
+typedef LONG (WINAPI *PDC_REG_CLOSE_KEY)(HKEY);
+typedef HGDIOBJ (WINAPI *PDC_GET_STOCK_OBJECT)(int);
+
+static
+VOID
+DcTestGuiDlls(VOID)
+{
+    PDC_REG_OPEN_KEY_EX_A DcRegOpenKeyExA;
+    PDC_REG_QUERY_VALUE_EX_A DcRegQueryValueExA;
+    PDC_REG_CLOSE_KEY DcRegCloseKey;
+    PDC_GET_STOCK_OBJECT DcGetStockObject;
+    HMODULE Advapi32, Gdi32;
+    CHAR Value[128];
+    DWORD Type, Size = sizeof(Value) - 1;
+    HKEY Key;
+    LONG Error;
+
+    Advapi32 = LoadLibraryA("advapi32.dll");
+    if (!Advapi32)
+    {
+        DcPrint("dcwin32: cannot load advapi32.dll, error %lu\r\n", GetLastError());
+    }
+    else
+    {
+        DcRegOpenKeyExA = (PDC_REG_OPEN_KEY_EX_A)GetProcAddress(Advapi32, "RegOpenKeyExA");
+        DcRegQueryValueExA = (PDC_REG_QUERY_VALUE_EX_A)GetProcAddress(Advapi32, "RegQueryValueExA");
+        DcRegCloseKey = (PDC_REG_CLOSE_KEY)GetProcAddress(Advapi32, "RegCloseKey");
+        Error = DcRegOpenKeyExA(HKEY_LOCAL_MACHINE,
+                                "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\SubSystems",
+                                0, KEY_READ, &Key);
+        if (Error == ERROR_SUCCESS)
+        {
+            Error = DcRegQueryValueExA(Key, "Kmode", NULL, &Type, (LPBYTE)Value, &Size);
+            if (Error == ERROR_SUCCESS)
+            {
+                Value[Size] = ANSI_NULL;
+                DcPrint("dcwin32: registry (advapi32.dll): Kmode = %s\r\n", Value);
+            }
+            DcRegCloseKey(Key);
+        }
+        if (Error != ERROR_SUCCESS)
+            DcPrint("dcwin32: registry (advapi32.dll) error %ld\r\n", Error);
+    }
+
+    DcPrint("dcwin32: loading gdi32.dll (and user32.dll)\r\n");
+    Gdi32 = LoadLibraryA("gdi32.dll");
+    if (!Gdi32)
+    {
+        DcPrint("dcwin32: cannot load gdi32.dll, error %lu\r\n", GetLastError());
+        return;
+    }
+    DcGetStockObject = (PDC_GET_STOCK_OBJECT)GetProcAddress(Gdi32, "GetStockObject");
+    DcPrint("dcwin32: gdi32.dll loaded, white brush %p\r\n", DcGetStockObject(WHITE_BRUSH));
+}
+
 static
 VOID
 DcTestResources(VOID)
@@ -353,6 +412,7 @@ DcWin32Startup(VOID)
     DcTestResources();
     DcTestThread();
     DcTestProcess();
+    DcTestGuiDlls();
     DcPrint("dcwin32: tests done\r\n");
 
     /* Report every 10 seconds, forever */

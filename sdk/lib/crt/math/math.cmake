@@ -347,8 +347,9 @@ elseif(ARCH STREQUAL "arm")
 elseif(ARCH STREQUAL "arm64")
     list(APPEND ATAN2_ASM_SOURCE math/arm64/atan2.s)
 elseif(ARCH STREQUAL "sh4")
-    # Portable C implementation; floating point is user mode only on SH-4
-    list(APPEND ATAN2_SOURCE math/_invoke_matherr.c math/libm_sse2/_handle_error.c math/libm_sse2/atan2.c)
+    # Portable C implementation (the libm_sse2 one uses SSE2 intrinsics);
+    # floating point is user mode only on SH-4
+    list(APPEND ATAN2_SOURCE math/sh4/atan2.c)
 endif()
 
 add_asm_files(atan2_asm ${ATAN2_ASM_SOURCE})

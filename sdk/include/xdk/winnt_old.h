@@ -4805,10 +4805,11 @@ FORCEINLINE PVOID GetCurrentFiber(VOID)
     return 0;
 }
 #elif defined(_M_SH)
-/* GBR holds the TEB address in user mode (see PORTING-SH4.md) */
+/* GBR points to an NT_TIB: the TEB itself in user mode, the PCR NtTib (whose
+   Self is the current TEB) in kernel mode (see PORTING-SH4.md) */
 FORCEINLINE struct _TEB * NtCurrentTeb(VOID)
 {
-    return (struct _TEB *)__sh4_read_gbr();
+    return (struct _TEB *)((PNT_TIB)__sh4_read_gbr())->Self;
 }
 FORCEINLINE PVOID GetCurrentFiber(VOID)
 {

@@ -32,6 +32,11 @@
 # --terminator ends the directory with the null descriptor (once per
 # module, so the module's only gen-idata.py output must have it).
 #
+# --exports <module.def> adds the targets of the module's own export
+# aliases ("Name=Target", gdi32 exports EngUnicodeToMultiByteN as ntdll's
+# RtlUnicodeToMultiByteN): the export directory refers to them, so a
+# target the module does not define is imported.
+#
 
 import argparse
 import re
@@ -80,12 +85,21 @@ def main():
     parser.add_argument("--def", dest="def_files", required=True, action="append")
     parser.add_argument("--output", required=True)
     parser.add_argument("--terminator", action="store_true")
+    parser.add_argument("--exports")
     parser.add_argument("files", nargs="*")
     args = parser.parse_args()
     if len(args.dll) != len(args.def_files):
         sys.exit("gen-idata: one --def per --dll")
 
     defined, undefined = read_symbols(args.nm, args.files) if args.files else (set(), set())
+
+    # Export aliases to routines defined elsewhere (forwarders excluded)
+    if args.exports:
+        with open(args.exports) as f:
+            for line in f:
+                m = re.match(r"^\s*[A-Za-z0-9_@?$]+=([A-Za-z0-9_@?$]+)(\s|$)", line)
+                if m and ("_" + m.group(1)) not in defined:
+                    undefined.add("_" + m.group(1))
 
     # What each DLL provides: functions as _F, data as __imp_F
     dlls = []

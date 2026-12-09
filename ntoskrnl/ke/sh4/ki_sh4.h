@@ -37,6 +37,61 @@ C_ASSERT(FIELD_OFFSET(KSWITCHFRAME, R8) == 0x08);
 C_ASSERT(FIELD_OFFSET(KSWITCHFRAME, Pr) == 0x2C);
 C_ASSERT(FIELD_OFFSET(KSWITCHFRAME, KernelFpu) == 0x30);
 
+/*
+ * User-mode callback (KeUserModeCallback, usercall.c): KiSh4CallUserMode
+ * (ctxswitch.S) saves the preserved registers in a callout frame on the
+ * kernel stack; the callback runs in user mode with the thread's initial
+ * stack moved below that frame (FPU save area and trap frame included), so
+ * its own system calls stack up below. NtCallbackReturn restores the thread
+ * and resumes KiSh4CallUserMode's caller through KiSh4CallbackResume.
+ * KTHREAD.CallbackStack points to the frame of the innermost callback.
+ */
+typedef struct _KSH4_CALLOUT_FRAME
+{
+    ULONG R8;                       /* Saved and restored by ctxswitch.S */
+    ULONG R9;
+    ULONG R10;
+    ULONG R11;
+    ULONG R12;
+    ULONG R13;
+    ULONG R14;
+    ULONG Mach;
+    ULONG Macl;
+    ULONG Pr;
+    PVOID *OutputBuffer;            /* Where NtCallbackReturn reports */
+    PULONG OutputLength;
+    ULONG_PTR InitialStack;         /* Thread state to restore */
+    PKTRAP_FRAME TrapFrame;
+    PVOID CallbackStack;
+    PVOID ExceptionList;
+    KPROCESSOR_MODE PreviousMode;
+    BOOLEAN KernelFpuActive;
+    USHORT Reserved0;
+    ULONG Reserved1;
+    KSH4_FPU_STATE KernelFpu;       /* FPU registers of the kernel caller */
+} KSH4_CALLOUT_FRAME, *PKSH4_CALLOUT_FRAME;
+
+C_ASSERT(FIELD_OFFSET(KSH4_CALLOUT_FRAME, Pr) == 0x24);
+C_ASSERT(FIELD_OFFSET(KSH4_CALLOUT_FRAME, KernelFpu) == 0x48);
+C_ASSERT(sizeof(KSH4_CALLOUT_FRAME) == 0xD0);
+
+/* Room KiSh4CallUserMode leaves below the frame for the callback's FPU save
+   area and trap frame, which its C code must not overlap */
+C_ASSERT(sizeof(KSH4_FPU_STATE) + sizeof(KTRAP_FRAME) + 8 <= 0x108);
+
+typedef struct _KSH4_CALLBACK_INFO
+{
+    ULONG RoutineIndex;
+    PVOID Argument;                 /* The copy on the user stack */
+    ULONG ArgumentLength;
+    ULONG_PTR UserStack;
+    PVOID *Result;
+    PULONG ResultLength;
+} KSH4_CALLBACK_INFO, *PKSH4_CALLBACK_INFO;
+
+NTSTATUS NTAPI KiSh4CallUserMode(_In_ PKSH4_CALLBACK_INFO Info);
+DECLSPEC_NORETURN VOID NTAPI KiSh4CallbackResume(_In_ PKSH4_CALLOUT_FRAME Frame, _In_ NTSTATUS Status);
+
 /* KTHREAD.NpxState: kernel code of the thread (win32k) owns the FPU
    registers. Cleared when the thread returns to user mode. */
 #define KI_SH4_KERNEL_FPU_ACTIVE    1
@@ -113,6 +168,17 @@ KiSh4EarlyPrint(
 
 /* trap.S */
 extern ULONG KiSh4VectorBase[];
+
+DECLSPEC_NORETURN
+VOID
+KiSh4ExitTrapFrame(
+    _In_ PKTRAP_FRAME TrapFrame);
+
+/* exp.c */
+VOID
+NTAPI
+KiSh4FlushFpuState(
+    _In_ PKTHREAD Thread);
 
 /* trapc.c */
 typedef struct _KI_SH4_FAULT_RECORD

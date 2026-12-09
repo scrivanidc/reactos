@@ -8,8 +8,10 @@
  * with (NtContinue), R4 = NormalContext, R5 = SystemArgument1,
  * R6 = SystemArgument2, R7 = NormalRoutine.
  *
- * User-mode callbacks (KeUserModeCallback, used by win32k only) come with
- * the GUI subsystem.
+ * User-mode callbacks (KeUserModeCallback, used by win32k): see
+ * KSH4_CALLOUT_FRAME in ki_sh4.h. The callback enters ntdll's
+ * KiUserCallbackDispatcher with R4 = routine index, R5 = argument (copied
+ * to the user stack), R6 = argument length, R15 = below the argument.
  */
 
 #include <ntoskrnl.h>
@@ -120,6 +122,9 @@ KeRaiseUserException(IN NTSTATUS ExceptionCode)
     return (NTSTATUS)OldPc;
 }
 
+/* Room a callback needs on the kernel stack: its own system calls run there */
+#define KI_SH4_CALLBACK_STACK_RESERVE   (8 * 1024)
+
 NTSTATUS
 NTAPI
 KeUserModeCallback(IN ULONG RoutineIndex,
@@ -128,18 +133,105 @@ KeUserModeCallback(IN ULONG RoutineIndex,
                    OUT PVOID *Result,
                    OUT PULONG ResultLength)
 {
-    UNREFERENCED_PARAMETER(RoutineIndex);
-    UNREFERENCED_PARAMETER(Argument);
-    UNREFERENCED_PARAMETER(ArgumentLength);
+    PKTHREAD Thread = KeGetCurrentThread();
+    PKTRAP_FRAME TrapFrame = Thread->TrapFrame;
+    KSH4_CALLBACK_INFO Info;
+    ULONG_PTR UserStack;
 
-    /* Not available before the GUI subsystem is ported. When implemented:
-       a callback leaves kernel code that may own the FPU (NpxState, see
-       exp.c) for user mode; save that state on this stack and reload it
-       (KiSh4ReleaseFpuOwner first) when the callback returns. */
-    DPRINT1("KeUserModeCallback(%lu) is not supported on SH-4 yet\n", RoutineIndex);
+    ASSERT(KeGetPreviousMode() == UserMode);
+    ASSERT(TrapFrame && KiUserTrap(TrapFrame));
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
     *Result = NULL;
     *ResultLength = 0;
-    return STATUS_NOT_IMPLEMENTED;
+
+    /* The callback's system calls use what is left of this stack */
+    if (((ULONG_PTR)&Info - (ULONG_PTR)Thread->StackLimit) < KI_SH4_CALLBACK_STACK_RESERVE)
+    {
+        DPRINT1("KeUserModeCallback: kernel stack exhausted\n");
+        return STATUS_STACK_OVERFLOW;
+    }
+
+    /* Copy the argument to the user stack, below the interrupted code */
+    UserStack = (TrapFrame->R15 - ALIGN_UP_BY(ArgumentLength, 8)) & ~(ULONG_PTR)7;
+    _SEH2_TRY
+    {
+        ProbeForWrite((PVOID)UserStack, ArgumentLength + 8, sizeof(ULONG));
+        RtlCopyMemory((PVOID)UserStack, Argument, ArgumentLength);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+
+    Info.RoutineIndex = RoutineIndex;
+    Info.Argument = (PVOID)UserStack;
+    Info.ArgumentLength = ArgumentLength;
+    Info.UserStack = UserStack;
+    Info.Result = Result;
+    Info.ResultLength = ResultLength;
+    return KiSh4CallUserMode(&Info);
+}
+
+/*
+ * Called by KiSh4CallUserMode with its callout frame: move the thread's
+ * initial stack (FPU save area, trap frame) below the frame and leave for
+ * KiUserCallbackDispatcher in user mode.
+ */
+DECLSPEC_NORETURN
+VOID
+NTAPI
+KiSh4EnterCallback(
+    _In_ PKSH4_CALLBACK_INFO Info,
+    _In_ PKSH4_CALLOUT_FRAME Frame)
+{
+    PKTHREAD Thread = KeGetCurrentThread();
+    PKIPCR Pcr = (PKIPCR)KeGetPcr();
+    PKTRAP_FRAME OldTrapFrame = Thread->TrapFrame;
+    PKTRAP_FRAME NewTrapFrame;
+    PKSH4_FPU_STATE OldFpuState = KeGetFpuState(Thread);
+
+    Frame->OutputBuffer = Info->Result;
+    Frame->OutputLength = Info->ResultLength;
+    Frame->InitialStack = (ULONG_PTR)Thread->InitialStack;
+    Frame->TrapFrame = OldTrapFrame;
+    Frame->CallbackStack = Thread->CallbackStack;
+    Frame->ExceptionList = Pcr->NtTib.ExceptionList;
+    Frame->PreviousMode = Thread->PreviousMode;
+
+    _disable();
+
+    /* Kernel code that owned the FPU keeps its registers in the frame */
+    Frame->KernelFpuActive = (Thread->NpxState == KI_SH4_KERNEL_FPU_ACTIVE);
+    if (Frame->KernelFpuActive)
+    {
+        KiSh4SaveFpuState(&Frame->KernelFpu);
+        Thread->NpxState = 0;
+    }
+
+    /* The user-mode FPU save area moves with the initial stack */
+    KiSh4FlushFpuState(Thread);
+    Thread->InitialStack = (PVOID)((ULONG_PTR)Frame & ~(ULONG_PTR)7);
+    RtlCopyMemory(KeGetFpuState(Thread), OldFpuState, sizeof(KSH4_FPU_STATE));
+
+    /* The callback's user context: the interrupted one, entering the
+       dispatcher with its arguments */
+    NewTrapFrame = KeGetTrapFrame(Thread);
+    RtlCopyMemory(NewTrapFrame, OldTrapFrame, sizeof(KTRAP_FRAME));
+    NewTrapFrame->R4 = Info->RoutineIndex;
+    NewTrapFrame->R5 = (ULONG)(ULONG_PTR)Info->Argument;
+    NewTrapFrame->R6 = Info->ArgumentLength;
+    NewTrapFrame->R15 = Info->UserStack;
+    NewTrapFrame->Spc = (ULONG)(ULONG_PTR)KeUserCallbackDispatcher;
+    if (KeGetCurrentPrcb()->FpuThread != Thread)
+        NewTrapFrame->Ssr |= SH4_SR_FD;
+
+    Thread->TrapFrame = NewTrapFrame;
+    Thread->CallbackStack = Frame;
+    Pcr->InitialKernelStack = (ULONG)(ULONG_PTR)KeGetFpuState(Thread);
+
+    KiSh4ExitTrapFrame(NewTrapFrame);
 }
 
 NTSTATUS
@@ -151,6 +243,7 @@ KiCallUserMode(
     UNREFERENCED_PARAMETER(OutputBuffer);
     UNREFERENCED_PARAMETER(OutputLength);
 
+    /* KeUserModeCallback uses KiSh4CallUserMode */
     return STATUS_NOT_IMPLEMENTED;
 }
 
@@ -161,12 +254,44 @@ NtCallbackReturn(
     _In_ ULONG ResultLength,
     _In_ NTSTATUS CallbackStatus)
 {
-    UNREFERENCED_PARAMETER(Result);
-    UNREFERENCED_PARAMETER(ResultLength);
-    UNREFERENCED_PARAMETER(CallbackStatus);
+    PKTHREAD Thread = KeGetCurrentThread();
+    PKIPCR Pcr = (PKIPCR)KeGetPcr();
+    PKSH4_CALLOUT_FRAME Frame = Thread->CallbackStack;
+    PKSH4_FPU_STATE CallbackFpuState;
 
-    /* No callback can be active (KeUserModeCallback fails) */
-    return STATUS_NO_CALLBACK_ACTIVE;
+    if (!Frame)
+        return STATUS_NO_CALLBACK_ACTIVE;
+
+    /* The result stays in user memory, as on the other architectures */
+    *Frame->OutputBuffer = Result;
+    *Frame->OutputLength = ResultLength;
+
+    _disable();
+
+    /* The user-mode FPU state goes back to the original save area */
+    KiSh4FlushFpuState(Thread);
+    CallbackFpuState = KeGetFpuState(Thread);
+    Thread->InitialStack = (PVOID)Frame->InitialStack;
+    RtlCopyMemory(KeGetFpuState(Thread), CallbackFpuState, sizeof(KSH4_FPU_STATE));
+    if (KeGetCurrentPrcb()->FpuThread != Thread)
+        Frame->TrapFrame->Ssr |= SH4_SR_FD;
+
+    /* The thread state of the caller of KeUserModeCallback */
+    Thread->TrapFrame = Frame->TrapFrame;
+    Thread->CallbackStack = Frame->CallbackStack;
+    Thread->PreviousMode = Frame->PreviousMode;
+    Pcr->NtTib.ExceptionList = Frame->ExceptionList;
+    Pcr->InitialKernelStack = (ULONG)(ULONG_PTR)KeGetFpuState(Thread);
+
+    if (Frame->KernelFpuActive)
+    {
+        KiSh4ReleaseFpuOwner();
+        KiSh4LoadFpuState(&Frame->KernelFpu);
+        Thread->NpxState = KI_SH4_KERNEL_FPU_ACTIVE;
+    }
+
+    _enable();
+    KiSh4CallbackResume(Frame, CallbackStatus);
 }
 
 /* EOF */

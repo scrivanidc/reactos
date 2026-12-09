@@ -119,6 +119,39 @@ function(sh4_pe_assemble OBJECT SOURCE)
 endfunction()
 
 #
+# sh4_sources_from(<variable> <CMakeLists.txt> [EXCLUDE <files...>])
+# The C files of every "list(APPEND SOURCE ...)" of a ReactOS CMakeLists.txt,
+# as full paths (relative to its directory), minus the excluded ones (the
+# architecture-specific files of other architectures).
+#
+function(sh4_sources_from VARIABLE CMAKEFILE)
+    cmake_parse_arguments(S "" "" "EXCLUDE" ${ARGN})
+    get_filename_component(_dir ${CMAKEFILE} DIRECTORY)
+    file(READ ${CMAKEFILE} _content)
+    string(REGEX MATCHALL "list\\(APPEND SOURCE[^)]*\\)" _lists "${_content}")
+    set(_files)
+    foreach(_list ${_lists})
+        string(REGEX REPLACE "^list\\(APPEND SOURCE" "" _list "${_list}")
+        string(REGEX REPLACE "\\)$" "" _list "${_list}")
+        string(REGEX REPLACE "[ \t\r\n]+" ";" _list "${_list}")
+        foreach(_file ${_list})
+            if(_file MATCHES "\\.c$" AND NOT _file MATCHES "^\\$")
+                list(FIND S_EXCLUDE ${_file} _excluded)
+                if(_excluded EQUAL -1)
+                    if(IS_ABSOLUTE ${_file})
+                        list(APPEND _files ${_file})
+                    else()
+                        list(APPEND _files ${_dir}/${_file})
+                    endif()
+                endif()
+            endif()
+        endforeach()
+    endforeach()
+    list(REMOVE_DUPLICATES _files)
+    set(${VARIABLE} ${_files} PARENT_SCOPE)
+endfunction()
+
+#
 # sh4_pe_declare_import(<name> <file name> <spec file>)
 # The import .def of a module from its .spec, ahead of the module itself:
 # for modules that import from each other (win32k and ftfd).
@@ -241,6 +274,10 @@ function(sh4_pe_module NAME)
     if(M_IMPORTS)
         set(_import_options)
         set(_import_depends)
+        if(M_SPEC)
+            list(APPEND _import_options --exports ${_def})
+            list(APPEND _import_depends ${_def})
+        endif()
         foreach(_import ${M_IMPORTS})
             get_property(_import_def GLOBAL PROPERTY SH4_IMPLIB_DEF_${_import})
             if(NOT _import_def)

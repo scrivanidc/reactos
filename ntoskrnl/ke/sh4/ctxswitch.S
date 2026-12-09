@@ -117,7 +117,72 @@ _KeSwitchKernelStack:
     rts
     nop
 
+/*
+ * NTSTATUS KiSh4CallUserMode(PKSH4_CALLBACK_INFO Info)
+ * Saves the preserved registers in a callout frame (KSH4_CALLOUT_FRAME,
+ * ki_sh4.h) and enters KiSh4EnterCallback(Info, Frame), which leaves for
+ * user mode. Returns the callback status when NtCallbackReturn resumes the
+ * frame through KiSh4CallbackResume.
+ */
+    .global _KiSh4CallUserMode
+_KiSh4CallUserMode:
+    mov.l   CalloutFrameSize, r0
+    sub     r0, r15
+    mov.l   r8, @(0x00, r15)
+    mov.l   r9, @(0x04, r15)
+    mov.l   r10, @(0x08, r15)
+    mov.l   r11, @(0x0C, r15)
+    mov.l   r12, @(0x10, r15)
+    mov.l   r13, @(0x14, r15)
+    mov.l   r14, @(0x18, r15)
+    sts     mach, r0
+    mov.l   r0, @(0x1C, r15)
+    sts     macl, r0
+    mov.l   r0, @(0x20, r15)
+    sts     pr, r0
+    mov.l   r0, @(0x24, r15)
+
+    /* The C code runs below the room for the callback's FPU save area and
+       trap frame, right under the frame */
+    mov     r15, r5
+    mov.l   CalloutReserve, r0
+    sub     r0, r15
+    mov.l   EnterCallback, r0
+    jmp     @r0
+    nop
+
+/*
+ * VOID KiSh4CallbackResume(PKSH4_CALLOUT_FRAME Frame, NTSTATUS Status)
+ * Returns from KiSh4CallUserMode with Status, on the stack of the frame.
+ */
+    .global _KiSh4CallbackResume
+_KiSh4CallbackResume:
+    mov     r4, r15
+    mov.l   @(0x00, r15), r8
+    mov.l   @(0x04, r15), r9
+    mov.l   @(0x08, r15), r10
+    mov.l   @(0x0C, r15), r11
+    mov.l   @(0x10, r15), r12
+    mov.l   @(0x14, r15), r13
+    mov.l   @(0x18, r15), r14
+    mov.l   @(0x1C, r15), r0
+    lds     r0, mach
+    mov.l   @(0x20, r15), r0
+    lds     r0, macl
+    mov.l   @(0x24, r15), r0
+    lds     r0, pr
+    mov.l   CalloutFrameSize, r1
+    add     r1, r15
+    rts
+    mov     r5, r0
+
     .align  2
+CalloutFrameSize:
+    .long   0xD0
+CalloutReserve:
+    .long   0x108
+EnterCallback:
+    .long   _KiSh4EnterCallback
 SwitchKernelStack:
     .long   _KiSwitchKernelStack
 SwapContextEntry:

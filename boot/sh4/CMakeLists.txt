@@ -139,7 +139,9 @@ add_subdirectory(dcwin32)
 
 # GUI (phase 6): win32k.sys
 add_subdirectory(win32k)
-set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 win32k ftfd)
+add_subdirectory(gui)
+set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 win32k ftfd
+    advapi32 gdi32 user32)
 set(DC_SDCARD_DRIVERS null)
 
 # NLS tables: ANSI (1252) and OEM (437) code pages, and the case table

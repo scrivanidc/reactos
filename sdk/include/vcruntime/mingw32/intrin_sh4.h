@@ -117,6 +117,12 @@ __INTRIN_INLINE void __debugbreak(void)
     __asm__ __volatile__("trapa #" __SH4_STRINGIFY(__SH4_TRAPA_BREAKPOINT) : : : "memory");
 }
 
+/* x86 int 2Ch (assertion failure): a breakpoint here */
+__INTRIN_INLINE void __int2c(void)
+{
+    __debugbreak();
+}
+
 __INTRIN_INLINE void __break(unsigned int value)
 {
     (void)value;
