@@ -17,6 +17,12 @@ execute_process(
     OUTPUT_VARIABLE SH4_USER_LIBGCC
     OUTPUT_STRIP_TRAILING_WHITESPACE)
 
+# libgcc of the kernel-mode ABI (drivers)
+execute_process(
+    COMMAND ${CMAKE_C_COMPILER} -ml -m4-single-only -print-libgcc-file-name
+    OUTPUT_VARIABLE SH4_KERNEL_LIBGCC_PE
+    OUTPUT_STRIP_TRAILING_WHITESPACE)
+
 #
 # sh4_user_mode_clone(<new target> <existing target> [<sources...>])
 # An OBJECT library with the sources, include directories, definitions and
@@ -119,6 +125,10 @@ endfunction()
 #     ENTRY <symbol|0>              entry point, as an ELF symbol (_DllMain)
 #     SUBSYSTEM <native|console|windows>
 #     [DLL]                         build a DLL
+#     [KERNEL]                      kernel-mode image (driver): its OBJECTS
+#                                   are built with the kernel ABI (no
+#                                   SH4_USER_MODE) and it links the kernel
+#                                   libgcc; it imports from ntoskrnl and hal
 #     [SPEC <spec file>]            exports (and -stub entries) of a DLL
 #     OBJECTS <targets...>          OBJECT libraries linked whole
 #     [LIBRARIES <targets...>]      OBJECT libraries linked as an archive
@@ -132,11 +142,12 @@ endfunction()
 # Links a user-mode PE image (target <name>_pe). A DLL with a SPEC gets
 # its export directory and an import .def for the modules importing from
 # it (target <name>_implib_def). Each DLL in IMPORTS must be defined
-# before. Sets the global properties SH4_PE_<name> (the stripped image)
-# and SH4_IMPLIB_DEF_<name>.
+# before. Sets the global properties SH4_PE_<name> (the stripped image),
+# SH4_IMPLIB_DEF_<name> and SH4_IMPORT_FILE_<name> (the file name importers
+# refer to; boot/sh4/ntos sets it for ntoskrnl.exe and hal.dll).
 #
 function(sh4_pe_module NAME)
-    cmake_parse_arguments(M "DLL" "FILE;BASE;ENTRY;SUBSYSTEM;SPEC"
+    cmake_parse_arguments(M "DLL;KERNEL" "FILE;BASE;ENTRY;SUBSYSTEM;SPEC"
                           "OBJECTS;LIBRARIES;IMPORTS;RESOURCES;RC_DEPENDS" ${ARGN})
     set(_bin ${CMAKE_CURRENT_BINARY_DIR}/${NAME})
     file(MAKE_DIRECTORY ${_bin})
@@ -163,6 +174,7 @@ function(sh4_pe_module NAME)
             DEPENDS ${M_SPEC} native-spec2def)
         add_custom_target(${NAME}_implib_def DEPENDS ${_implib_def})
         set_property(GLOBAL PROPERTY SH4_IMPLIB_DEF_${NAME} ${_implib_def})
+        set_property(GLOBAL PROPERTY SH4_IMPORT_FILE_${NAME} ${M_FILE})
 
         set(_edata ${_bin}/edata.S)
         add_custom_command(
@@ -206,7 +218,11 @@ function(sh4_pe_module NAME)
             if(NOT _import_def)
                 message(FATAL_ERROR "${NAME}: ${_import} has no import .def (define it first)")
             endif()
-            list(APPEND _import_options --dll ${_import}.dll --def ${_import_def})
+            get_property(_import_file GLOBAL PROPERTY SH4_IMPORT_FILE_${_import})
+            if(NOT _import_file)
+                set(_import_file ${_import}.dll)
+            endif()
+            list(APPEND _import_options --dll ${_import_file} --def ${_import_def})
             list(APPEND _import_depends ${_import}_implib_def ${_import_def})
         endforeach()
         set(_idata ${_bin}/imports.S)
@@ -262,6 +278,11 @@ function(sh4_pe_module NAME)
         set(_dll_option --dll)
     endif()
 
+    set(_libgcc ${SH4_USER_LIBGCC})
+    if(M_KERNEL)
+        set(_libgcc ${SH4_KERNEL_LIBGCC_PE})
+    endif()
+
     set(_pe ${_bin}/${M_FILE})
     set(_stripped ${_bin}/stripped/${M_FILE})
     add_custom_command(
@@ -279,7 +300,7 @@ function(sh4_pe_module NAME)
             ${_first_inputs}
             -b elf32-shl
             ${_objects}
-            --start-group ${_archive} ${SH4_USER_LIBGCC} --end-group
+            --start-group ${_archive} ${_libgcc} --end-group
         COMMAND ${CMAKE_COMMAND} -E make_directory ${_bin}/stripped
         COMMAND ${SH4_PE_OBJCOPY} --strip-debug --remove-section=.comment
             ${_pe} ${_stripped}

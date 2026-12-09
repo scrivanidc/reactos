@@ -72,6 +72,24 @@ add_custom_command(
     VERBATIM)
 add_library(sh4_kernel_exports OBJECT ${KERNEL_EDATA})
 
+# Import .defs for drivers loaded from disk (boot/sh4/pe/sh4pe.cmake): hal.dll
+# is the same image, listed twice in the loaded module list
+foreach(_module ntoskrnl:ntoskrnl.exe:ntoskrnl/ntoskrnl.spec hal:hal.dll:hal/hal.spec)
+    string(REPLACE ":" ";" _module ${_module})
+    list(GET _module 0 _name)
+    list(GET _module 1 _file)
+    list(GET _module 2 _spec)
+    set(_implib_def ${CMAKE_CURRENT_BINARY_DIR}/${_name}_implib.def)
+    add_custom_command(
+        OUTPUT ${_implib_def}
+        COMMAND native-spec2def -a=sh4 -n=${_file} --implib -d=${_implib_def}
+                ${REACTOS_SOURCE_DIR}/${_spec}
+        DEPENDS ${REACTOS_SOURCE_DIR}/${_spec} native-spec2def)
+    add_custom_target(${_name}_implib_def DEPENDS ${_implib_def})
+    set_property(GLOBAL PROPERTY SH4_IMPLIB_DEF_${_name} ${_implib_def})
+    set_property(GLOBAL PROPERTY SH4_IMPORT_FILE_${_name} ${_file})
+endforeach()
+
 # libgcc of the kernel-mode ABI
 execute_process(
     COMMAND ${CMAKE_C_COMPILER} -ml -m4-single-only -print-libgcc-file-name

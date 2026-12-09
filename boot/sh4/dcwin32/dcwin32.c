@@ -130,6 +130,21 @@ DcTestFiles(VOID)
         CloseHandle(File);
     }
 
+    /* \Device\Null, created by null.sys (loaded from the card) */
+    File = CreateFileA("NUL", GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+    {
+        DcPrint("dcwin32: cannot open NUL, error %lu\r\n", GetLastError());
+    }
+    else
+    {
+        if (WriteFile(File, "Dreamcast", 9, &Read, NULL))
+            DcPrint("dcwin32: NUL (null.sys) took %lu bytes\r\n", Read);
+        else
+            DcPrint("dcwin32: WriteFile to NUL failed, error %lu\r\n", GetLastError());
+        CloseHandle(File);
+    }
+
     Find = FindFirstFileA("C:\\ReactOS\\System32\\*.*", &FindData);
     if (Find == INVALID_HANDLE_VALUE)
     {

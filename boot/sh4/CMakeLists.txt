@@ -120,6 +120,9 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
 # NTOSKRNL_PE_STRIPPED)
 add_subdirectory(ntos)
 
+# Drivers loaded from the SD card
+add_subdirectory(drivers)
+
 # User mode: ntdll.dll, smss.exe and the dchello.exe test program (set
 # NTDLL_PE_STRIPPED, NTDLL_IMPLIB_DEF, SMSS_PE_STRIPPED and DCHELLO_PE_STRIPPED)
 add_subdirectory(ntdll)
@@ -134,6 +137,7 @@ add_subdirectory(csr)
 add_subdirectory(kernel32)
 add_subdirectory(dcwin32)
 set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32)
+set(DC_SDCARD_DRIVERS null)
 
 # NLS tables: ANSI (1252) and OEM (437) code pages, and the case table
 set(DC_NLS_DIR ${CMAKE_CURRENT_BINARY_DIR}/nls)
@@ -247,8 +251,15 @@ foreach(MODULE ${DC_SDCARD_MODULES})
          COMMAND ${CMAKE_COMMAND} -E copy ${MODULE_PE} ${DC_SDCARD_SYSTEM32}/)
     list(APPEND DC_SDCARD_MODULE_TARGETS ${MODULE}_pe)
 endforeach()
+foreach(MODULE ${DC_SDCARD_DRIVERS})
+    get_property(MODULE_PE GLOBAL PROPERTY SH4_PE_${MODULE})
+    list(APPEND DC_SDCARD_MODULE_COMMANDS
+         COMMAND ${CMAKE_COMMAND} -E copy ${MODULE_PE} ${DC_SDCARD_SYSTEM32}/drivers/)
+    list(APPEND DC_SDCARD_MODULE_TARGETS ${MODULE}_pe)
+endforeach()
 add_custom_target(sdcard
     COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_SDCARD_SYSTEM32}/Config
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_SDCARD_SYSTEM32}/drivers
     COMMAND ${CMAKE_COMMAND} -E copy ${NTDLL_PE_STRIPPED} ${DC_SDCARD_SYSTEM32}/ntdll.dll
     COMMAND ${CMAKE_COMMAND} -E copy ${SMSS_PE_STRIPPED} ${DC_SDCARD_SYSTEM32}/smss.exe
     COMMAND ${CMAKE_COMMAND} -E copy ${DCHELLO_PE_STRIPPED} ${DC_SDCARD_SYSTEM32}/dchello.exe

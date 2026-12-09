@@ -171,9 +171,9 @@
 @ fastcall ExfReleasePushLockShared(ptr)
 @ fastcall ExfTryToWakePushLock(ptr)
 @ fastcall ExfUnblockPushLock(ptr ptr)
-@ stdcall -arch=x86_64,arm ExpInterlockedFlushSList(ptr) RtlInterlockedFlushSList
-@ stdcall -arch=x86_64,arm ExpInterlockedPopEntrySList(ptr ptr) RtlInterlockedPopEntrySList
-@ stdcall -arch=x86_64,arm ExpInterlockedPushEntrySList(ptr ptr) RtlInterlockedPushEntrySList
+@ stdcall -arch=x86_64,arm,sh4 ExpInterlockedFlushSList(ptr) RtlInterlockedFlushSList
+@ stdcall -arch=x86_64,arm,sh4 ExpInterlockedPopEntrySList(ptr ptr) RtlInterlockedPopEntrySList
+@ stdcall -arch=x86_64,arm,sh4 ExpInterlockedPushEntrySList(ptr ptr) RtlInterlockedPushEntrySList
 @ fastcall -arch=i386 Exfi386InterlockedDecrementLong(ptr)
 @ fastcall -arch=i386 Exfi386InterlockedExchangeUlong(ptr long)
 @ fastcall -arch=i386 Exfi386InterlockedIncrementLong(ptr)
@@ -319,15 +319,15 @@
 @ stdcall InbvSetTextColor(long)
 @ stdcall InbvSolidColorFill(long long long long long)
 @ extern InitSafeBootMode
-@ fastcall -arch=i386,arm InterlockedCompareExchange(ptr long long)
-@ fastcall -arch=i386,arm InterlockedDecrement(ptr)
-@ fastcall -arch=i386,arm InterlockedExchange(ptr long)
-@ fastcall -arch=i386,arm InterlockedExchangeAdd(ptr long)
-@ fastcall -arch=i386,arm InterlockedIncrement(ptr)
+@ fastcall -arch=i386,arm,sh4 InterlockedCompareExchange(ptr long long)
+@ fastcall -arch=i386,arm,sh4 InterlockedDecrement(ptr)
+@ fastcall -arch=i386,arm,sh4 InterlockedExchange(ptr long)
+@ fastcall -arch=i386,arm,sh4 InterlockedExchangeAdd(ptr long)
+@ fastcall -arch=i386,arm,sh4 InterlockedIncrement(ptr)
 @ fastcall -arch=i386 InterlockedPopEntrySList(ptr)
 @ fastcall -arch=i386 InterlockedPushEntrySList(ptr ptr)
-@ stdcall -arch=arm InterlockedPopEntrySList(ptr) RtlInterlockedPopEntrySList
-@ stdcall -arch=arm InterlockedPushEntrySList(ptr ptr) RtlInterlockedPushEntrySList
+@ stdcall -arch=arm,sh4 InterlockedPopEntrySList(ptr) RtlInterlockedPopEntrySList
+@ stdcall -arch=arm,sh4 InterlockedPushEntrySList(ptr ptr) RtlInterlockedPushEntrySList
 @ stdcall -arch=x86_64 InitializeSListHead(ptr) RtlInitializeSListHead
 @ stdcall IoAcquireCancelSpinLock(ptr)
 @ stdcall IoAcquireRemoveLockEx(ptr ptr str long long)
@@ -590,7 +590,7 @@
 @ stdcall KeFindConfigurationEntry(ptr long long ptr)
 @ stdcall KeFindConfigurationNextEntry(ptr long long ptr ptr)
 @ stdcall KeFlushEntireTb(long long)
-@ stdcall -arch=arm KeFlushIoBuffers(ptr long long)
+@ stdcall -arch=arm,sh4 KeFlushIoBuffers(ptr long long)
 @ stdcall KeFlushQueuedDpcs()
 @ stdcall KeGenericCallDpc(ptr ptr)
 @ stdcall KeGetCurrentThread()
@@ -617,7 +617,7 @@
 @ stdcall KeInitializeMutex(ptr long)
 @ stdcall KeInitializeQueue(ptr long)
 @ stdcall KeInitializeSemaphore(ptr long long)
-@ stdcall -arch=i386,arm KeInitializeSpinLock(ptr) _KeInitializeSpinLock
+@ stdcall -arch=i386,arm,sh4 KeInitializeSpinLock(ptr) _KeInitializeSpinLock
 @ stdcall KeInitializeThreadedDpc(ptr ptr ptr)
 @ stdcall KeInitializeTimer(ptr)
 @ stdcall KeInitializeTimerEx(ptr long)
@@ -630,7 +630,7 @@
 @ stdcall KeInvalidateAllCaches()
 @ stdcall KeIpiGenericCall(ptr ptr)
 @ stdcall KeIsAttachedProcess()
-@ stdcall -arch=i386,arm KeIsExecutingDpc()
+@ stdcall -arch=i386,arm,sh4 KeIsExecutingDpc()
 @ stdcall KeIsWaitListEmpty(ptr)
 ;@ cdecl -arch=x86_64 KeLastBranchMSR()
 @ stdcall KeLeaveCriticalRegion() _KeLeaveCriticalRegion
@@ -638,17 +638,17 @@
 @ extern KeLoaderBlock
 @ cdecl -arch=x86_64 -private KeLowerIrql(long) KxLowerIrql
 @ extern KeNumberProcessors
-@ stdcall -arch=i386,arm KeProfileInterrupt(ptr)
+@ stdcall -arch=i386,arm,sh4 KeProfileInterrupt(ptr)
 @ stdcall KeProfileInterruptWithSource(ptr long)
 @ stdcall KePulseEvent(ptr long long)
 @ stdcall KeQueryActiveProcessors()
-@ stdcall -arch=i386,arm KeQueryInterruptTime()
+@ stdcall -arch=i386,arm,sh4 KeQueryInterruptTime()
 ;@ cdecl -arch=x86_64 KeQueryMultiThreadProcessorSet
 ;@ cdecl -arch=x86_64 KeQueryPrcbAddress
 @ stdcall KeQueryPriorityThread(ptr)
 @ stdcall KeQueryRuntimeThread(ptr ptr)
-@ stdcall -arch=i386,arm KeQuerySystemTime(ptr)
-@ stdcall -arch=i386,arm KeQueryTickCount(ptr)
+@ stdcall -arch=i386,arm,sh4 KeQuerySystemTime(ptr)
+@ stdcall -arch=i386,arm,sh4 KeQueryTickCount(ptr)
 @ stdcall KeQueryTimeIncrement()
 @ cdecl -arch=x86_64 -private KeRaiseIrqlToDpcLevel() KxRaiseIrqlToDpcLevel
 @ stdcall KeRaiseUserException(long)
@@ -711,7 +711,7 @@
 @ stdcall KeSynchronizeExecution(ptr ptr ptr)
 @ stdcall KeTerminateThread(long)
 @ fastcall KeTestSpinLock(ptr)
-@ extern -arch=i386,arm KeTickCount
+@ extern -arch=i386,arm,sh4 KeTickCount
 @ fastcall KeTryToAcquireGuardedMutex(ptr)
 @ cdecl -arch=x86_64 KeTryToAcquireQueuedSpinLock(long long)
 @ cdecl -arch=x86_64 KeTryToAcquireQueuedSpinLockRaiseToSynch(long long)
@@ -723,22 +723,22 @@
 @ stdcall KeWaitForMultipleObjects(long ptr long long long long ptr ptr)
 @ stdcall KeWaitForMutexObject(ptr long long long ptr) KeWaitForSingleObject
 @ stdcall KeWaitForSingleObject(ptr long long long ptr)
-@ fastcall -arch=i386,arm KefAcquireSpinLockAtDpcLevel(ptr)
-@ fastcall -arch=i386,arm KefReleaseSpinLockFromDpcLevel(ptr)
+@ fastcall -arch=i386,arm,sh4 KefAcquireSpinLockAtDpcLevel(ptr)
+@ fastcall -arch=i386,arm,sh4 KefReleaseSpinLockFromDpcLevel(ptr)
 @ stdcall -arch=i386 Kei386EoiHelper()
 @ cdecl -arch=x86_64 -private KfRaiseIrql(long) KxRaiseIrql
 @ fastcall -arch=i386 KiEoiHelper(ptr) #ReactOS-Specific
-@ fastcall -arch=i386,arm KiAcquireSpinLock(ptr)
+@ fastcall -arch=i386,arm,sh4 KiAcquireSpinLock(ptr)
 @ extern KiBugCheckData
 @ stdcall KiCheckForKernelApcDelivery()
 @ fastcall -arch=i386 KiCheckForSListAddress(ptr)
 @ stdcall -arch=i386 KiCoprocessorError()
 ;@ cdecl -arch=x86_64 KiCpuId()
-@ stdcall -arch=i386,arm KiDeliverApc(long ptr ptr)
+@ stdcall -arch=i386,arm,sh4 KiDeliverApc(long ptr ptr)
 @ stdcall -arch=i386 KiDispatchInterrupt()
-@ extern -arch=i386,arm KiEnableTimerWatchdog
-@ stdcall -arch=i386,arm KiIpiServiceRoutine(ptr ptr)
-@ fastcall -arch=i386,arm KiReleaseSpinLock(ptr)
+@ extern -arch=i386,arm,sh4 KiEnableTimerWatchdog
+@ stdcall -arch=i386,arm,sh4 KiIpiServiceRoutine(ptr ptr)
+@ fastcall -arch=i386,arm,sh4 KiReleaseSpinLock(ptr)
 @ cdecl -arch=i386,arm KiUnexpectedInterrupt()
 @ stdcall -arch=i386 Kii386SpinOnSpinLock(ptr long)
 @ stdcall LdrAccessResource(ptr ptr ptr ptr)
@@ -1128,9 +1128,9 @@
 @ stdcall RtlDestroyHeap(ptr)
 @ stdcall RtlDowncaseUnicodeString(ptr ptr long)
 @ stdcall RtlEmptyAtomTable(ptr long)
-@ stdcall -arch=win32 RtlEnlargedIntegerMultiply(long long)
-@ stdcall -arch=win32 RtlEnlargedUnsignedDivide(long long long ptr)
-@ stdcall -arch=win32 RtlEnlargedUnsignedMultiply(long long)
+@ stdcall -arch=win32,sh4 RtlEnlargedIntegerMultiply(long long)
+@ stdcall -arch=win32,sh4 RtlEnlargedUnsignedDivide(long long long ptr)
+@ stdcall -arch=win32,sh4 RtlEnlargedUnsignedMultiply(long long)
 @ stdcall RtlEnumerateGenericTable(ptr long)
 @ stdcall RtlEnumerateGenericTableAvl(ptr long)
 @ stdcall RtlEnumerateGenericTableLikeADirectory(ptr ptr ptr long ptr ptr ptr)
@@ -1140,11 +1140,11 @@
 @ stdcall RtlEqualSid(ptr ptr)
 @ stdcall RtlEqualString(ptr ptr long)
 @ stdcall RtlEqualUnicodeString(ptr ptr long)
-@ stdcall -arch=win32 RtlExtendedIntegerMultiply(long long long)
-@ stdcall -arch=win32 RtlExtendedLargeIntegerDivide(long long long ptr)
-@ stdcall -arch=win32 RtlExtendedMagicDivide(long long long long long)
+@ stdcall -arch=win32,sh4 RtlExtendedIntegerMultiply(long long long)
+@ stdcall -arch=win32,sh4 RtlExtendedLargeIntegerDivide(long long long ptr)
+@ stdcall -arch=win32,sh4 RtlExtendedMagicDivide(long long long long long)
 @ stdcall RtlFillMemory(ptr long long)
-@ stdcall -arch=i386,arm RtlFillMemoryUlong(ptr long long)
+@ stdcall -arch=i386,arm,sh4 RtlFillMemoryUlong(ptr long long)
 @ stdcall RtlFindClearBits(ptr long long)
 @ stdcall RtlFindClearBitsAndSet(ptr long long)
 @ stdcall RtlFindClearRuns(ptr ptr long long)
@@ -1232,13 +1232,13 @@
 @ stdcall RtlIsNameLegalDOS8Dot3(ptr ptr ptr)
 @ stdcall RtlIsRangeAvailable(ptr long long long long long long ptr ptr ptr)
 @ stdcall RtlIsValidOemCharacter(ptr)
-@ stdcall -arch=win32 RtlLargeIntegerAdd(long long long long)
-@ stdcall -arch=win32 RtlLargeIntegerArithmeticShift(long long long)
-@ stdcall -arch=win32 RtlLargeIntegerDivide(long long long long ptr)
-@ stdcall -arch=win32 RtlLargeIntegerNegate(long long)
-@ stdcall -arch=win32 RtlLargeIntegerShiftLeft(long long long)
-@ stdcall -arch=win32 RtlLargeIntegerShiftRight(long long long)
-@ stdcall -arch=win32 RtlLargeIntegerSubtract(long long long long)
+@ stdcall -arch=win32,sh4 RtlLargeIntegerAdd(long long long long)
+@ stdcall -arch=win32,sh4 RtlLargeIntegerArithmeticShift(long long long)
+@ stdcall -arch=win32,sh4 RtlLargeIntegerDivide(long long long long ptr)
+@ stdcall -arch=win32,sh4 RtlLargeIntegerNegate(long long)
+@ stdcall -arch=win32,sh4 RtlLargeIntegerShiftLeft(long long long)
+@ stdcall -arch=win32,sh4 RtlLargeIntegerShiftRight(long long long)
+@ stdcall -arch=win32,sh4 RtlLargeIntegerSubtract(long long long long)
 @ stdcall RtlLengthRequiredSid(long)
 @ stdcall RtlLengthSecurityDescriptor(ptr)
 @ stdcall RtlLengthSid(ptr)
@@ -1316,8 +1316,8 @@
 @ stdcall RtlTraceDatabaseUnlock(ptr)
 @ stdcall RtlTraceDatabaseValidate(ptr)
 @ stdcall -version=0x601+ RtlUTF8ToUnicodeN(ptr long ptr str long)
-@ fastcall -arch=i386,arm RtlUlongByteSwap(long)
-@ fastcall -arch=i386,arm RtlUlonglongByteSwap(long long)
+@ fastcall -arch=i386,arm,sh4 RtlUlongByteSwap(long)
+@ fastcall -arch=i386,arm,sh4 RtlUlonglongByteSwap(long long)
 @ stdcall RtlUnicodeStringToAnsiSize(ptr) RtlxUnicodeStringToAnsiSize
 @ stdcall RtlUnicodeStringToAnsiString(ptr ptr long)
 @ stdcall RtlUnicodeStringToCountedOemString(ptr ptr long)
@@ -1342,7 +1342,7 @@
 @ stdcall RtlUpcaseUnicodeToOemN(ptr long ptr wstr long)
 @ stdcall RtlUpperChar(long)
 @ stdcall RtlUpperString(ptr ptr)
-@ fastcall -arch=i386,arm RtlUshortByteSwap(long)
+@ fastcall -arch=i386,arm,sh4 RtlUshortByteSwap(long)
 @ stdcall RtlValidRelativeSecurityDescriptor(ptr long long)
 @ stdcall RtlValidSecurityDescriptor(ptr)
 @ stdcall RtlValidSid(ptr)

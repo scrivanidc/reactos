@@ -3483,6 +3483,15 @@ LoaderScan:
     /* Apply the kernel shims to the driver */
     KseDriverLoadImage(LdrEntry);
 
+#if defined(_M_SH)
+    /*
+     * The CPU wrote this code (copy, relocations, import addresses) through
+     * the operand cache: write it back and drop stale instructions, as the
+     * SH-4 instruction cache is not coherent with it.
+     */
+    KeSweepICache(LdrEntry->DllBase, LdrEntry->SizeOfImage);
+#endif
+
     /* Write-protect the system image */
     MiWriteProtectSystemImage(LdrEntry->DllBase);
 
