@@ -193,19 +193,11 @@ sh4_pe_module(advapi32
     LIBRARIES sh4_um_wine sh4_um_pseh
     IMPORTS kernel32 ntdll)
 
-# winsrv.dll: the USER server (usersrv) only, for now; the console server
-# (consrv, with its shell32/ole32 dependencies) comes later. Its exports are
-# winsrv.spec without ConServerDllInitialization.
+# winsrv.dll: the USER server (usersrv) and the console server (consrv,
+# with its GUI terminal and the concfg settings library). What consrv
+# delay-loads from shell32/ole32 (console shortcuts) and psapi is in
+# winsrv_stubs.c.
 set(WINSRV_DIR ${W32SS_DIR}/user/winsrv)
-file(STRINGS ${WINSRV_DIR}/winsrv.spec _winsrv_lines)
-set(WINSRV_SH4_SPEC ${CMAKE_CURRENT_BINARY_DIR}/winsrv_sh4.spec)
-set(_winsrv_spec "")
-foreach(_line ${_winsrv_lines})
-    if(NOT _line MATCHES "ConServerDllInitialization")
-        string(APPEND _winsrv_spec "${_line}\n")
-    endif()
-endforeach()
-file(WRITE ${WINSRV_SH4_SPEC} "${_winsrv_spec}")
 
 add_library(sh4_winsrv_objs OBJECT
     winsrv_stubs.c
@@ -222,13 +214,36 @@ target_compile_options(sh4_winsrv_objs PRIVATE -Wno-unused-parameter)
 set_target_properties(sh4_winsrv_objs PROPERTIES SH4_USER_MODE TRUE)
 add_dependencies(sh4_winsrv_objs psdk xdk bugcodes)
 
+sh4_sources_from(CONSRV_SOURCE ${WINSRV_DIR}/consrv.cmake LIST CONSRV_SOURCE)
+add_library(sh4_consrv_objs OBJECT
+    ${CONSRV_SOURCE}
+    ${WINSRV_DIR}/concfg/font.c
+    ${WINSRV_DIR}/concfg/settings.c)
+target_compile_definitions(sh4_consrv_objs PRIVATE UNICODE _UNICODE)
+# consrv.cmake: built for NT6 (the options come after the global -D)
+target_compile_options(sh4_consrv_objs PRIVATE -Wno-unused-parameter
+    -U_WIN32_WINNT -D_WIN32_WINNT=0x600)
+target_include_directories(sh4_consrv_objs PRIVATE
+    ${WINSRV_DIR} ${WINSRV_DIR}/consrv ${WINSRV_DIR}/concfg ${GUI_INCLUDES})
+set_target_properties(sh4_consrv_objs PROPERTIES SH4_USER_MODE TRUE)
+# GCC 15 (SH) fails on GetSelectionBeginEnd: "unable to find a register to
+# spill in class R0_REGS". The inlined gUSA sequence of
+# _InterlockedExchange16 clobbers R0/R1 while the 16-bit stores with a
+# displacement next to it need R0. Without temporary expression
+# replacement the allocation succeeds (-O1, -O2 fail as well).
+set_source_files_properties(${WINSRV_DIR}/consrv/frontends/gui/conwnd.c
+    PROPERTIES COMPILE_OPTIONS "-fno-tree-ter")
+add_dependencies(sh4_consrv_objs psdk xdk bugcodes)
+
 sh4_pe_module(winsrv
     DLL
     FILE winsrv.dll
     BASE 0x75B00000
     ENTRY _DllMain
     SUBSYSTEM console
-    SPEC ${WINSRV_SH4_SPEC}
-    OBJECTS sh4_winsrv_objs
+    SPEC ${WINSRV_DIR}/winsrv.spec
+    OBJECTS sh4_winsrv_objs sh4_consrv_objs
     LIBRARIES sh4_win32ksys_objs sh4_um_pseh
-    IMPORTS basesrv csrsrv user32 gdi32 kernel32 ntdll)
+    IMPORTS basesrv csrsrv user32 gdi32 advapi32 kernel32 ntdll
+    # Console window menus, dialogs and strings
+    RESOURCES ${WINSRV_DIR}/winsrv.rc)

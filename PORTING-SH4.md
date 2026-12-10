@@ -357,6 +357,15 @@ each area borrows from the closest existing design:
   physical 0x05000000, given to `framebuf.dll` through its P2 alias; it
   tells the boot video driver that it lost the display when the mode is
   set, so the screen debug output stops drawing over the desktop.
+* **Consoles.** winsrv also holds the console server (consrv, GUI
+  terminal, concfg). It does without ole32/shell32: console settings from
+  shortcuts and files dropped on the window are not supported
+  (`boot/sh4/gui/winsrv_stubs.c`). The console font is the bitmap
+  Terminal (`vgaoem.fon`). A process started without a desktop name gets a
+  non-interactive window station, where consrv hides the console window:
+  dcwin32, standing in for winlogon, passes `WinSta0\Default`.
+  `conwnd.c` is built with `-fno-tree-ter`: GCC 15 for SH fails to
+  allocate R0 around the inlined gUSA sequence of `_InterlockedExchange16`.
 * **Input** (`drivers/input/dcmaple/dcmaple.c`). One driver stands in for
   the keyboard and mouse port and class drivers: `\Device\KeyboardClass0`
   and `\Device\PointerClass0`, read by win32k's raw input thread. A 20 ms

@@ -675,6 +675,35 @@ DcTestProcess(VOID)
     CloseHandle(ProcessInfo.hProcess);
 }
 
+/* Start the console test program in a console of its own (consrv) */
+static
+VOID
+DcStartConsole(VOID)
+{
+    CHAR CommandLine[] = "C:\\ReactOS\\System32\\dccon.exe";
+    STARTUPINFOA StartupInfo;
+    PROCESS_INFORMATION ProcessInfo;
+
+    /* The interactive desktop, as winlogon passes it on: without a desktop
+       name the console would get a non-interactive (service) window
+       station, where consrv keeps the console window hidden */
+    CHAR Desktop[] = "WinSta0\\Default";
+
+    DcPrint("dcwin32: %lu KB free before the console\r\n", DcFreeKb());
+    ZeroMemory(&StartupInfo, sizeof(StartupInfo));
+    StartupInfo.cb = sizeof(StartupInfo);
+    StartupInfo.lpDesktop = Desktop;
+    if (!CreateProcessA(NULL, CommandLine, NULL, NULL, FALSE, CREATE_NEW_CONSOLE,
+                        NULL, NULL, &StartupInfo, &ProcessInfo))
+    {
+        DcPrint("dcwin32: cannot start dccon.exe, error %lu\r\n", GetLastError());
+        return;
+    }
+    DcPrint("dcwin32: started dccon.exe, process %lu\r\n", ProcessInfo.dwProcessId);
+    CloseHandle(ProcessInfo.hThread);
+    CloseHandle(ProcessInfo.hProcess);
+}
+
 DWORD
 WINAPI
 DcWin32Startup(VOID)
@@ -706,6 +735,8 @@ DcWin32Startup(VOID)
     DcTestProcess();
     DcTestGuiDlls();
     Window = DcTestWindow();
+    if (Window)
+        DcStartConsole();
     DcPrint("dcwin32: tests done\r\n");
 
     /* Input: the window shows what is typed and clicked; a timer reports

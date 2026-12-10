@@ -152,17 +152,19 @@ add_subdirectory(gui)
 
 # The Win32 test program (imports user32 and gdi32)
 add_subdirectory(dcwin32)
-set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 win32k ftfd
+set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     advapi32 gdi32 user32 winsrv framebuf kbdus)
 set(DC_SDCARD_DRIVERS null dcvideo dcmaple)
 
 # Fonts (win32k loads what \SystemRoot\Fonts holds): the user interface
-# font, the window button symbols and the bitmap MS Sans Serif
+# font, the window button symbols, the bitmap MS Sans Serif and the
+# console font (Terminal)
 set(DC_FONTS
     ${REACTOS_SOURCE_DIR}/media/fonts/tahoma.ttf
     ${REACTOS_SOURCE_DIR}/media/fonts/tahomabd.ttf
     ${REACTOS_SOURCE_DIR}/media/fonts/Marlett.ttf
-    ${REACTOS_SOURCE_DIR}/media/fonts/sserife.fon)
+    ${REACTOS_SOURCE_DIR}/media/fonts/sserife.fon
+    ${REACTOS_SOURCE_DIR}/media/fonts/vgaoem.fon)
 
 # NLS tables: ANSI (1252) and OEM (437) code pages, and the case table
 set(DC_NLS_DIR ${CMAKE_CURRENT_BINARY_DIR}/nls)

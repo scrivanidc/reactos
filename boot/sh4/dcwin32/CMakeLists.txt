@@ -1,11 +1,11 @@
 #
 # PROJECT:     ReactOS SH-4 (Sega Dreamcast) port
 # LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
-# PURPOSE:     Build the dcwin32.exe test program (Win32, kernel32)
+# PURPOSE:     Build the dcwin32.exe and dccon.exe test programs
 # COPYRIGHT:   Copyright 2026 ReactOS SH-4 port contributors
 #
-# No C runtime: the entry point is DcWin32Startup itself, and the few CRT
-# functions it calls come from ntdll.
+# No C runtime: the entry points are DcWin32Startup and DcConStartup
+# themselves, and the few CRT functions they call come from ntdll.
 #
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../pe/sh4pe.cmake)
@@ -21,3 +21,16 @@ sh4_pe_module(dcwin32
     SUBSYSTEM windows
     OBJECTS sh4_dcwin32_objs
     IMPORTS user32 gdi32 kernel32 ntdll)
+
+# Console test program, started by dcwin32 with a new console
+add_library(sh4_dccon_objs OBJECT dccon.c)
+set_target_properties(sh4_dccon_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_dccon_objs psdk xdk)
+
+sh4_pe_module(dccon
+    FILE dccon.exe
+    BASE 0x00400000
+    ENTRY _DcConStartup
+    SUBSYSTEM console
+    OBJECTS sh4_dccon_objs
+    IMPORTS kernel32 ntdll)
