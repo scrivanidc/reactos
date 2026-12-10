@@ -372,6 +372,9 @@ KiDispatchInterrupt(VOID)
     }
 }
 
+/* mm/ARM3/miarm.h: the size of the large stacks Mm allocates */
+extern ULONG MmLargeStackSize;
+
 /*
  * Copy the current kernel stack to a new one and move the thread there
  * (PsConvertToGuiThread). KeSwitchKernelStack (ctxswitch.S) then moves the
@@ -410,7 +413,7 @@ KiSwitchKernelStack(IN PVOID StackBase,
        SH-4 kernel stacks are physically contiguous and committed in full,
        so all of the large stack is usable (KeUserModeCallback checks it) */
     UNREFERENCED_PARAMETER(StackLimit);
-    Thread->StackLimit = (ULONG_PTR)StackBase - KERNEL_LARGE_STACK_SIZE;
+    Thread->StackLimit = (ULONG_PTR)StackBase - MmLargeStackSize;
     Thread->LargeStack = TRUE;
     Pcr->InitialKernelStack += Offset;
 

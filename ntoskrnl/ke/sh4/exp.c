@@ -566,12 +566,9 @@ KiDispatchException(IN PEXCEPTION_RECORD ExceptionRecord,
 
         /* SH-4 bring-up: the registers of the context that failed, and the
            return addresses on its stack (not the bug check's) */
-        {
-            extern ULONG KiSh4LastService;
-            DPRINT1("Kernel exception %lx at %08lx: PR %08lx SR %08lx GBR %08lx, last service %lx\n",
-                    ExceptionRecord->ExceptionCode, TrapFrame->Spc, TrapFrame->PR,
-                    TrapFrame->Ssr, TrapFrame->GBR, KiSh4LastService);
-        }
+        DPRINT1("Kernel exception %lx at %08lx: PR %08lx SR %08lx GBR %08lx\n",
+                ExceptionRecord->ExceptionCode, TrapFrame->Spc, TrapFrame->PR,
+                TrapFrame->Ssr, TrapFrame->GBR);
         DPRINT1("  R0 %08lx R1 %08lx R2 %08lx R3 %08lx R4 %08lx R5 %08lx R6 %08lx R7 %08lx\n",
                 TrapFrame->R0, TrapFrame->R1, TrapFrame->R2, TrapFrame->R3,
                 TrapFrame->R4, TrapFrame->R5, TrapFrame->R6, TrapFrame->R7);

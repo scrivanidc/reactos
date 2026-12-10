@@ -146,6 +146,23 @@ sh4_pe_module(user32
     # Cursors, window button bitmaps, dialogs, menus, strings
     RESOURCES ${USER32_DIR}/user32.rc)
 
+# kbdus.dll: the US keyboard layout. user32 (LoadKeyboardLayout) loads it to
+# find its tables, win32k reads them from the file's .data section.
+set(KBDUS_DIR ${REACTOS_SOURCE_DIR}/dll/keyboard/kbdus)
+add_library(sh4_kbdus_objs OBJECT ${KBDUS_DIR}/kbdus.c)
+set_target_properties(sh4_kbdus_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_kbdus_objs psdk xdk)
+
+sh4_pe_module(kbdus
+    DLL
+    FILE kbdus.dll
+    BASE 0x5FFF0000
+    ENTRY 0
+    SUBSYSTEM windows
+    SPEC ${KBDUS_DIR}/kbdus.spec
+    OBJECTS sh4_kbdus_objs
+    LDSCRIPT ${SH4_PE_LDSCRIPT_KBDLAYOUT})
+
 # advapi32.h includes the RPC client headers (only the headers are used)
 set(IDL_DIR ${REACTOS_SOURCE_DIR}/sdk/include/reactos/idl)
 include_directories(${IDL_DIR})   # widl takes the directory's include paths

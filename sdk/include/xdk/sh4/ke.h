@@ -207,9 +207,9 @@ $if (_NTDDK_)
 #define PAUSE_PROCESSOR YieldProcessor();
 
 #define KERNEL_STACK_SIZE         0x3000
-/* GUI threads: 40 KB, not the usual 60 KB, as SH-4 kernel stacks are
+/* GUI threads: 48 KB, not the usual 60 KB, as SH-4 kernel stacks are
    physically contiguous and committed in full (16 MB of RAM) */
-#define KERNEL_LARGE_STACK_SIZE   0xA000
+#define KERNEL_LARGE_STACK_SIZE   0xC000
 #define KERNEL_LARGE_STACK_COMMIT KERNEL_STACK_SIZE
 
 #define KERNEL_MCA_EXCEPTION_STACK_SIZE 0x2000

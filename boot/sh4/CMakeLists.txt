@@ -112,6 +112,16 @@ execute_process(
 if(NOT SH4_PE_LDSCRIPT_RESULT EQUAL 0)
     message(FATAL_ERROR "Cannot generate ${SH4_PE_LDSCRIPT}")
 endif()
+
+# Keyboard layout DLLs: everything win32k reads in .data
+set(SH4_PE_LDSCRIPT_KBDLAYOUT ${CMAKE_CURRENT_BINARY_DIR}/sh4pe-kbdlayout.ld)
+execute_process(
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/pe/gen-ldscript.py
+            ${SH4_PE_LD} ${SH4_PE_LDSCRIPT_KBDLAYOUT} --kbdlayout
+    RESULT_VARIABLE SH4_PE_LDSCRIPT_RESULT)
+if(NOT SH4_PE_LDSCRIPT_RESULT EQUAL 0)
+    message(FATAL_ERROR "Cannot generate ${SH4_PE_LDSCRIPT_KBDLAYOUT}")
+endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
              ${CMAKE_CURRENT_SOURCE_DIR}/pe/gen-ldscript.py)
 
@@ -143,8 +153,8 @@ add_subdirectory(gui)
 # The Win32 test program (imports user32 and gdi32)
 add_subdirectory(dcwin32)
 set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 win32k ftfd
-    advapi32 gdi32 user32 winsrv framebuf)
-set(DC_SDCARD_DRIVERS null dcvideo)
+    advapi32 gdi32 user32 winsrv framebuf kbdus)
+set(DC_SDCARD_DRIVERS null dcvideo dcmaple)
 
 # Fonts (win32k loads what \SystemRoot\Fonts holds): the user interface
 # font, the window button symbols and the bitmap MS Sans Serif

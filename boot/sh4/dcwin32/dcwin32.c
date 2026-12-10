@@ -385,14 +385,59 @@ DcWindowProc(
         RGB(0x30, 0xB0, 0x40), RGB(0x30, 0x60, 0xE0), RGB(0x80, 0x40, 0xC0)
     };
     static const WCHAR Text[] = L"ReactOS on the Sega Dreamcast";
+    static WCHAR Typed[64] = L"Type: ";
+    static ULONG TypedLength = 6;
+    static WCHAR Event[96] = L"Keyboard, mouse or controller...";
+    static POINT Click = { -1, -1 };
     PAINTSTRUCT Paint;
-    RECT Client, Band;
+    RECT Client, Band, Marker;
     HBRUSH Brush;
     HDC Dc;
     ULONG i;
 
     switch (Message)
     {
+        case WM_CHAR:
+            if ((WParam == L'\b') && (TypedLength > 6))
+                TypedLength--;
+            else if ((WParam >= L' ') && (TypedLength < RTL_NUMBER_OF(Typed) - 2))
+                Typed[TypedLength++] = (WCHAR)WParam;
+            Typed[TypedLength] = UNICODE_NULL;
+            InvalidateRect(Window, NULL, FALSE);
+            return 0;
+
+        case WM_KEYDOWN:
+        case WM_KEYUP:
+            wsprintfW(Event, L"Key %s: virtual key %02X, scan code %03X",
+                      (Message == WM_KEYDOWN) ? L"down" : L"up",
+                      (UINT)WParam, (UINT)((LParam >> 16) & 0x1FF));
+            DcPrint("dcwin32: %S\r\n", Event);
+            InvalidateRect(Window, NULL, FALSE);
+            return 0;
+
+        case WM_LBUTTONDOWN:
+        case WM_RBUTTONDOWN:
+        case WM_MBUTTONDOWN:
+            Click.x = (SHORT)LOWORD(LParam);
+            Click.y = (SHORT)HIWORD(LParam);
+            wsprintfW(Event, L"%s button at %d, %d",
+                      (Message == WM_LBUTTONDOWN) ? L"Left" :
+                      (Message == WM_RBUTTONDOWN) ? L"Right" : L"Middle",
+                      Click.x, Click.y);
+            DcPrint("dcwin32: %S\r\n", Event);
+            InvalidateRect(Window, NULL, FALSE);
+            return 0;
+
+        case WM_MOUSEWHEEL:
+            wsprintfW(Event, L"Wheel %d", (SHORT)HIWORD(WParam));
+            DcPrint("dcwin32: %S\r\n", Event);
+            InvalidateRect(Window, NULL, FALSE);
+            return 0;
+
+        case WM_TIMER:
+            DcPrint("dcwin32: up %lu s, %lu KB free\r\n", GetTickCount() / 1000, DcFreeKb());
+            return 0;
+
         case WM_PAINT:
             DcPaintCount++;
             Dc = BeginPaint(Window, &Paint);
@@ -409,6 +454,16 @@ DcWindowProc(
             SetBkMode(Dc, TRANSPARENT);
             SetTextColor(Dc, RGB(0xFF, 0xFF, 0xFF));
             TextOutW(Dc, 16, 16, Text, RTL_NUMBER_OF(Text) - 1);
+            TextOutW(Dc, 16, Client.bottom / 6 + 12, Typed, TypedLength);
+            TextOutW(Dc, 16, Client.bottom * 2 / 6 + 12, Event, lstrlenW(Event));
+            if (Click.x >= 0)
+            {
+                Marker.left = Click.x - 3;
+                Marker.top = Click.y - 3;
+                Marker.right = Click.x + 4;
+                Marker.bottom = Click.y + 4;
+                FillRect(Dc, &Marker, GetStockObject(WHITE_BRUSH));
+            }
             EndPaint(Window, &Paint);
             return 0;
 
@@ -420,16 +475,14 @@ DcWindowProc(
 }
 
 static
-VOID
+HWND
 DcTestWindow(VOID)
 {
     WNDCLASSW Class;
     HWINSTA WindowStation;
     HDESK Desktop;
     HWND Window;
-    MSG Message;
-    ULONG Messages = 0;
-    DWORD Start;
+    HKL Layout;
 
     DcPrint("dcwin32: %lu KB free before the window station\r\n", DcFreeKb());
     DcCensus("before the window station");
@@ -442,18 +495,24 @@ DcTestWindow(VOID)
     if (!WindowStation || !SetProcessWindowStation(WindowStation))
     {
         DcPrint("dcwin32: no window station, error %lu\r\n", GetLastError());
-        return;
+        return NULL;
     }
     Desktop = CreateDesktopW(L"Default", NULL, NULL, 0, GENERIC_ALL, NULL);
     if (!Desktop || !SetThreadDesktop(Desktop))
     {
         DcPrint("dcwin32: no desktop, error %lu\r\n", GetLastError());
-        return;
+        return NULL;
     }
     SwitchDesktop(Desktop);
     DcPrint("dcwin32: desktop created, screen %dx%d, %lu KB free\r\n",
             GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), DcFreeKb());
     DcCensus("after the desktop");
+
+    /* The user's keyboard layout (winlogon loads it on a PC): without one
+       win32k drops the keystrokes */
+    Layout = LoadKeyboardLayoutW(L"00000409", KLF_ACTIVATE);
+    DcPrint("dcwin32: keyboard layout %p%s\r\n", Layout,
+            Layout ? "" : " NOT LOADED");
 
     ZeroMemory(&Class, sizeof(Class));
     Class.lpfnWndProc = DcWindowProc;
@@ -463,7 +522,7 @@ DcTestWindow(VOID)
     if (!RegisterClassW(&Class))
     {
         DcPrint("dcwin32: RegisterClass failed, error %lu\r\n", GetLastError());
-        return;
+        return NULL;
     }
 
     Window = CreateWindowExW(0, L"DcWin32", L"ReactOS on the Dreamcast",
@@ -472,26 +531,14 @@ DcTestWindow(VOID)
     if (!Window)
     {
         DcPrint("dcwin32: CreateWindow failed, error %lu\r\n", GetLastError());
-        return;
+        return NULL;
     }
     UpdateWindow(Window);
     DcPrint("dcwin32: window %p created, %lu paint(s), %lu KB free\r\n",
             Window, DcPaintCount, DcFreeKb());
 
-    /* A few seconds of messages */
-    Start = GetTickCount();
-    while (GetTickCount() - Start < 5000)
-    {
-        while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
-        {
-            Messages++;
-            TranslateMessage(&Message);
-            DispatchMessageW(&Message);
-        }
-        Sleep(50);
-    }
-    DcPrint("dcwin32: %lu message(s), %lu paint(s); the window stays on screen\r\n",
-            Messages, DcPaintCount);
+    SetFocus(Window);
+    return Window;
 }
 
 static
@@ -573,6 +620,8 @@ DcWin32Startup(VOID)
 {
     MEMORYSTATUS Memory;
     PCSTR CommandLine = GetCommandLineA();
+    HWND Window;
+    MSG Message;
 
     /* The child that DcTestProcess starts */
     if (strstr(CommandLine, " child"))
@@ -595,8 +644,22 @@ DcWin32Startup(VOID)
     DcTestThread();
     DcTestProcess();
     DcTestGuiDlls();
-    DcTestWindow();
+    Window = DcTestWindow();
     DcPrint("dcwin32: tests done\r\n");
+
+    /* Input: the window shows what is typed and clicked; a timer reports
+       every 10 seconds */
+    if (Window)
+    {
+        SetTimer(Window, 1, 10000, NULL);
+        DcPrint("dcwin32: waiting for input\r\n");
+        while (GetMessageW(&Message, NULL, 0, 0) > 0)
+        {
+            TranslateMessage(&Message);
+            DispatchMessageW(&Message);
+        }
+        DcPrint("dcwin32: message loop ended\r\n");
+    }
 
     /* Report every 10 seconds, forever */
     for (;;)

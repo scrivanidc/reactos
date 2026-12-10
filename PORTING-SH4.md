@@ -17,11 +17,11 @@ paging file. The G1 ATA driver will use DMA only.
 | 2a | Exceptions and interrupts (trap frames), IRQL in the HAL, TMU clock | done (Flycast) |
 | 2b | MMU on: page tables, TLB refill, cache colors | done (console only: Flycast has no MMU emulation here) |
 | 2c | Link the generic kernel (Ke, Rtl, Ex, Mm, Ob...) and run KiInitializeKernel | done (console): executive phases 0 and 1, threads, clock, paged pool; stops with INACCESSIBLE_BOOT_DEVICE (no disk driver yet) |
-| 3a | SD card on the SCI port, disk driver, FAT file system | done (console): built-in SD disk driver (read-only, polled SPI) and fastfat mount the card; `PsLocateSystemDll` opens and reads `\ReactOS\System32\ntdll.dll`. Later: writes, DMA |
-| 3b | G1 ATA DMA driver (IDE disk or SSD) under the same disk stack, paging file | |
+| 3a | SD card on the SCI port, disk driver, FAT file system | done (console): built-in SD disk driver (polled SPI) and fastfat mount the card, read and write; a card on the SCIF port is used instead when present |
+| 3b | G1 ATA DMA driver (IDE disk or SSD) under the same disk stack | later; a paging file already works on the SD card (slowly) |
 | 4 | Native user mode: ntdll, smss and a native program from the SD card | done (console): smss initializes the session and starts `dchello.exe`, which keeps running |
 | 5 | Win32 base: kernel32, csrss with basesrv | done (console): csrss runs with basesrv; `dcwin32.exe`, a Win32 program, is the initial command and passes its kernel32 tests (files, threads, `CreateProcess`, system messages, locale tables) |
-| 6 | Minimal GUI (win32k + framebuffer display driver + Maple input) | next |
+| 6 | Minimal GUI (win32k + framebuffer display driver + Maple input) | done (console): win32k, gdi32, user32 and winsrv run; dcwin32 creates the window station and desktop and shows a window painted through `framebuf.dll`; Maple keyboard, mouse and controller input (testing) |
 
 ## Toolchain
 
@@ -279,17 +279,16 @@ each area borrows from the closest existing design:
   cannot write. There is no mount manager yet, so `HalpNextDriveLetter`
   links `C:` to the boot partition itself. `config/sh4/cmhardwr.c` creates
   the `CentralProcessor` keys smss reads to build its environment.
-* **Boot without a GUI** (`boot/sh4/dreamcast.inf`, applied after the
-  standard hive files). Until win32k is ported, the registry drops `Kmode`
-  (win32k.sys), starts csrss with the base server only
-  (`ServerDll=basesrv,1`: winsrv, the USER and console servers, needs
-  win32k), and makes `dcwin32.exe` the initial command instead of winlogon.
-  The initial command must never exit, as smss treats that as fatal. smss
-  also runs the `Execute` entries as native programs first, so it reports
-  `dcwin32.exe` as "not an NT image" once before starting it as the
-  initial command; that message is harmless. `boot/sh4/dchello` (native)
-  and `boot/sh4/dcwin32` (Win32) print their process and the memory state
-  every 10 seconds; dcwin32 first runs kernel32 tests.
+* **Boot configuration** (`boot/sh4/dreamcast.inf`, applied after the
+  standard hive files). csrss runs the base server and winsrv's USER server
+  only (no console server yet), win32k loads through `Kmode`, and
+  `dcwin32.exe` is the initial command instead of winlogon. The initial
+  command must never exit, as smss treats that as fatal. smss also runs the
+  `Execute` entries as native programs first, so it reports `dcwin32.exe`
+  as "not an NT image" once before starting it as the initial command; that
+  message is harmless. dcwin32 runs kernel32 tests, then stands in for
+  winlogon: `RegisterLogonProcess`, `WinSta0` and the `Default` desktop,
+  the US keyboard layout, and a window that shows the input it gets.
 * **Win32 without win32k.** Two changes let csrss and kernel32 run alone:
   csrsrv's API threads treat a missing user32 as connected
   (`CsrConnectToUser`, `subsystems/csr/csrsrv/api.c`), and kernel32 does not
@@ -302,6 +301,78 @@ each area borrows from the closest existing design:
   in R4/R5 (Renesas ABI) and start with `SH4_SR_USER_INITIAL` and
   `SH4_FPSCR_USER_INITIAL`. Fibers are stubs (`client/sh4/fiber.c`), as on
   amd64 and ARM.
+
+* **SD card writes and the SCIF card.** The SPI core
+  (`drivers/storage/dcsd/sdspi.c`, shared by the boot stub and the kernel)
+  writes single blocks (CMD24, data CRC, data response, busy wait, CMD13
+  status; failures report the R1/R2 bytes). The stub probes a card on the
+  SCIF port first (bit-banged through SCSPTR2, the KOS pin map), then on the
+  SCI; with the card on the SCIF there is no serial debug output, the same
+  rule as DOSBox DC. Windows may ask to repair the card after a crash with
+  the volume dirty.
+* **Paging file.** smss creates `C:\pagefile.sys` (16 to 32 MB) even in
+  MININT boots on SH, with a 16 MB free-space reserve instead of 256 MB.
+  Only the legacy memory manager pages out (copy-on-write pages of mapped
+  files and image sections); ARM3 private memory, pagefile-backed sections
+  and pools never leave RAM in ReactOS, so the paging file helps the GUI
+  little. Paging out ARM3 memory is a separate, large project.
+* **Drivers loaded from disk.** `sh4_pe_module(... KERNEL ...)` links
+  kernel-mode PE images against import libraries generated from
+  `ntoskrnl.spec` and `hal.spec` (`sh4` added to the entries the kernel
+  implements). The loader flushes the image section after a system image is
+  loaded (`MmLoadSystemImage`), otherwise its pages stay cached twice. GDI
+  drivers (ftfd, framebuf) may import from win32k only, as the loader
+  requires: kernel routines reach them through win32k's forwarders.
+* **Kernel FPU.** The toolchain has no `-m4-nofpu` and no soft float, so
+  win32k, ftfd and framebuf use the FPU in kernel mode (`SH4_KERNEL_FPU`).
+  The first FPU instruction of such code traps (SR.FD), saves the user
+  state the registers hold and marks the thread (`KTHREAD.NpxState`);
+  context switches then save and reload its kernel FPU state eagerly
+  (`KSWITCHFRAME.KernelFpu`) until the thread returns to user mode. No
+  system service takes or returns a floating-point value (`ntgdi.h`,
+  `ntuser.h` pass angles and scales as DWORDs or through pointers), so the
+  user ABI, which passes floats in FPU registers, never meets the service
+  dispatcher's R4-R7 argument copy.
+* **User-mode callbacks** (`KeUserModeCallback`, `ke/sh4/usercall.c`).
+  `KiSh4CallUserMode` saves the preserved registers in a callout frame on
+  the kernel stack and moves the thread's initial stack (FPU save area and
+  user trap frame) below it; the callback's own system calls stack up
+  under that. `NtCallbackReturn` restores the caller's state, including a
+  kernel FPU state, and resumes the callout frame. GUI threads get 48 KB
+  physically contiguous stacks (`KERNEL_LARGE_STACK_SIZE`, committed in
+  full, no guard page): a system service whose trap frame lands within
+  2 KB of the stack limit stops the system with
+  `UNEXPECTED_KERNEL_MODE_TRAP` (8), the x86 code for a kernel stack
+  overflow, instead of corrupting memory.
+* **GUI.** win32k.sys, ftfd.dll (FreeType), gdi32, user32 (with its
+  resources) and winsrv (USER server only) are built from the unchanged
+  sources, with a few `_M_SH` changes: DirectX is optional (no dxg.sys),
+  gdi32 does not look for the print spooler, and `NtCurrentTeb` reads the
+  TEB from the NT_TIB GBR points to in both modes. `dcvideo.sys` stands in
+  for the video port and a miniport: one 640x480x32 mode in VRAM at
+  physical 0x05000000, given to `framebuf.dll` through its P2 alias; it
+  tells the boot video driver that it lost the display when the mode is
+  set, so the screen debug output stops drawing over the desktop.
+* **Input** (`drivers/input/dcmaple/dcmaple.c`). One driver stands in for
+  the keyboard and mouse port and class drivers: `\Device\KeyboardClass0`
+  and `\Device\PointerClass0`, read by win32k's raw input thread. A 20 ms
+  timer DPC drives the Maple bus by software-triggered DMA (command table
+  and replies in one page used through P2): GETCOND to the device of each
+  port, DEVINFO on empty ports (hot plugging). Keyboard reports (USB HID
+  usages) become PC scan codes, with key repeat; the mouse gives movement,
+  three buttons and the wheel; the controller's stick moves the pointer,
+  A/B click, the triggers turn the wheel, the D-pad sends arrow keys, Start
+  Enter, X Escape and Y Tab. The Maple events stay masked in Holly. The
+  layout DLL (`kbdus.dll`) is a data-only user-mode DLL: user32 loads it
+  for `LoadKeyboardLayout`, win32k reads its tables from the file.
+* **Assembler pitfall.** SH-4 immediates are 8 bits: `add #imm, Rn` and
+  `mov #imm, Rn` take -128..127, `and/or/tst/xor #imm, R0` 0..255, and GAS
+  truncates larger values **without a warning**. `add #0x88` in
+  `KiSh4SaveFpuState` assembled as `add #-120`, so the bank 1 FPU
+  registers were stored over the stack frames below the user trap frame;
+  it showed up as a return to address 0 only when a user debug print inside
+  a callback found its thread owning the FPU. Check new assembly with a
+  disassembly, or with a scan of the immediates.
 
 ## Source layout
 
@@ -323,12 +394,16 @@ boot/sh4/ntos/                              kernel image build (PE link, export 
 boot/sh4/pe/                                user-mode PE helpers: export/import directories, linker script
 boot/sh4/ntdll/, smss/, dchello/            user-mode image builds (ntdll.dll, smss.exe, dchello.exe)
 boot/sh4/csr/, kernel32/, dcwin32/          csrss.exe, csrsrv.dll, basesrv.dll, kernel32.dll, dcwin32.exe
-boot/sh4/dreamcast.inf                      registry settings of the boot without a GUI
+boot/sh4/dreamcast.inf                      registry settings of the Dreamcast boot
+boot/sh4/drivers/                           drivers loaded from the card (null, dcvideo, dcmaple)
+boot/sh4/win32k/, gui/                      win32k.sys, ftfd.dll, framebuf.dll; gdi32, user32, advapi32 (registry), winsrv, kbdus
 dll/win32/kernel32/client/sh4/              fiber stubs
 dll/ntdll/dispatch/sh4/                     ntdll user-mode dispatchers and system call stubs
 ntoskrnl/config/sh4/                        CentralProcessor registry keys
 drivers/base/bootvid/framebuf/              reused unchanged (lfbbvid)
-drivers/storage/dcsd/                       SD card over SCI: SPI core (stub + kernel) and disk driver
+drivers/storage/dcsd/                       SD card over SCI or SCIF: SPI core (stub + kernel) and disk driver
+drivers/video/dcvideo/                      video device of the PowerVR2 frame buffer
+drivers/input/dcmaple/                      Maple bus keyboard, mouse and controller
 drivers/filesystems/fastfat/                reused unchanged, built into ntoskrnl.exe
 ```
 

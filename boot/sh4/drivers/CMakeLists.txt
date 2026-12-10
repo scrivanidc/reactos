@@ -39,3 +39,17 @@ sh4_pe_module(dcvideo
     SUBSYSTEM native
     OBJECTS sh4_dcvideo_objs
     IMPORTS ntoskrnl hal)
+
+# dcmaple.sys: keyboard, mouse and controller on the Maple bus
+add_library(sh4_dcmaple_objs OBJECT ${REACTOS_SOURCE_DIR}/drivers/input/dcmaple/dcmaple.c)
+target_compile_options(sh4_dcmaple_objs PRIVATE ${SH4_KERNEL_OPTIONS})
+add_dependencies(sh4_dcmaple_objs xdk psdk)
+
+sh4_pe_module(dcmaple
+    KERNEL
+    FILE dcmaple.sys
+    BASE 0x00010000
+    ENTRY _DriverEntry
+    SUBSYSTEM native
+    OBJECTS sh4_dcmaple_objs
+    IMPORTS ntoskrnl hal)

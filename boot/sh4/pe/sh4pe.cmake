@@ -189,7 +189,8 @@ endfunction()
 #     [RESOURCES <.rc files...>]    resources, compiled with the include
 #                                   directories and definitions of the
 #                                   first OBJECTS target (English only)
-#     [RC_DEPENDS <targets...>])    targets generating files they include
+#     [RC_DEPENDS <targets...>]     targets generating files they include
+#     [LDSCRIPT <script>])          linker script (default SH4_PE_LDSCRIPT)
 #
 # Links a user-mode PE image (target <name>_pe). A DLL with a SPEC gets
 # its export directory and an import .def for the modules importing from
@@ -199,7 +200,7 @@ endfunction()
 # refer to; boot/sh4/ntos sets it for ntoskrnl.exe and hal.dll).
 #
 function(sh4_pe_module NAME)
-    cmake_parse_arguments(M "DLL;KERNEL" "FILE;BASE;ENTRY;SUBSYSTEM;SPEC"
+    cmake_parse_arguments(M "DLL;KERNEL" "FILE;BASE;ENTRY;SUBSYSTEM;SPEC;LDSCRIPT"
                           "OBJECTS;LIBRARIES;ARCHIVES;IMPORTS;RESOURCES;RC_DEPENDS" ${ARGN})
     set(_bin ${CMAKE_CURRENT_BINARY_DIR}/${NAME})
     file(MAKE_DIRECTORY ${_bin})
@@ -348,12 +349,17 @@ function(sh4_pe_module NAME)
         set(_libgcc ${SH4_KERNEL_LIBGCC_PE})
     endif()
 
+    set(_ldscript ${SH4_PE_LDSCRIPT})
+    if(M_LDSCRIPT)
+        set(_ldscript ${M_LDSCRIPT})
+    endif()
+
     set(_pe ${_bin}/${M_FILE})
     set(_stripped ${_bin}/stripped/${M_FILE})
     add_custom_command(
         OUTPUT ${_pe} ${_stripped}
         COMMAND ${SH4_PE_LD}
-            -T ${SH4_PE_LDSCRIPT}
+            -T ${_ldscript}
             ${_dll_option}
             --subsystem ${M_SUBSYSTEM}
             --image-base ${M_BASE}
@@ -369,7 +375,7 @@ function(sh4_pe_module NAME)
         COMMAND ${CMAKE_COMMAND} -E make_directory ${_bin}/stripped
         COMMAND ${SH4_PE_OBJCOPY} --strip-debug --remove-section=.comment
             ${_pe} ${_stripped}
-        DEPENDS ${_first_inputs} ${_objects} ${_targets} ${_depends} ${SH4_PE_LDSCRIPT}
+        DEPENDS ${_first_inputs} ${_objects} ${_targets} ${_depends} ${_ldscript}
         COMMAND_EXPAND_LISTS
         VERBATIM
         COMMENT "Linking ${M_FILE} (PE)")
