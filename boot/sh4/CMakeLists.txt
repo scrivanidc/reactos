@@ -135,14 +135,24 @@ add_subdirectory(csr)
 
 # Win32 base: kernel32.dll, and the dcwin32.exe test program
 add_subdirectory(kernel32)
-add_subdirectory(dcwin32)
 
 # GUI (phase 6): win32k.sys
 add_subdirectory(win32k)
 add_subdirectory(gui)
+
+# The Win32 test program (imports user32 and gdi32)
+add_subdirectory(dcwin32)
 set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 win32k ftfd
     advapi32 gdi32 user32 winsrv framebuf)
 set(DC_SDCARD_DRIVERS null dcvideo)
+
+# Fonts (win32k loads what \SystemRoot\Fonts holds): the user interface
+# font, the window button symbols and the bitmap MS Sans Serif
+set(DC_FONTS
+    ${REACTOS_SOURCE_DIR}/media/fonts/tahoma.ttf
+    ${REACTOS_SOURCE_DIR}/media/fonts/tahomabd.ttf
+    ${REACTOS_SOURCE_DIR}/media/fonts/Marlett.ttf
+    ${REACTOS_SOURCE_DIR}/media/fonts/sserife.fon)
 
 # NLS tables: ANSI (1252) and OEM (437) code pages, and the case table
 set(DC_NLS_DIR ${CMAKE_CURRENT_BINARY_DIR}/nls)
@@ -271,6 +281,8 @@ add_custom_target(sdcard
     ${DC_SDCARD_MODULE_COMMANDS}
     ${DC_SDCARD_HIVE_COMMANDS}
     COMMAND ${CMAKE_COMMAND} -E copy ${DC_NLS_ANSI} ${DC_NLS_OEM} ${DC_NLS_CASE} ${DC_SDCARD_SYSTEM32}/
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_OUTPUT_DIR}/sdcard/ReactOS/Fonts
+    COMMAND ${CMAKE_COMMAND} -E copy ${DC_FONTS} ${DC_OUTPUT_DIR}/sdcard/ReactOS/Fonts/
     DEPENDS ntdll_pe smss_pe dchello_pe ${DC_SDCARD_MODULE_TARGETS} ${DC_HIVE_FILES}
             ${DC_NLS_ANSI} ${DC_NLS_OEM}
     COMMENT "Collecting the SD card files in ${DC_OUTPUT_DIR}/sdcard")

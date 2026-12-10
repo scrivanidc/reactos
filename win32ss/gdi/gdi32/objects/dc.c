@@ -19,6 +19,7 @@ IntCreateDICW(
 
     HANDLE hspool = NULL;
 
+#ifndef _M_SH /* No printing on the Dreamcast: no spooler search per DC */
     if ( !ghSpooler && !LoadTheSpoolerDrv())
     {
         DPRINT1("WinSpooler.Drv Did not load!\n");
@@ -27,6 +28,7 @@ IntCreateDICW(
     {
         DPRINT("WinSpooler.Drv Loaded! hMod -> 0x%p\n", ghSpooler);
     }
+#endif
 
     if ((!lpwszDevice) && (!lpwszDriver))
     {

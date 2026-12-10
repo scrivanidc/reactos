@@ -21,6 +21,9 @@
 #include <ndk/exfuncs.h>
 #include <ndk/rtlfuncs.h>
 
+#include <ndk/ketypes.h>
+#include <ndk/psfuncs.h>
+
 /* From ntdll.dll */
 int __cdecl _vsnprintf(char *Buffer, size_t Count, const char *Format, va_list Arguments);
 int __cdecl _snprintf(char *Buffer, size_t Count, const char *Format, ...);
@@ -315,6 +318,182 @@ DcTestGuiDlls(VOID)
     DcPrint("dcwin32: gdi32.dll loaded, white brush %p\r\n", DcGetStockObject(WHITE_BRUSH));
 }
 
+/*
+ * The first window: a window station and a desktop (win32k loads the
+ * display driver for the first desktop), a window class, a window painted
+ * by its window procedure (win32k calls it back in user mode), and a few
+ * seconds of messages.
+ */
+static ULONG DcPaintCount;
+
+/* Where the memory goes: the kernel's page census (printed by the kernel,
+   SH-4 port) and the processes */
+static
+VOID
+DcCensus(
+    _In_ PCSTR Where)
+{
+    static UCHAR Buffer[16 * 1024];
+    PSYSTEM_PROCESS_INFORMATION Process;
+    ULONG Value, Offset = 0;
+
+    DcPrint("dcwin32: memory census, %s\r\n", Where);
+    NtQuerySystemInformation(SystemFullMemoryInformation, &Value, sizeof(Value), NULL);
+
+    if (!NT_SUCCESS(NtQuerySystemInformation(SystemProcessInformation, Buffer, sizeof(Buffer), NULL)))
+        return;
+    do
+    {
+        Process = (PSYSTEM_PROCESS_INFORMATION)(Buffer + Offset);
+        DcPrint("dcwin32:   process %4lu %-12.*S working set %5lu KB, private %5lu KB\r\n",
+                HandleToUlong(Process->UniqueProcessId),
+                Process->ImageName.Length / sizeof(WCHAR),
+                Process->ImageName.Buffer ? Process->ImageName.Buffer : L"(idle)",
+                (ULONG)(Process->WorkingSetSize / 1024),
+                (ULONG)(Process->PagefileUsage / 1024));
+        Offset += Process->NextEntryOffset;
+    } while (Process->NextEntryOffset);
+}
+
+static
+ULONG
+DcFreeKb(VOID)
+{
+    MEMORYSTATUS Memory;
+
+    Memory.dwLength = sizeof(Memory);
+    GlobalMemoryStatus(&Memory);
+    return (ULONG)(Memory.dwAvailPhys / 1024);
+}
+
+/* user32: what winlogon calls before creating the interactive window
+   station (win32k accepts that only from the logon process) */
+BOOL WINAPI RegisterLogonProcess(DWORD ProcessId, BOOL Register);
+
+static
+LRESULT
+CALLBACK
+DcWindowProc(
+    _In_ HWND Window,
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam)
+{
+    static const COLORREF Colors[] =
+    {
+        RGB(0xE0, 0x30, 0x30), RGB(0xF0, 0x90, 0x20), RGB(0xF0, 0xE0, 0x30),
+        RGB(0x30, 0xB0, 0x40), RGB(0x30, 0x60, 0xE0), RGB(0x80, 0x40, 0xC0)
+    };
+    static const WCHAR Text[] = L"ReactOS on the Sega Dreamcast";
+    PAINTSTRUCT Paint;
+    RECT Client, Band;
+    HBRUSH Brush;
+    HDC Dc;
+    ULONG i;
+
+    switch (Message)
+    {
+        case WM_PAINT:
+            DcPaintCount++;
+            Dc = BeginPaint(Window, &Paint);
+            GetClientRect(Window, &Client);
+            for (i = 0; i < RTL_NUMBER_OF(Colors); i++)
+            {
+                Band = Client;
+                Band.top = Client.bottom * i / RTL_NUMBER_OF(Colors);
+                Band.bottom = Client.bottom * (i + 1) / RTL_NUMBER_OF(Colors);
+                Brush = CreateSolidBrush(Colors[i]);
+                FillRect(Dc, &Band, Brush);
+                DeleteObject(Brush);
+            }
+            SetBkMode(Dc, TRANSPARENT);
+            SetTextColor(Dc, RGB(0xFF, 0xFF, 0xFF));
+            TextOutW(Dc, 16, 16, Text, RTL_NUMBER_OF(Text) - 1);
+            EndPaint(Window, &Paint);
+            return 0;
+
+        case WM_DESTROY:
+            PostQuitMessage(0);
+            return 0;
+    }
+    return DefWindowProcW(Window, Message, WParam, LParam);
+}
+
+static
+VOID
+DcTestWindow(VOID)
+{
+    WNDCLASSW Class;
+    HWINSTA WindowStation;
+    HDESK Desktop;
+    HWND Window;
+    MSG Message;
+    ULONG Messages = 0;
+    DWORD Start;
+
+    DcPrint("dcwin32: %lu KB free before the window station\r\n", DcFreeKb());
+    DcCensus("before the window station");
+
+    /* dcwin32 stands in for winlogon */
+    if (!RegisterLogonProcess(GetCurrentProcessId(), TRUE))
+        DcPrint("dcwin32: RegisterLogonProcess failed, error %lu\r\n", GetLastError());
+
+    WindowStation = CreateWindowStationW(L"WinSta0", 0, WINSTA_ALL_ACCESS, NULL);
+    if (!WindowStation || !SetProcessWindowStation(WindowStation))
+    {
+        DcPrint("dcwin32: no window station, error %lu\r\n", GetLastError());
+        return;
+    }
+    Desktop = CreateDesktopW(L"Default", NULL, NULL, 0, GENERIC_ALL, NULL);
+    if (!Desktop || !SetThreadDesktop(Desktop))
+    {
+        DcPrint("dcwin32: no desktop, error %lu\r\n", GetLastError());
+        return;
+    }
+    SwitchDesktop(Desktop);
+    DcPrint("dcwin32: desktop created, screen %dx%d, %lu KB free\r\n",
+            GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), DcFreeKb());
+    DcCensus("after the desktop");
+
+    ZeroMemory(&Class, sizeof(Class));
+    Class.lpfnWndProc = DcWindowProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    Class.lpszClassName = L"DcWin32";
+    if (!RegisterClassW(&Class))
+    {
+        DcPrint("dcwin32: RegisterClass failed, error %lu\r\n", GetLastError());
+        return;
+    }
+
+    Window = CreateWindowExW(0, L"DcWin32", L"ReactOS on the Dreamcast",
+                             WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                             80, 60, 480, 320, NULL, NULL, Class.hInstance, NULL);
+    if (!Window)
+    {
+        DcPrint("dcwin32: CreateWindow failed, error %lu\r\n", GetLastError());
+        return;
+    }
+    UpdateWindow(Window);
+    DcPrint("dcwin32: window %p created, %lu paint(s), %lu KB free\r\n",
+            Window, DcPaintCount, DcFreeKb());
+
+    /* A few seconds of messages */
+    Start = GetTickCount();
+    while (GetTickCount() - Start < 5000)
+    {
+        while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+        {
+            Messages++;
+            TranslateMessage(&Message);
+            DispatchMessageW(&Message);
+        }
+        Sleep(50);
+    }
+    DcPrint("dcwin32: %lu message(s), %lu paint(s); the window stays on screen\r\n",
+            Messages, DcPaintCount);
+}
+
 static
 VOID
 DcTestResources(VOID)
@@ -406,13 +585,17 @@ DcWin32Startup(VOID)
 
     DcPrint("\r\ndcwin32: Win32 (kernel32) on the Dreamcast (SH-4), process %lu\r\n",
             GetCurrentProcessId());
+    DcCensus("at dcwin32 start");
     DcTestSystem();
     DcTestFiles();
-    DcTestWrite();
+    /* DcTestWrite (boot counter, 64 KB file) passed on the console: no more
+       writes on each boot while the GUI work still crashes the system */
+    (void)DcTestWrite;
     DcTestResources();
     DcTestThread();
     DcTestProcess();
     DcTestGuiDlls();
+    DcTestWindow();
     DcPrint("dcwin32: tests done\r\n");
 
     /* Report every 10 seconds, forever */

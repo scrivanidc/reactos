@@ -213,6 +213,7 @@ KiSh4RecordFault(
     Record->Address = TrapFrame->FaultAddress;
     Record->EventCode = TrapFrame->EventCode;
     Record->Pc = TrapFrame->Spc;
+    Record->Pr = TrapFrame->PR;
     Record->Pde = PageDirectory[TrapFrame->FaultAddress >> PDI_SHIFT].u.Long;
     Pte = KiSh4LookupPte(TrapFrame->FaultAddress);
     Record->Pte = Pte ? Pte->u.Long : 0xFFFFFFFF;
@@ -434,6 +435,75 @@ KiSh4FpuException(
  * Returns the trap frame, which moves when the thread becomes a GUI thread
  * (PsConvertToGuiThread switches to a large kernel stack).
  */
+/*
+ * SH-4 bring-up: a hardware write watchpoint (UBC channel A) on the word
+ * where KiSh4SystemService saved its return address, armed for GUI system
+ * calls made inside a user-mode callback: something zeroes that word.
+ */
+#define SH4_UBC_BARA    0xFF200000UL
+#define SH4_UBC_BAMRA   0xFF200004UL
+#define SH4_UBC_BBRA    0xFF200008UL
+#define SH4_UBC_BRCR    0xFF200020UL
+
+static
+VOID
+KiSh4WatchWrite(
+    _In_opt_ PVOID Address)
+{
+    WRITE_REGISTER_USHORT((PUSHORT)SH4_UBC_BBRA, 0);
+    if (!Address)
+        return;
+    WRITE_REGISTER_ULONG((PULONG)SH4_UBC_BARA, (ULONG)(ULONG_PTR)Address);
+    WRITE_REGISTER_UCHAR((PUCHAR)SH4_UBC_BAMRA, 0x04);  /* All address bits, no ASID */
+    WRITE_REGISTER_USHORT((PUSHORT)SH4_UBC_BRCR, 0);
+    WRITE_REGISTER_USHORT((PUSHORT)SH4_UBC_BBRA, 0x28); /* Operand write, any size */
+}
+
+/* UBC self-test (KiSh4UbcSelfTest): the break of a write to this word */
+static volatile ULONG KiSh4UbcTestWord;
+static volatile ULONG KiSh4UbcTestHits;
+ULONG KiSh4LastService;
+
+static
+VOID
+KiSh4UserBreak(
+    _Inout_ PKTRAP_FRAME TrapFrame)
+{
+    ULONG Address = READ_REGISTER_ULONG((PULONG)SH4_UBC_BARA);
+
+    if (Address == (ULONG)(ULONG_PTR)&KiSh4UbcTestWord)
+    {
+        KiSh4WatchWrite(NULL);
+        WRITE_REGISTER_USHORT((PUSHORT)SH4_UBC_BRCR, 0);
+        KiSh4UbcTestHits++;
+        return;
+    }
+
+    KiSh4WatchWrite(NULL);
+    WRITE_REGISTER_USHORT((PUSHORT)SH4_UBC_BRCR, 0);
+    DbgPrint("*** Watched write to %08lx: after %08lx, PR %08lx, R15 %08lx, SR %08lx\n",
+             Address, TrapFrame->Spc, TrapFrame->PR, TrapFrame->R15, TrapFrame->Ssr);
+    DbgPrint("  R0 %08lx R1 %08lx R2 %08lx R3 %08lx R4 %08lx R5 %08lx R6 %08lx R7 %08lx\n",
+             TrapFrame->R0, TrapFrame->R1, TrapFrame->R2, TrapFrame->R3,
+             TrapFrame->R4, TrapFrame->R5, TrapFrame->R6, TrapFrame->R7);
+    DbgPrint("  R8 %08lx R9 %08lx R10 %08lx R11 %08lx R12 %08lx R13 %08lx R14 %08lx\n",
+             TrapFrame->R8, TrapFrame->R9, TrapFrame->R10, TrapFrame->R11,
+             TrapFrame->R12, TrapFrame->R13, TrapFrame->R14);
+}
+
+VOID
+NTAPI
+KiSh4UbcSelfTest(VOID)
+{
+    KiSh4WatchWrite((PVOID)&KiSh4UbcTestWord);
+    KiSh4UbcTestWord = 0x1234;
+    KiSh4WatchWrite(NULL);
+    DbgPrint("UBC self-test: %s (BBRA %04x BRCR %04x)\n",
+             KiSh4UbcTestHits ? "write watch works" : "NO BREAK",
+             READ_REGISTER_USHORT((PUSHORT)SH4_UBC_BBRA),
+             READ_REGISTER_USHORT((PUSHORT)SH4_UBC_BRCR));
+}
+
 static
 PKTRAP_FRAME
 KiSh4SystemService(
@@ -491,6 +561,9 @@ KiSh4SystemService(
             goto ExitCall;
         }
     }
+
+    /* SH-4 bring-up: the last service, for the kernel exception report */
+    KiSh4LastService = SystemCallNumber;
 
     /* Check if this is a GUI call */
     if (Offset & SERVICE_TABLE_TEST)
@@ -727,6 +800,10 @@ KiSh4ExceptionDispatch(
                 KiSh4KernelFpuTrap(TrapFrame);
             else
                 KiSh4FpuDisabledTrap(TrapFrame);
+            break;
+
+        case SH4_EXC_USER_BREAK:
+            KiSh4UserBreak(TrapFrame);
             break;
 
         case SH4_EXC_FPU:

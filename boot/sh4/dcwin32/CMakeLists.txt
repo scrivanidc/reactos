@@ -20,4 +20,4 @@ sh4_pe_module(dcwin32
     ENTRY _DcWin32Startup
     SUBSYSTEM windows
     OBJECTS sh4_dcwin32_objs
-    IMPORTS kernel32 ntdll)
+    IMPORTS user32 gdi32 kernel32 ntdll)

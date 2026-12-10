@@ -405,7 +405,12 @@ KiSwitchKernelStack(IN PVOID StackBase,
         Thread->TrapFrame = (PKTRAP_FRAME)((PUCHAR)Thread->TrapFrame + Offset);
     Thread->InitialStack = (PUCHAR)Thread->InitialStack + Offset;
     Thread->StackBase = StackBase;
-    Thread->StackLimit = (ULONG_PTR)StackLimit;
+    /* The caller (PsConvertToGuiThread) gives the limit of the committed
+       part, as large stacks grow on demand elsewhere (MmGrowKernelStack);
+       SH-4 kernel stacks are physically contiguous and committed in full,
+       so all of the large stack is usable (KeUserModeCallback checks it) */
+    UNREFERENCED_PARAMETER(StackLimit);
+    Thread->StackLimit = (ULONG_PTR)StackBase - KERNEL_LARGE_STACK_SIZE;
     Thread->LargeStack = TRUE;
     Pcr->InitialKernelStack += Offset;
 

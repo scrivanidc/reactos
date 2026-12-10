@@ -46,7 +46,14 @@ MmInitializeBalancer(ULONG NrAvailablePages, ULONG NrSystemPages)
     memset(MiMemoryConsumers, 0, sizeof(MiMemoryConsumers));
 
     /* Set up targets. */
+#if defined(_M_SH)
+    /* 16 MB (Dreamcast): start trimming the section and cache pages while
+       1.5 MB are still available, so that the allocations that cannot
+       wait for the balancer (pools of win32k) do not run dry first */
+    MiMinimumAvailablePages = 384;
+#else
     MiMinimumAvailablePages = 256;
+#endif
     MiMinimumPagesPerRun = 256;
     MiMemoryConsumers[MC_USER].PagesTarget = NrAvailablePages / 2;
 }

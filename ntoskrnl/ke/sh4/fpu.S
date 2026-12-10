@@ -15,6 +15,10 @@
 #define FPU_FREGS       0x08
 #define FPU_XFREGS      0x48
 
+/* Note: "add #imm, Rn" takes a SIGNED 8-bit immediate (-128..127) and the
+   assembler truncates larger values without a warning: offsets past 0x7F
+   take two adds. */
+
     .text
     .align  2
 
@@ -56,7 +60,8 @@ _KiSh4SaveFpuState:
 
     frchg                           /* Bank 1 */
     mov     r4, r1
-    add     #(FPU_XFREGS + 0x40), r1
+    add     #(FPU_XFREGS), r1
+    add     #0x40, r1               /* End of XFRegs (State + 0x88) */
     fmov.s  fr15, @-r1
     fmov.s  fr14, @-r1
     fmov.s  fr13, @-r1

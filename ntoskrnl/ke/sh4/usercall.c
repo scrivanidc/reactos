@@ -122,6 +122,9 @@ KeRaiseUserException(IN NTSTATUS ExceptionCode)
     return (NTSTATUS)OldPc;
 }
 
+/* SH-4 bring-up: trace the first callbacks */
+static ULONG KiSh4CallbackTraces;
+
 /* Room a callback needs on the kernel stack: its own system calls run there */
 #define KI_SH4_CALLBACK_STACK_RESERVE   (8 * 1024)
 
@@ -231,6 +234,15 @@ KiSh4EnterCallback(
     Thread->CallbackStack = Frame;
     Pcr->InitialKernelStack = (ULONG)(ULONG_PTR)KeGetFpuState(Thread);
 
+    /* SH-4 bring-up trace of the first callbacks */
+    if (KiSh4CallbackTraces < 400)
+    {
+        KiSh4CallbackTraces++;
+        DPRINT1("CB> t%p #%lu frame %p prev %p PR %lx R14 %lx initial %p trap %p old trap %p\n",
+                Thread, Info->RoutineIndex, Frame, Frame->CallbackStack, Frame->Pr,
+                Frame->R14, Thread->InitialStack, NewTrapFrame, OldTrapFrame);
+    }
+
     KiSh4ExitTrapFrame(NewTrapFrame);
 }
 
@@ -261,6 +273,14 @@ NtCallbackReturn(
 
     if (!Frame)
         return STATUS_NO_CALLBACK_ACTIVE;
+
+    if (KiSh4CallbackTraces < 400)
+    {
+        KiSh4CallbackTraces++;
+        DPRINT1("CB< t%p frame %p prev %p PR %lx R14 %lx status %lx SP %p initial %p trap %p\n",
+                Thread, Frame, Frame->CallbackStack, Frame->Pr, Frame->R14, CallbackStatus,
+                &Frame, Thread->InitialStack, Thread->TrapFrame);
+    }
 
     /* The result stays in user memory, as on the other architectures */
     *Frame->OutputBuffer = Result;

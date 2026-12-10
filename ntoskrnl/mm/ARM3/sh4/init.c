@@ -36,7 +36,7 @@
 #define MI_SH4_SYSTEM_PTE_SIZE      (32 * _1MB)
 
 /* The initial nonpaged pool of a 16 MB machine */
-#define MI_SH4_INITIAL_NONPAGED_POOL_SIZE   (1 * _1MB)
+#define MI_SH4_INITIAL_NONPAGED_POOL_SIZE   (512 * 1024)
 
 /* GLOBALS *******************************************************************/
 
@@ -197,7 +197,8 @@ MiComputeNonPagedPoolVa(IN ULONG FreePages)
 {
     PFN_NUMBER PoolPages;
 
-    /* A Dreamcast has 16 MB: start with a 1 MB pool unless told otherwise */
+    /* A Dreamcast has 16 MB: start with a 512 KB pool unless told
+       otherwise (it grows on demand) */
     if (!MmSizeOfNonPagedPoolInBytes)
         MmSizeOfNonPagedPoolInBytes = MI_SH4_INITIAL_NONPAGED_POOL_SIZE;
 
@@ -487,6 +488,148 @@ MiInitMachineDependent(IN PLOADER_PARAMETER_BLOCK LoaderBlock)
 
     /* All done */
     return STATUS_SUCCESS;
+}
+
+
+/*
+ * SH-4 bring-up: where the 16 MB go. Every physical page by list, and the
+ * active ones by the virtual address their PTE maps (the PFN's PteAddress
+ * in the self map). Pages without such a PTE are the P1 ones: kernel and
+ * boot images, kernel stacks, loader data. The old memory manager's
+ * consumer count (section and cache pages) is printed too; those pages are
+ * also counted by address. NtQuerySystemInformation(SystemFullMemory-
+ * Information) prints it.
+ */
+typedef enum _MI_SH4_CENSUS
+{
+    MiSh4User,
+    MiSh4PageTables,
+    MiSh4Hyperspace,
+    MiSh4SystemCache,
+    MiSh4SystemView,
+    MiSh4Session,
+    MiSh4PagedPool,
+    MiSh4SystemPtes,
+    MiSh4PfnDatabase,
+    MiSh4NonPagedPool,
+    MiSh4OtherMapped,
+    MiSh4OldMm,
+    MiSh4NoPte,
+    MiSh4CensusMax
+} MI_SH4_CENSUS;
+
+static const PCSTR MiSh4CensusNames[MiSh4CensusMax] =
+{
+    "user", "page tables", "hyperspace", "system cache", "system views",
+    "session", "paged pool", "system PTEs (drivers, mapped)", "PFN database",
+    "nonpaged pool", "other mapped", "old memory manager (reverse mapped)",
+    "P1 (kernel, stacks, loader)"
+};
+
+/* "Other mapped" pages by 1 MB region of the address they map */
+#define MI_SH4_CENSUS_REGIONS   8
+
+VOID
+NTAPI
+MiSh4MemoryCensus(VOID)
+{
+    ULONG Counts[MiSh4CensusMax] = { 0 };
+    ULONG RegionBase[MI_SH4_CENSUS_REGIONS] = { 0 }, RegionCount[MI_SH4_CENSUS_REGIONS] = { 0 };
+    ULONG Region, j;
+    ULONG Free = 0, Zeroed = 0, Standby = 0, Modified = 0, OtherList = 0;
+    PFN_NUMBER Page;
+    PMMPFN Pfn;
+    ULONG_PTR Address;
+    MI_SH4_CENSUS Kind;
+    KIRQL OldIrql;
+    ULONG i;
+
+    OldIrql = MiAcquirePfnLock();
+    for (Page = 0; Page <= MmHighestPhysicalPage; Page++)
+    {
+        Pfn = MiGetPfnEntry(Page);
+        if (!Pfn)
+            continue;
+
+        switch (Pfn->u3.e1.PageLocation)
+        {
+            case FreePageList: Free++; continue;
+            case ZeroedPageList: Zeroed++; continue;
+            case StandbyPageList: Standby++; continue;
+            case ModifiedPageList: Modified++; continue;
+            case ActiveAndValid: break;
+            default: OtherList++; continue;
+        }
+
+        /* Pages of the old memory manager (sections, cache) have reverse
+           mappings instead of a PTE address */
+        if (MmGetRmapListHeadPage(Page))
+        {
+            Counts[MiSh4OldMm]++;
+            continue;
+        }
+
+        if (((ULONG_PTR)Pfn->PteAddress < PTE_BASE) || ((ULONG_PTR)Pfn->PteAddress > PTE_TOP))
+        {
+            Counts[MiSh4NoPte]++;
+            continue;
+        }
+
+        Address = (ULONG_PTR)MiPteToAddress(Pfn->PteAddress);
+        if (Address < (ULONG_PTR)MmSystemRangeStart)
+            Kind = MiSh4User;
+        else if (Address >= 0xC0000000UL && Address < 0xC0400000UL)
+            Kind = MiSh4PageTables;
+        else if (Address >= 0xC0400000UL && Address < 0xC0800000UL)
+            Kind = MiSh4Hyperspace;
+        else if (Address >= 0xC1000000UL && Address < 0xC8000000UL)
+            Kind = MiSh4SystemCache;
+        else if (Address >= 0xC8000000UL && Address < 0xC9000000UL)
+            Kind = MiSh4SystemView;
+        else if (Address >= 0xC9000000UL && Address < 0xCB400000UL)
+            Kind = MiSh4Session;
+        else if (Address >= (ULONG_PTR)MmPagedPoolStart && Address <= (ULONG_PTR)MmPagedPoolEnd)
+            Kind = MiSh4PagedPool;
+        else if (Address >= 0xD8000000UL && Address < 0xDA000000UL)
+            Kind = MiSh4SystemPtes;
+        else if (Address >= 0xDA000000UL && Address < (ULONG_PTR)MmNonPagedPoolStart)
+            Kind = MiSh4PfnDatabase;
+        else if (Address >= (ULONG_PTR)MmNonPagedPoolStart && Address < 0xE0000000UL)
+            Kind = MiSh4NonPagedPool;
+        else
+            Kind = MiSh4OtherMapped;
+        Counts[Kind]++;
+
+        if (Kind == MiSh4OtherMapped)
+        {
+            Region = (ULONG)(Address >> 20);
+            for (j = 0; j < MI_SH4_CENSUS_REGIONS; j++)
+            {
+                if (!RegionCount[j] || (RegionBase[j] == Region))
+                {
+                    RegionBase[j] = Region;
+                    RegionCount[j]++;
+                    break;
+                }
+            }
+        }
+    }
+    MiReleasePfnLock(OldIrql);
+
+    DPRINT1("Memory: %lu KB available (free %lu, zeroed %lu, standby %lu KB), modified %lu KB, other lists %lu KB\n",
+            MmAvailablePages * 4, Free * 4, Zeroed * 4, Standby * 4, Modified * 4, OtherList * 4);
+    for (i = 0; i < MiSh4CensusMax; i++)
+    {
+        if (Counts[i])
+            DPRINT1("Memory:   %5lu KB %s\n", Counts[i] * 4, MiSh4CensusNames[i]);
+    }
+    DPRINT1("Memory:   (old memory manager: %lu KB of section and cache pages)\n",
+            MiMemoryConsumers[MC_USER].PagesUsed * 4);
+    for (j = 0; j < MI_SH4_CENSUS_REGIONS; j++)
+    {
+        if (RegionCount[j])
+            DPRINT1("Memory:   other mapped at %08lx: %lu KB\n", RegionBase[j] << 20, RegionCount[j] * 4);
+    }
 }
 
 /* EOF */

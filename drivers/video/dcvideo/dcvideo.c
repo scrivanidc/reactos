@@ -34,6 +34,9 @@
 
 DRIVER_INITIALIZE DriverEntry;
 
+/* ntoskrnl inbv.c (ndk/inbvfuncs.h, not available to drivers) */
+VOID NTAPI InbvNotifyDisplayOwnershipLost(_In_opt_ PVOID Callback);
+
 static
 VOID
 DcVideoModeInformation(
@@ -126,6 +129,12 @@ DcVideoDeviceControl(
             {
                 return DcVideoComplete(Irp, STATUS_INVALID_PARAMETER, 0);
             }
+            /* The display driver owns the screen from now on: the boot
+               video driver (and the screen debug output through it) must
+               not draw over it any more, as videoprt does on the first
+               open. A bug check takes the display back. */
+            InbvNotifyDisplayOwnershipLost(NULL);
+
             if (!(((PVIDEO_MODE)Buffer)->RequestedMode & VIDEO_MODE_NO_ZERO_MEMORY))
                 RtlZeroMemory(DCVIDEO_VRAM_P2, DCVIDEO_STRIDE * DCVIDEO_HEIGHT);
             return DcVideoComplete(Irp, STATUS_SUCCESS, 0);

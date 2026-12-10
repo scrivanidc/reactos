@@ -214,6 +214,14 @@ if(ARCH STREQUAL "sh4")
     # GCC 15 reports false positives on ReactOS list heads
     add_compile_options(-Wno-dangling-pointer)
 
+    # ...and, at -Os, on fixed addresses (HAL dispatch tables, the PCR,
+    # deliberate NULL accesses) and zero-length trailing arrays
+    add_compile_options(-Wno-array-bounds)
+
+    # At -Os GCC replaces paths it proves dereference NULL by a trap, which
+    # on SH is a call to abort() (absent from the kernel): keep the code
+    add_compile_options(-fno-isolate-erroneous-paths-dereference)
+
     # Kernel-mode ABI, the default (see PORTING-SH4.md): no FPU instruction
     # at all (FPU registers reserved, Renesas variadic convention, single-only
     # mode) and interrupt-masking atomics. Targets with the SH4_USER_MODE

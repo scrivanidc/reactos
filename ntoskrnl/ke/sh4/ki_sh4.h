@@ -186,6 +186,7 @@ typedef struct _KI_SH4_FAULT_RECORD
     ULONG Address;
     ULONG EventCode;
     ULONG Pc;
+    ULONG Pr;       /* Return address: the caller, for a call through NULL */
     ULONG Pde;      /* Page directory entry in memory at fault time */
     ULONG Pte;      /* Page table entry, 0xFFFFFFFF if the PDE is invalid */
 } KI_SH4_FAULT_RECORD, *PKI_SH4_FAULT_RECORD;

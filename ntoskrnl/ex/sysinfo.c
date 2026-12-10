@@ -1635,6 +1635,14 @@ QSI_DEF(SystemFullMemoryInformation)
 
     *Spi = MiMemoryConsumers[MC_USER].PagesUsed;
 
+#if defined(_M_SH)
+    {
+        /* SH-4 bring-up: print where the memory goes (mm/ARM3/sh4/init.c) */
+        VOID NTAPI MiSh4MemoryCensus(VOID);
+        MiSh4MemoryCensus();
+    }
+#endif
+
     return STATUS_SUCCESS;
 }
 

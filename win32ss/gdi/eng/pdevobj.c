@@ -344,6 +344,11 @@ PDEVOBJ_bEnableDirectDraw(
     PGD_DXDDENABLEDIRECTDRAW pfnDdEnableDirectDraw = (PGD_DXDDENABLEDIRECTDRAW)gpDxFuncs[DXG_INDEX_DxDdEnableDirectDraw].pfn;
     BOOL Success;
 
+    /* No DirectX graphics driver (dxg.sys, optional on SH: see
+       InitializeGreCSRSS): no DirectDraw, nothing to enable */
+    if (!pfnDdEnableDirectDraw)
+        return TRUE;
+
     /* Enable DirectDraw */
     TRACE("DxDdEnableDirectDraw(ppdev %p)\n", ppdev);
     Success = pfnDdEnableDirectDraw((HDEV)ppdev, TRUE);
@@ -358,6 +363,9 @@ PDEVOBJ_vResumeDirectDraw(
 {
     PGD_DXDDRESUMEDIRECTDRAW pfnDdResumeDirectDraw = (PGD_DXDDRESUMEDIRECTDRAW)gpDxFuncs[DXG_INDEX_DxDdResumeDirectDraw].pfn;
 
+    if (!pfnDdResumeDirectDraw)
+        return;
+
     /* Resume DirectDraw after mode change */
     TRACE("DxDdResumeDirectDraw(ppdev %p)\n", ppdev);
     pfnDdResumeDirectDraw((HDEV)ppdev, 0);
@@ -368,6 +376,9 @@ PDEVOBJ_vSuspendDirectDraw(
     _Inout_ PPDEVOBJ ppdev)
 {
     PGD_DXDDSUSPENDDIRECTDRAW pfnDdSuspendDirectDraw = (PGD_DXDDSUSPENDDIRECTDRAW)gpDxFuncs[DXG_INDEX_DxDdSuspendDirectDraw].pfn;
+
+    if (!pfnDdSuspendDirectDraw)
+        return;
 
     /* Suspend DirectDraw for mode change */
     TRACE("DxDdSuspendDirectDraw(ppdev %p)\n", ppdev);
@@ -380,6 +391,9 @@ PDEVOBJ_vSwitchDirectDraw(
     _Inout_ PPDEVOBJ ppdev2)
 {
     PGD_DXDDDYNAMICMODECHANGE pfnDdDynamicModeChange = (PGD_DXDDDYNAMICMODECHANGE)gpDxFuncs[DXG_INDEX_DxDdDynamicModeChange].pfn;
+
+    if (!pfnDdDynamicModeChange)
+        return;
 
     /* Switch DirectDraw instances between the PDEVs */
     TRACE("DxDdDynamicModeChange(ppdev %p, ppdev2 %p)\n", ppdev, ppdev2);

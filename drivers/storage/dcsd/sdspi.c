@@ -112,6 +112,7 @@ static int SdBlockAddressing;
 static int SdCrcEnabled;
 static unsigned SdRetries;
 static const char *SdError = "not initialized";
+static char SdStatusText[] = "write status error (CMD13 R1 xx R2 xx)";
 
 static inline uint8_t SciRead8(uintptr_t Address)
 {
@@ -666,14 +667,21 @@ int DcSdWriteBlock(uint32_t Block, const void *Buffer)
         else if (SdSendData(Buffer, 512) == 0)
         {
             /* The programming status: R2 = R1 and a second status byte */
+            static const char Hex[] = "0123456789abcdef";
+            uint8_t R2;
+
             Status = SdCommand(SD_CMD13_SEND_STATUS, 0);
-            Status |= SdExchange(0xFF);
-            if (Status == 0)
+            R2 = SdExchange(0xFF);
+            if ((Status | R2) == 0)
             {
                 SdDeselect();
                 return 0;
             }
-            SdError = "write status error (CMD13)";
+            SdStatusText[29] = Hex[Status >> 4];
+            SdStatusText[30] = Hex[Status & 15];
+            SdStatusText[35] = Hex[R2 >> 4];
+            SdStatusText[36] = Hex[R2 & 15];
+            SdError = SdStatusText;
         }
         SdDeselect();
     }

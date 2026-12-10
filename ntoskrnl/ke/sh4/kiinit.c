@@ -67,6 +67,12 @@ KiInitMachineDependent(VOID)
     /* No optional processor features to enable. Phase 1 at PASSIVE_LEVEL,
        before the built-in drivers start: check exception handling. */
     KiSh4SehSelfTest();
+
+    /* SH-4 bring-up: the hardware write watchpoint (trapc.c) */
+    {
+        VOID NTAPI KiSh4UbcSelfTest(VOID);
+        KiSh4UbcSelfTest();
+    }
 }
 
 static

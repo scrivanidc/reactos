@@ -142,7 +142,9 @@ sh4_pe_module(user32
     OBJECTS sh4_user32_objs
     LIBRARIES sh4_user32_vista_objs sh4_um_user32_wsprintf sh4_um_wine
               sh4_win32ksys_objs sh4_um_pseh sh4_um_gui_stubs
-    IMPORTS gdi32 advapi32 kernel32 ntdll)
+    IMPORTS gdi32 advapi32 kernel32 ntdll
+    # Cursors, window button bitmaps, dialogs, menus, strings
+    RESOURCES ${USER32_DIR}/user32.rc)
 
 # advapi32.h includes the RPC client headers (only the headers are used)
 set(IDL_DIR ${REACTOS_SOURCE_DIR}/sdk/include/reactos/idl)

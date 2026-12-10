@@ -45,9 +45,14 @@ KiSh4Report(
         InbvDisplayString((PCHAR)String);
 }
 
+/* Where drivers loaded from disk live (system PTE space, see mminit.c) */
+#define KI_SH4_DRIVER_SPACE_START   0xD8000000UL
+#define KI_SH4_DRIVER_SPACE_END     0xDA000000UL
+
 /*
  * Print the words of the stack that look like return addresses into the
- * kernel code: a heuristic call trace, resolved with the kernel map.
+ * kernel code or into drivers loaded from disk (whose load addresses the
+ * log shows): a heuristic call trace, resolved with the image maps.
  */
 static
 VOID
@@ -77,8 +82,13 @@ KiSh4ReportStack(
             break;
 
         Value = Stack[i];
-        if ((Value < CodeStart) || (Value >= CodeEnd) || (Value & 1))
+        if (Value & 1)
             continue;
+        if (((Value < CodeStart) || (Value >= CodeEnd)) &&
+            ((Value < KI_SH4_DRIVER_SPACE_START) || (Value >= KI_SH4_DRIVER_SPACE_END)))
+        {
+            continue;
+        }
 
         Length += sprintf(Buffer + Length, " %08lx", Value);
         if ((++Found % 6) == 0)
@@ -104,14 +114,14 @@ KiSh4ReportFaults(VOID)
     CHAR Buffer[96];
     ULONG i;
 
-    KiSh4Report("*** Last page faults (address event pc pde pte):\n");
+    KiSh4Report("*** Last page faults (address event pc pr pde pte):\n");
     for (i = 0; i < KI_SH4_FAULT_RECORDS; i++)
     {
         Record = &KiSh4FaultRecords[(KiSh4FaultRecordIndex + i) % KI_SH4_FAULT_RECORDS];
         if (!Record->EventCode)
             continue;
-        sprintf(Buffer, "  %08lx %03lx %08lx %08lx %08lx\n",
-                Record->Address, Record->EventCode, Record->Pc,
+        sprintf(Buffer, "  %08lx %03lx %08lx %08lx %08lx %08lx\n",
+                Record->Address, Record->EventCode, Record->Pc, Record->Pr,
                 Record->Pde, Record->Pte);
         KiSh4Report(Buffer);
     }
@@ -553,6 +563,22 @@ KiDispatchException(IN PEXCEPTION_RECORD ExceptionRecord,
             /* Exception was handled */
             goto Handled;
         }
+
+        /* SH-4 bring-up: the registers of the context that failed, and the
+           return addresses on its stack (not the bug check's) */
+        {
+            extern ULONG KiSh4LastService;
+            DPRINT1("Kernel exception %lx at %08lx: PR %08lx SR %08lx GBR %08lx, last service %lx\n",
+                    ExceptionRecord->ExceptionCode, TrapFrame->Spc, TrapFrame->PR,
+                    TrapFrame->Ssr, TrapFrame->GBR, KiSh4LastService);
+        }
+        DPRINT1("  R0 %08lx R1 %08lx R2 %08lx R3 %08lx R4 %08lx R5 %08lx R6 %08lx R7 %08lx\n",
+                TrapFrame->R0, TrapFrame->R1, TrapFrame->R2, TrapFrame->R3,
+                TrapFrame->R4, TrapFrame->R5, TrapFrame->R6, TrapFrame->R7);
+        DPRINT1("  R8 %08lx R9 %08lx R10 %08lx R11 %08lx R12 %08lx R13 %08lx R14 %08lx R15 %08lx\n",
+                TrapFrame->R8, TrapFrame->R9, TrapFrame->R10, TrapFrame->R11,
+                TrapFrame->R12, TrapFrame->R13, TrapFrame->R14, TrapFrame->R15);
+        KiSh4ReportStack(TrapFrame->R15);
 
         /* Third strike; you're out */
         KeBugCheckEx(KMODE_EXCEPTION_NOT_HANDLED,
