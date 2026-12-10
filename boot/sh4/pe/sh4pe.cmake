@@ -134,6 +134,8 @@ function(sh4_sources_from VARIABLE CMAKEFILE)
         set(_dir ${S_BASEDIR})
     endif()
     file(READ ${CMAKEFILE} _content)
+    # Commented-out entries ("# file.c") are not sources
+    string(REGEX REPLACE "#[^\n]*" "" _content "${_content}")
     string(REGEX MATCHALL "list\\(APPEND ${S_LIST}[^)]*\\)" _lists "${_content}")
     set(_files)
     foreach(_list ${_lists})

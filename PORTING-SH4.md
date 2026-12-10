@@ -366,6 +366,16 @@ each area borrows from the closest existing design:
   dcwin32, standing in for winlogon, passes `WinSta0\Default`.
   `conwnd.c` is built with `-fno-tree-ter`: GCC 15 for SH fails to
   allocate R0 around the inlined gUSA sequence of `_InterlockedExchange16`.
+* **C runtime** (`boot/sh4/msvcrt`). The Wine-based msvcrt is too large
+  for the free memory, so msvcrt.dll exports only what the programs built
+  so far import (`msvcrt_sh4.spec`). The string, memory and formatting
+  routines forward to ntdll. `msvcrt_sh4.c` has the heap (process heap),
+  a process-wide errno, the current directory routines and a stdio
+  subset: files opened read-only in text mode, read with `fgetws`. There
+  are no pipes: `_wpopen` fails, so `FOR /F` cannot read a command's
+  output. Programs with `wmain` link `wmaincrt.c`, which splits the
+  command line the Microsoft way and passes no environment. cmd.exe is
+  built unchanged (`boot/sh4/cmd`); dcwin32 starts it in `C:\`.
 * **Input** (`drivers/input/dcmaple/dcmaple.c`). One driver stands in for
   the keyboard and mouse port and class drivers: `\Device\KeyboardClass0`
   and `\Device\PointerClass0`, read by win32k's raw input thread. A 20 ms

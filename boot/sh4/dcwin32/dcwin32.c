@@ -675,12 +675,14 @@ DcTestProcess(VOID)
     CloseHandle(ProcessInfo.hProcess);
 }
 
-/* Start the console test program in a console of its own (consrv) */
+/* Start the command processor in a console of its own (consrv), in the
+   root of the system drive (dccon.exe, the console test program, is still
+   on the card) */
 static
 VOID
 DcStartConsole(VOID)
 {
-    CHAR CommandLine[] = "C:\\ReactOS\\System32\\dccon.exe";
+    CHAR CommandLine[] = "C:\\ReactOS\\System32\\cmd.exe";
     STARTUPINFOA StartupInfo;
     PROCESS_INFORMATION ProcessInfo;
 
@@ -694,12 +696,12 @@ DcStartConsole(VOID)
     StartupInfo.cb = sizeof(StartupInfo);
     StartupInfo.lpDesktop = Desktop;
     if (!CreateProcessA(NULL, CommandLine, NULL, NULL, FALSE, CREATE_NEW_CONSOLE,
-                        NULL, NULL, &StartupInfo, &ProcessInfo))
+                        NULL, "C:\\", &StartupInfo, &ProcessInfo))
     {
-        DcPrint("dcwin32: cannot start dccon.exe, error %lu\r\n", GetLastError());
+        DcPrint("dcwin32: cannot start cmd.exe, error %lu\r\n", GetLastError());
         return;
     }
-    DcPrint("dcwin32: started dccon.exe, process %lu\r\n", ProcessInfo.dwProcessId);
+    DcPrint("dcwin32: started cmd.exe, process %lu\r\n", ProcessInfo.dwProcessId);
     CloseHandle(ProcessInfo.hThread);
     CloseHandle(ProcessInfo.hProcess);
 }

@@ -32,7 +32,6 @@ foreach(_line ${_advapi32_lines})
 endforeach()
 file(WRITE ${ADVAPI32_SH4_SPEC} "${_advapi32_spec}")
 sh4_pe_declare_import(advapi32 advapi32.dll ${ADVAPI32_SH4_SPEC})
-sh4_pe_declare_import(msvcrt msvcrt.dll ${REACTOS_SOURCE_DIR}/dll/win32/msvcrt/msvcrt.spec)
 
 # win32k system call stubs
 add_library(sh4_win32ksys_objs OBJECT win32ksys.S)
@@ -131,7 +130,7 @@ sh4_pe_module(gdi32
               sh4_win32ksys_objs sh4_um_atan2 sh4_um_pseh
     IMPORTS user32 advapi32 kernel32 ntdll)
 
-# The C runtime comes from ntdll, and from um_stubs.c (no msvcrt.dll yet)
+# The C runtime comes from ntdll, and from um_stubs.c (not from msvcrt.dll)
 sh4_pe_module(user32
     DLL
     FILE user32.dll

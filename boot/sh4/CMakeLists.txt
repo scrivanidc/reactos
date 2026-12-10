@@ -152,8 +152,11 @@ add_subdirectory(gui)
 
 # The Win32 test program (imports user32 and gdi32)
 add_subdirectory(dcwin32)
+# The C runtime (msvcrt.dll) and the command processor (cmd.exe)
+add_subdirectory(msvcrt)
+add_subdirectory(cmd)
 set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
-    advapi32 gdi32 user32 winsrv framebuf kbdus)
+    advapi32 gdi32 user32 winsrv framebuf kbdus msvcrt cmd)
 set(DC_SDCARD_DRIVERS null dcvideo dcmaple)
 
 # Fonts (win32k loads what \SystemRoot\Fonts holds): the user interface
