@@ -370,6 +370,52 @@ DcFreeKb(VOID)
    station (win32k accepts that only from the logon process) */
 BOOL WINAPI RegisterLogonProcess(DWORD ProcessId, BOOL Register);
 
+/* Rectangle of one text line of the test window (line 1 typed text,
+   2 last event): inside color band number Line */
+static
+VOID
+DcLineRect(
+    _In_ const RECT *Client,
+    _In_ ULONG Line,
+    _Out_ RECT *Rect)
+{
+    *Rect = *Client;
+    Rect->top = Client->bottom * Line / 6 + 12;
+    Rect->bottom = Rect->top + 24;
+}
+
+/* Repaint one text line */
+static
+VOID
+DcInvalidateLine(
+    _In_ HWND Window,
+    _In_ ULONG Line)
+{
+    RECT Client, Rect;
+
+    GetClientRect(Window, &Client);
+    DcLineRect(&Client, Line, &Rect);
+    InvalidateRect(Window, &Rect, FALSE);
+}
+
+/* Repaint the 7x7 click marker */
+static
+VOID
+DcInvalidateMarker(
+    _In_ HWND Window,
+    _In_ const POINT *Click)
+{
+    RECT Rect;
+
+    if (Click->x < 0)
+        return;
+    Rect.left = Click->x - 3;
+    Rect.top = Click->y - 3;
+    Rect.right = Click->x + 4;
+    Rect.bottom = Click->y + 4;
+    InvalidateRect(Window, &Rect, FALSE);
+}
+
 static
 LRESULT
 CALLBACK
@@ -390,9 +436,10 @@ DcWindowProc(
     static WCHAR Event[96] = L"Keyboard, mouse or controller...";
     static POINT Click = { -1, -1 };
     PAINTSTRUCT Paint;
-    RECT Client, Band, Marker;
+    RECT Client, Band, Marker, TypedRect, EventRect;
     HBRUSH Brush;
     HDC Dc;
+    INT SavedDc;
     ULONG i;
 
     switch (Message)
@@ -403,7 +450,7 @@ DcWindowProc(
             else if ((WParam >= L' ') && (TypedLength < RTL_NUMBER_OF(Typed) - 2))
                 Typed[TypedLength++] = (WCHAR)WParam;
             Typed[TypedLength] = UNICODE_NULL;
-            InvalidateRect(Window, NULL, FALSE);
+            DcInvalidateLine(Window, 1);
             return 0;
 
         case WM_KEYDOWN:
@@ -412,26 +459,28 @@ DcWindowProc(
                       (Message == WM_KEYDOWN) ? L"down" : L"up",
                       (UINT)WParam, (UINT)((LParam >> 16) & 0x1FF));
             DcPrint("dcwin32: %S\r\n", Event);
-            InvalidateRect(Window, NULL, FALSE);
+            DcInvalidateLine(Window, 2);
             return 0;
 
         case WM_LBUTTONDOWN:
         case WM_RBUTTONDOWN:
         case WM_MBUTTONDOWN:
+            DcInvalidateMarker(Window, &Click);
             Click.x = (SHORT)LOWORD(LParam);
             Click.y = (SHORT)HIWORD(LParam);
+            DcInvalidateMarker(Window, &Click);
             wsprintfW(Event, L"%s button at %d, %d",
                       (Message == WM_LBUTTONDOWN) ? L"Left" :
                       (Message == WM_RBUTTONDOWN) ? L"Right" : L"Middle",
                       Click.x, Click.y);
             DcPrint("dcwin32: %S\r\n", Event);
-            InvalidateRect(Window, NULL, FALSE);
+            DcInvalidateLine(Window, 2);
             return 0;
 
         case WM_MOUSEWHEEL:
             wsprintfW(Event, L"Wheel %d", (SHORT)HIWORD(WParam));
             DcPrint("dcwin32: %S\r\n", Event);
-            InvalidateRect(Window, NULL, FALSE);
+            DcInvalidateLine(Window, 2);
             return 0;
 
         case WM_TIMER:
@@ -442,6 +491,14 @@ DcWindowProc(
             DcPaintCount++;
             Dc = BeginPaint(Window, &Paint);
             GetClientRect(Window, &Client);
+            DcLineRect(&Client, 1, &TypedRect);
+            DcLineRect(&Client, 2, &EventRect);
+
+            /* The bands leave out the two changing lines: those are drawn
+               opaque below, so they never show an empty band (flicker) */
+            SavedDc = SaveDC(Dc);
+            ExcludeClipRect(Dc, TypedRect.left, TypedRect.top, TypedRect.right, TypedRect.bottom);
+            ExcludeClipRect(Dc, EventRect.left, EventRect.top, EventRect.right, EventRect.bottom);
             for (i = 0; i < RTL_NUMBER_OF(Colors); i++)
             {
                 Band = Client;
@@ -451,11 +508,15 @@ DcWindowProc(
                 FillRect(Dc, &Band, Brush);
                 DeleteObject(Brush);
             }
+            RestoreDC(Dc, SavedDc);
+
             SetBkMode(Dc, TRANSPARENT);
             SetTextColor(Dc, RGB(0xFF, 0xFF, 0xFF));
             TextOutW(Dc, 16, 16, Text, RTL_NUMBER_OF(Text) - 1);
-            TextOutW(Dc, 16, Client.bottom / 6 + 12, Typed, TypedLength);
-            TextOutW(Dc, 16, Client.bottom * 2 / 6 + 12, Event, lstrlenW(Event));
+            SetBkColor(Dc, Colors[1]);
+            ExtTextOutW(Dc, 16, TypedRect.top, ETO_OPAQUE, &TypedRect, Typed, TypedLength, NULL);
+            SetBkColor(Dc, Colors[2]);
+            ExtTextOutW(Dc, 16, EventRect.top, ETO_OPAQUE, &EventRect, Event, lstrlenW(Event), NULL);
             if (Click.x >= 0)
             {
                 Marker.left = Click.x - 3;

@@ -343,7 +343,11 @@ each area borrows from the closest existing design:
   full, no guard page): a system service whose trap frame lands within
   2 KB of the stack limit stops the system with
   `UNEXPECTED_KERNEL_MODE_TRAP` (8), the x86 code for a kernel stack
-  overflow, instead of corrupting memory.
+  overflow, instead of corrupting memory. When the callback returns with
+  GDI calls left in the TEB batch, `KeUserModeCallback` runs them
+  (`KeGdiFlushUserBatch`), like the other architectures: win32k draws
+  window captions through a callback to user32/gdi32 `ExtTextOutW`, which
+  only batches the text.
 * **GUI.** win32k.sys, ftfd.dll (FreeType), gdi32, user32 (with its
   resources) and winsrv (USER server only) are built from the unchanged
   sources, with a few `_M_SH` changes: DirectX is optional (no dxg.sys),
@@ -373,6 +377,15 @@ each area borrows from the closest existing design:
   it showed up as a return to address 0 only when a user debug print inside
   a callback found its thread owning the FPU. Check new assembly with a
   disassembly, or with a scan of the immediates.
+* **Video RAM takes no 8-bit writes.** A byte store into the frame buffer
+  changes only part of the pixel. The generic C `memcpy`/`memmove`/`memset`
+  of the kernel CRT (libcntpr) copy one byte at a time, so every
+  same-format blit to the screen (`RtlMoveMemory` in the DIB code: the
+  software pointer's save-under, window moves) left green-tinted garbage.
+  `sdk/lib/crt/mem/sh4` has word-sized versions (32-bit, 16-bit when only
+  2-byte alignment is shared, bytes only at the edges), which are also
+  much faster. Anything else that writes video memory must use 16- or
+  32-bit stores.
 
 ## Source layout
 

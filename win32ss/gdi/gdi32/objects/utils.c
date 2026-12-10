@@ -422,8 +422,20 @@ EnumLogFontExW2A( LPENUMLOGFONTEXA fontA, CONST ENUMLOGFONTEXW *fontW )
 */
 BOOL WINAPI LoadLPK(INT LpkFunctionID)
 {
+#ifdef _M_SH
+    /* Without lpk.dll every text call searched the disk for it again */
+    static BOOL LpkMissing = FALSE;
+
+    if (!hLpk && !LpkMissing)
+    {
+        hLpk = LoadLibraryW(L"lpk.dll");
+        if (!hLpk)
+            LpkMissing = TRUE;
+    }
+#else
     if(!hLpk) // Check if the DLL is already loaded
         hLpk = LoadLibraryW(L"lpk.dll");
+#endif
 
     if (hLpk)
     {

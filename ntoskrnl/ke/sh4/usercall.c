@@ -137,6 +137,8 @@ KeUserModeCallback(IN ULONG RoutineIndex,
     PKTRAP_FRAME TrapFrame = Thread->TrapFrame;
     KSH4_CALLBACK_INFO Info;
     ULONG_PTR UserStack;
+    ULONG GdiBatchCount;
+    NTSTATUS Status;
 
     ASSERT(KeGetPreviousMode() == UserMode);
     ASSERT(TrapFrame && KiUserTrap(TrapFrame));
@@ -171,7 +173,30 @@ KeUserModeCallback(IN ULONG RoutineIndex,
     Info.UserStack = UserStack;
     Info.Result = Result;
     Info.ResultLength = ResultLength;
-    return KiSh4CallUserMode(&Info);
+    Status = KiSh4CallUserMode(&Info);
+
+    /* GDI calls made by the callback may still sit in the TEB batch (text
+       drawn for the kernel through USER32_CALLBACK_LPK, for one): run them
+       now, while the DC is in the state the kernel set up. Keep the
+       callback's result on the user stack out of reach meanwhile. */
+    _SEH2_TRY
+    {
+        GdiBatchCount = ((PTEB)Thread->Teb)->GdiBatchCount;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        GdiBatchCount = 0;
+    }
+    _SEH2_END;
+
+    if (GdiBatchCount && KeGdiFlushUserBatch)
+    {
+        TrapFrame->R15 -= 256;
+        KeGdiFlushUserBatch();
+        TrapFrame->R15 += 256;
+    }
+
+    return Status;
 }
 
 /*

@@ -14,6 +14,17 @@ if(ARCH STREQUAL "i386")
     #list(APPEND CRT_MEM_ASM_SOURCE
     #    ${LIBCNTPR_MEM_ASM_SOURCE}
     #)
+elseif(ARCH STREQUAL "sh4")
+    # Word copies: faster, and the Dreamcast video RAM takes no byte writes
+    list(APPEND LIBCNTPR_MEM_SOURCE
+        mem/memchr.c
+        mem/sh4/memcpy.c
+        mem/sh4/memset.c
+    )
+    if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+        set_source_files_properties(mem/sh4/memcpy.c mem/sh4/memset.c
+            PROPERTIES COMPILE_FLAGS "-fno-tree-loop-distribute-patterns")
+    endif()
 else()
     list(APPEND LIBCNTPR_MEM_SOURCE
         mem/memchr.c
