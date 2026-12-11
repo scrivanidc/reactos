@@ -839,6 +839,42 @@ DcTestCommonControls(
     SetFocus(Window);
 }
 
+/*
+ * C++ and ATL (dcatl.dll, explorer's runtime): DcAtlTest creates an ATL
+ * window in the right half of the first two color bands and shows its
+ * results there
+ */
+typedef BOOL (WINAPI *PDC_ATL_TEST)(HWND, LONG, LONG, LONG, LONG);
+
+static
+VOID
+DcTestAtl(
+    _In_ HWND Window)
+{
+    PDC_ATL_TEST DcAtlTest;
+    HMODULE Atl;
+    RECT Client;
+
+    DcPrint("dcwin32: %lu KB free before dcatl\r\n", DcFreeKb());
+    Atl = LoadLibraryW(L"dcatl.dll");
+    if (!Atl)
+    {
+        DcPrint("dcwin32: cannot load dcatl.dll, error %lu\r\n", GetLastError());
+        return;
+    }
+    DcAtlTest = (PDC_ATL_TEST)GetProcAddress(Atl, "DcAtlTest");
+    if (!DcAtlTest)
+    {
+        DcPrint("dcwin32: dcatl.dll has no DcAtlTest\r\n");
+        return;
+    }
+
+    GetClientRect(Window, &Client);
+    if (!DcAtlTest(Window, Client.right / 2 + 8, 6, Client.right - 8, Client.bottom * 2 / 6 - 6))
+        DcPrint("dcwin32: DcAtlTest failed, error %lu\r\n", GetLastError());
+    DcPrint("dcwin32: dcatl done, %lu KB free\r\n", DcFreeKb());
+}
+
 /* Start the command processor in a console of its own (consrv), in the
    root of the system drive (dccon.exe, the console test program, is still
    on the card) */
@@ -904,6 +940,7 @@ DcWin32Startup(VOID)
     if (Window)
     {
         DcTestCommonControls(Window);
+        DcTestAtl(Window);
         DcStartConsole();
     }
     DcPrint("dcwin32: tests done\r\n");

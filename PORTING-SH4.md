@@ -517,6 +517,27 @@ each area borrows from the closest existing design:
   `guiddef.h` leaves `DECLSPEC_SELECTANY` off the GUID declarations on
   `__sh__`, and the uuid objects are built with it empty. The reduced
   advapi32 gained the SID functions comctl32 and uxtheme import.
+* **C++ runtime** (`boot/sh4/cpprt`). The C++ modules are built as upstream
+  builds them, without exceptions and RTTI. The toolchain's libsupc++ is
+  built for newlib and KallistiOS threads, so `cpprt_sh4.cpp` has what
+  they need of it: operator new/delete on msvcrt's heap (a failed
+  allocation raises STATUS_NO_MEMORY), `std::nothrow`, the guards of local
+  statics, and the pure/deleted virtual handlers. GCC puts the last two in
+  the vtables by their bare assembler names, without the `_` of C names
+  on SH. `crtinit_sh4.c` runs the `.ctors` (between `__CTOR_LIST__` and
+  0, last first), keeps the `__cxa_atexit` destructors of the module
+  (`__dso_handle`), and is the entry of a C++ DLL (`__DllMainCRTStartup`).
+  The ATL window thunk (`atlwin.h`, `_M_SH`) is `mov.l` this into r4,
+  `mov.l` the procedure into r0, `jmp @r0`. `dcatl.dll` tests all this from
+  dcwin32.
+* **Narrow return values across system calls.** The kernel is built with
+  `-mrenesas`, whose functions leave the upper bits of an 8 or 16-bit
+  return value to the caller; user-mode code (the GCC ABI) expects the
+  function to extend them. The user-mode stubs of the services returning
+  BOOLEAN, WORD, RTL_ATOM or SHORT (`boot/sh4/gui/win32ksys.S`,
+  `dll/ntdll/dispatch/sh4/syscall.S`) extend R0. The first ATL window
+  showed it: its class atom came back as 0xFFFFC035, which `IS_ATOM`
+  rejects. Arguments need nothing: a Renesas function extends its own.
 * **Input** (`drivers/input/dcmaple/dcmaple.c`). One driver stands in for
   the keyboard and mouse port and class drivers: `\Device\KeyboardClass0`
   and `\Device\PointerClass0`, read by win32k's raw input thread. A 20 ms

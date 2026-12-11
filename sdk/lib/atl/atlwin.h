@@ -251,6 +251,32 @@ struct thunkCode
 };
 #pragma pack(pop)
 
+#elif defined(_M_SH)
+
+#pragma pack(push,4)
+struct thunkCode
+{
+    WORD  m_mov_r4; /* mov.l @(4,pc), r4: m_this */
+    WORD  m_mov_r0; /* mov.l @(8,pc), r0: m_proc */
+    WORD  m_jmp;    /* jmp @r0 */
+    WORD  m_nop;    /* nop, in the delay slot */
+    DWORD m_this;
+    DWORD m_proc;
+
+    void
+    Init(WNDPROC proc, void *pThis)
+    {
+        m_mov_r4 = 0xD401;
+        m_mov_r0 = 0xD002;
+        m_jmp = 0x402B;
+        m_nop = 0x0009;
+        m_this = (DWORD)pThis;
+        m_proc = (DWORD)proc;
+        FlushInstructionCache(GetCurrentProcess(), this, sizeof(thunkCode));
+    }
+};
+#pragma pack(pop)
+
 #else
 #error ARCH not supported
 #endif

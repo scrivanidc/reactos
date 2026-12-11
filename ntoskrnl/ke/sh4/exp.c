@@ -179,6 +179,83 @@ KiSh4ReportAssertion(
 }
 #endif
 
+/*
+ * SH-4 bring-up: a user-mode access fault, before the user-mode handlers
+ * see it (they may end the process without a word): the registers, and
+ * the words of the user stack that look like return addresses into the
+ * executable (0x00400000) or the DLLs, resolved with the image maps, after
+ * the first words of the stack as they are. The report is written in one
+ * piece, straight to the port at HIGH_LEVEL: through DbgPrint, from the
+ * dispatch of a user exception, it came out mangled and repeated.
+ */
+#define KI_SH4_USER_REPORT_RAW      16
+#define KI_SH4_USER_REPORT_VALUES   24
+
+static CHAR KiSh4UserReport[1024];
+static LONG KiSh4UserReportBusy;
+
+static
+VOID
+KiSh4ReportUserFault(
+    _In_ PEXCEPTION_RECORD ExceptionRecord,
+    _In_ PCONTEXT Context)
+{
+    PULONG_PTR Stack = (PULONG_PTR)(Context->R15 & ~3);
+    ULONG_PTR Raw[KI_SH4_USER_REPORT_RAW], Values[KI_SH4_USER_REPORT_VALUES], Value;
+    ULONG RawCount = 0, Found = 0, Length, i;
+    KIRQL OldIrql;
+
+    if (InterlockedExchange(&KiSh4UserReportBusy, 1))
+        return;
+
+    /* Up the stack, until its end (the read fails) */
+    _SEH2_TRY
+    {
+        for (i = 0; (i < 512) && (Found < KI_SH4_USER_REPORT_VALUES); i++)
+        {
+            ProbeForRead(&Stack[i], sizeof(ULONG_PTR), sizeof(ULONG_PTR));
+            Value = Stack[i];
+            if (i < KI_SH4_USER_REPORT_RAW)
+                Raw[RawCount++] = Value;
+            if (Value & 1)
+                continue;
+            if (((Value >= 0x00400000) && (Value < 0x00500000)) ||
+                ((Value >= 0x10000000) && (Value < 0x7FFE0000)))
+            {
+                Values[Found++] = Value;
+            }
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+    }
+    _SEH2_END;
+
+    Length = sprintf(KiSh4UserReport,
+                     "*** User exception %08lx at %08lx in %.16s: address %08lx, PR %08lx\n"
+                     "  R0 %08lx R1 %08lx R2 %08lx R3 %08lx R4 %08lx R5 %08lx R6 %08lx R7 %08lx\n"
+                     "  R8 %08lx R9 %08lx R10 %08lx R11 %08lx R12 %08lx R13 %08lx R14 %08lx R15 %08lx\n"
+                     "  stack:",
+                     ExceptionRecord->ExceptionCode, Context->Fir,
+                     PsGetCurrentProcess()->ImageFileName,
+                     ExceptionRecord->ExceptionInformation[1], Context->PR,
+                     Context->R0, Context->R1, Context->R2, Context->R3,
+                     Context->R4, Context->R5, Context->R6, Context->R7,
+                     Context->R8, Context->R9, Context->R10, Context->R11,
+                     Context->R12, Context->R13, Context->R14, Context->R15);
+    for (i = 0; i < RawCount; i++)
+        Length += sprintf(KiSh4UserReport + Length, "%s %08lx", (i && !(i % 8)) ? "\n        " : "", Raw[i]);
+    Length += sprintf(KiSh4UserReport + Length, "\n  code?:");
+    for (i = 0; i < Found; i++)
+        Length += sprintf(KiSh4UserReport + Length, "%s %08lx", (i && !(i % 8)) ? "\n        " : "", Values[i]);
+    strcpy(KiSh4UserReport + Length, "\n");
+
+    KeRaiseIrql(HIGH_LEVEL, &OldIrql);
+    KiSh4EarlyPrint(KiSh4UserReport);
+    KeLowerIrql(OldIrql);
+    InterlockedExchange(&KiSh4UserReportBusy, 0);
+}
+
 /* SR bits user code may change: T, S, Q, M */
 #define KI_SH4_SR_USER_FLAGS    (SH4_SR_T | SH4_SR_S | SH4_SR_Q | SH4_SR_M)
 
@@ -589,6 +666,13 @@ KiDispatchException(IN PEXCEPTION_RECORD ExceptionRecord,
         /* User mode exception, was it first-chance? */
         if (FirstChance)
         {
+            if ((ExceptionRecord->ExceptionCode == STATUS_ACCESS_VIOLATION) ||
+                (ExceptionRecord->ExceptionCode == STATUS_DATATYPE_MISALIGNMENT) ||
+                (ExceptionRecord->ExceptionCode == STATUS_ILLEGAL_INSTRUCTION))
+            {
+                KiSh4ReportUserFault(ExceptionRecord, &Context);
+            }
+
             /*
              * Break into the kernel debugger unless a user mode debugger
              * is present or user mode exceptions are ignored, except if this

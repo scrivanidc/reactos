@@ -185,3 +185,26 @@ sh4_pe_module(comctl32
     OLDNAMES
     DELAY_IMPORTS winmm uxtheme
     RESOURCES ${COMCTL32_DIR}/rsrc.rc)
+
+# dcatl.dll: the C++ and ATL test DLL of dcwin32 (boot/sh4/dcwin32), built
+# as the C++ modules are: no exceptions or RTTI (_ATL_NO_EXCEPTIONS), the
+# runtime of boot/sh4/cpprt
+set(ATL_DIR ${REACTOS_SOURCE_DIR}/sdk/lib/atl)
+set(DCWIN32_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../dcwin32)
+add_library(sh4_dcatl_objs OBJECT ${DCWIN32_DIR}/dcatl.cpp)
+target_compile_definitions(sh4_dcatl_objs PRIVATE UNICODE _UNICODE _ATL_NO_EXCEPTIONS)
+target_include_directories(sh4_dcatl_objs PRIVATE ${ATL_DIR}
+    ${REACTOS_SOURCE_DIR}/sdk/include/c++ ${PSEH_INCLUDE})
+set_target_properties(sh4_dcatl_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_dcatl_objs psdk xdk)
+
+sh4_pe_module(dcatl
+    DLL
+    FILE dcatl.dll
+    BASE 0x10000000
+    ENTRY __DllMainCRTStartup
+    SUBSYSTEM windows
+    SPEC ${DCWIN32_DIR}/dcatl.spec
+    OBJECTS sh4_dcatl_objs
+    LIBRARIES sh4_um_crtinit sh4_um_cpprt sh4_um_uuid sh4_um_pseh
+    IMPORTS user32 gdi32 msvcrt kernel32 ntdll)
