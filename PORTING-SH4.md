@@ -480,16 +480,26 @@ each area borrows from the closest existing design:
   dcwin32, standing in for winlogon, passes `WinSta0\Default`.
   `conwnd.c` is built with `-fno-tree-ter`: GCC 15 for SH fails to
   allocate R0 around the inlined gUSA sequence of `_InterlockedExchange16`.
-* **C runtime** (`boot/sh4/msvcrt`). The Wine-based msvcrt is too large
-  for the free memory, so msvcrt.dll exports only what the programs built
-  so far import (`msvcrt_sh4.spec`). The string, memory and formatting
-  routines forward to ntdll. `msvcrt_sh4.c` has the heap (process heap),
-  a process-wide errno, the current directory routines and a stdio
-  subset: files opened read-only in text mode, read with `fgetws`. There
-  are no pipes: `_wpopen` fails, so `FOR /F` cannot read a command's
-  output. Programs with `wmain` link `wmaincrt.c`, which splits the
-  command line the Microsoft way and passes no environment. cmd.exe is
-  built unchanged (`boot/sh4/cmd`); dcwin32 starts it in `C:\`.
+* **C runtime** (`boot/sh4/msvcrt`). msvcrt.dll is the Wine-based one of
+  `dll/win32/msvcrt` (457 KB; the port first had a 17 KB msvcrt with only
+  cmd's imports, until the pagefile made room). It links what upstream
+  links: the C math of `sdk/lib/crt` (the arm64 list, with
+  `math/sh4/atan2.c`; `math.cmake` keeps only the integer routines for
+  SH-4, whose kernel ABI has no floating point) and the SH-4 `setjmp` of
+  vcruntime. SH-4 takes the i386 paths of the C++ support (frame-based
+  SEH, no RTTI RVAs, `_`-prefixed assembler names in `wine/asm.h`);
+  `msvcrt_full_sh4.c` has `system`/`_wsystem` (`reactos/system.cpp` is
+  C++) and stubs of `__CxxFrameHandler` and `handle_fpieee_flt`: GCC's
+  C++ exceptions never reach the MSVC frame handler. Its NT 6 imports
+  come from `kernel32_vista.dll` and `ntdll_vista.dll`, built as upstream
+  does (`ntdll_vista_sh4.c`: `NtGetCurrentProcessorNumberEx`, which the
+  kernel lacks, and empty NtUser PFN tables); `rand_s` uses
+  `SystemFunction036` of the reduced advapi32. Its "C" locale needs the
+  ASCII code page, `c_20127.nls` on the SD card: without it the DLL
+  initialization fails (STATUS_DLL_INIT_FAILED). Programs with `wmain`
+  link `wmaincrt.c`, which splits the command line the Microsoft way and
+  passes no environment. cmd.exe is built unchanged (`boot/sh4/cmd`);
+  dcwin32 starts it in `C:\`.
 * **Input** (`drivers/input/dcmaple/dcmaple.c`). One driver stands in for
   the keyboard and mouse port and class drivers: `\Device\KeyboardClass0`
   and `\Device\PointerClass0`, read by win32k's raw input thread. A 20 ms

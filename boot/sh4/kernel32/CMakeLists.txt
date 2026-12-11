@@ -111,3 +111,27 @@ sh4_pe_module(kernel32
     IMPORTS ntdll
     RESOURCES ${K32_DIR}/kernel32.rc
     RC_DEPENDS errcodes)
+
+# kernel32_vista.dll: the NT 6 functions for the Wine-based DLLs (msvcrt,
+# shlwapi, ole32...), as in dll/win32/kernel32/kernel32_vista
+add_library(sh4_kernel32_vista_dll_objs OBJECT
+    ${K32_DIR}/kernel32_vista/DllMain.c
+    ${K32_DIR}/client/shared_utils.c ${K32_DIR}/client/file/fileutils.c)
+target_compile_definitions(sh4_kernel32_vista_dll_objs PRIVATE _KERNEL32_)
+target_compile_options(sh4_kernel32_vista_dll_objs PRIVATE
+    -U_WIN32_WINNT -D_WIN32_WINNT=0x600 -UWINVER -DWINVER=0x600)
+target_include_directories(sh4_kernel32_vista_dll_objs PRIVATE
+    ${K32_DIR}/kernel32_vista ${K32_DIR} ${K32_DIR}/include ${SUBSYS_INCLUDE} ${PSEH_INCLUDE})
+set_target_properties(sh4_kernel32_vista_dll_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_kernel32_vista_dll_objs psdk xdk bugcodes)
+
+sh4_pe_module(kernel32_vista
+    DLL
+    FILE kernel32_vista.dll
+    BASE 0x7c540000
+    ENTRY _DllMain
+    SUBSYSTEM console
+    SPEC ${K32_DIR}/kernel32_vista/kernel32_vista.spec
+    OBJECTS sh4_kernel32_vista_dll_objs
+    LIBRARIES sh4_kernel32_vista_objs sh4_um_wine sh4_um_pseh
+    IMPORTS kernel32 ntdll_vista ntdll)

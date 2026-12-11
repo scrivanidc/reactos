@@ -5,7 +5,7 @@
 # COPYRIGHT:   Copyright 2026 ReactOS SH-4 port contributors
 #
 # The unchanged sources of base/shell/cmd and sdk/lib/conutils, with the
-# reduced msvcrt.dll and its wmain entry point (boot/sh4/msvcrt).
+# msvcrt.dll and the wmain entry point of boot/sh4/msvcrt.
 #
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../pe/sh4pe.cmake)

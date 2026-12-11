@@ -21,7 +21,8 @@
 #ifndef __WINE_WINE_ASM_H
 #define __WINE_WINE_ASM_H
 
-#if defined(__APPLE__) || (defined(_WIN32) && defined(__i386__))
+/* (SH-4: sh-elf prefixes C symbols with an underscore too) */
+#if defined(__APPLE__) || (defined(_WIN32) && defined(__i386__)) || defined(__sh__)
 # define __ASM_NAME(name) "_" name
 #else
 # define __ASM_NAME(name) name

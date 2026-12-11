@@ -21,7 +21,7 @@
 #include "rtlsupportapi.h"
 #include "wine/asm.h"
 
-#ifdef __i386__
+#if defined(__i386__) || defined(_M_SH) /* SH-4: 32-bit pointers, as on i386 */
 #undef RTTI_USE_RVA
 #else
 #define RTTI_USE_RVA 1

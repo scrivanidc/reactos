@@ -31,7 +31,8 @@ NTSYSAPI void   WINAPI RtlUnwind(void*,void*,EXCEPTION_RECORD*,void*);
 NTSYSAPI void*  WINAPI RtlPcToFileHeader(void*,void**);
 NTSYSAPI ULONG  WINAPI RtlWalkFrameChain(void**,ULONG,ULONG);
 
-#ifndef __i386__
+/* SH-4: frame-based exception handling, as on i386 */
+#if !defined(__i386__) && !defined(_M_SH)
 
 #define UNWIND_HISTORY_TABLE_SIZE 12
 

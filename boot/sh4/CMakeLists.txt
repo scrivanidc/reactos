@@ -156,7 +156,8 @@ add_subdirectory(dcwin32)
 add_subdirectory(msvcrt)
 add_subdirectory(cmd)
 set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
-    advapi32 gdi32 user32 winsrv framebuf kbdus msvcrt cmd)
+    advapi32 gdi32 user32 winsrv framebuf kbdus ntdll_vista kernel32_vista
+    msvcrt cmd)
 set(DC_SDCARD_DRIVERS null dcvideo dcmaple)
 
 # Fonts (win32k loads what \SystemRoot\Fonts holds): the user interface
@@ -169,19 +170,23 @@ set(DC_FONTS
     ${REACTOS_SOURCE_DIR}/media/fonts/sserife.fon
     ${REACTOS_SOURCE_DIR}/media/fonts/vgaoem.fon)
 
-# NLS tables: ANSI (1252) and OEM (437) code pages, and the case table
+# NLS tables: ANSI (1252) and OEM (437) code pages, and the case table;
+# ASCII (20127) on the SD card only, for the "C" locale of msvcrt
 set(DC_NLS_DIR ${CMAKE_CURRENT_BINARY_DIR}/nls)
 set(DC_NLS_ANSI ${DC_NLS_DIR}/c_1252.nls)
 set(DC_NLS_OEM ${DC_NLS_DIR}/c_437.nls)
+set(DC_NLS_ASCII ${DC_NLS_DIR}/c_20127.nls)
 set(DC_NLS_CASE ${REACTOS_SOURCE_DIR}/media/nls/l_intl.nls)
 add_custom_command(
-    OUTPUT ${DC_NLS_ANSI} ${DC_NLS_OEM}
+    OUTPUT ${DC_NLS_ANSI} ${DC_NLS_OEM} ${DC_NLS_ASCII}
     COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_NLS_DIR}
     COMMAND native-txt2nls ${REACTOS_SOURCE_DIR}/media/nls/src/c_1252.txt ${DC_NLS_ANSI}
     COMMAND native-txt2nls ${REACTOS_SOURCE_DIR}/media/nls/src/c_437.txt ${DC_NLS_OEM}
+    COMMAND native-txt2nls ${REACTOS_SOURCE_DIR}/media/nls/src/c_20127.txt ${DC_NLS_ASCII}
     DEPENDS native-txt2nls
             ${REACTOS_SOURCE_DIR}/media/nls/src/c_1252.txt
-            ${REACTOS_SOURCE_DIR}/media/nls/src/c_437.txt)
+            ${REACTOS_SOURCE_DIR}/media/nls/src/c_437.txt
+            ${REACTOS_SOURCE_DIR}/media/nls/src/c_20127.txt)
 
 # Registry hives, as for the LiveCD: the stub carries SYSTEM, the SD card
 # holds all of them in ReactOS/System32/Config (opened read-only: MININT)
@@ -295,11 +300,11 @@ add_custom_target(sdcard
     COMMAND ${CMAKE_COMMAND} -E copy ${DCHELLO_PE_STRIPPED} ${DC_SDCARD_SYSTEM32}/dchello.exe
     ${DC_SDCARD_MODULE_COMMANDS}
     ${DC_SDCARD_HIVE_COMMANDS}
-    COMMAND ${CMAKE_COMMAND} -E copy ${DC_NLS_ANSI} ${DC_NLS_OEM} ${DC_NLS_CASE} ${DC_SDCARD_SYSTEM32}/
+    COMMAND ${CMAKE_COMMAND} -E copy ${DC_NLS_ANSI} ${DC_NLS_OEM} ${DC_NLS_ASCII} ${DC_NLS_CASE} ${DC_SDCARD_SYSTEM32}/
     COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_OUTPUT_DIR}/sdcard/ReactOS/Fonts
     COMMAND ${CMAKE_COMMAND} -E copy ${DC_FONTS} ${DC_OUTPUT_DIR}/sdcard/ReactOS/Fonts/
     DEPENDS ntdll_pe smss_pe dchello_pe ${DC_SDCARD_MODULE_TARGETS} ${DC_HIVE_FILES}
-            ${DC_NLS_ANSI} ${DC_NLS_OEM}
+            ${DC_NLS_ANSI} ${DC_NLS_OEM} ${DC_NLS_ASCII}
     COMMENT "Collecting the SD card files in ${DC_OUTPUT_DIR}/sdcard")
 
 add_custom_target(cdi

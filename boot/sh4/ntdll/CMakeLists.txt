@@ -185,3 +185,33 @@ add_custom_command(
     COMMENT "Linking ntdll.dll (PE)")
 
 add_custom_target(ntdll_pe DEPENDS ${NTDLL_PE_STRIPPED})
+
+# ntdll_vista.dll (dll/ntdll/nt_0600): the NT 6 Rtl functions (SRW locks,
+# condition variables, run once, thread pools, locale names), which
+# kernel32_vista.dll forwards to or imports
+add_library(sh4_ntdll_vista_dll_objs OBJECT
+    ${NTDLL_DIR}/nt_0600/DllMain.c
+    ntdll_vista_sh4.c
+    ${REACTOS_SOURCE_DIR}/sdk/lib/smlib/smclient.c)
+target_compile_definitions(sh4_ntdll_vista_dll_objs PRIVATE __NTDLL__ _NTOSKRNL_ CRTDLL)
+target_compile_options(sh4_ntdll_vista_dll_objs PRIVATE
+    -U_WIN32_WINNT -D_WIN32_WINNT=0x600 -UWINVER -DWINVER=0x600)
+target_include_directories(sh4_ntdll_vista_dll_objs BEFORE PRIVATE
+    ${NTDLL_DIR}/nt_0600
+    ${NTDLL_DIR}/nt_0600/include
+    ${REACTOS_SOURCE_DIR}/sdk/lib/smlib
+    ${REACTOS_SOURCE_DIR}/sdk/include/reactos/subsys
+    ${REACTOS_SOURCE_DIR}/sdk/lib/pseh/include)
+set_target_properties(sh4_ntdll_vista_dll_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_ntdll_vista_dll_objs psdk xdk)
+
+sh4_pe_module(ntdll_vista
+    DLL
+    FILE ntdll_vista.dll
+    BASE 0x7c8c0000
+    ENTRY _DllMain
+    SUBSYSTEM console
+    SPEC ${NTDLL_DIR}/nt_0600/ntdll_vista.spec
+    OBJECTS sh4_ntdll_vista_dll_objs
+    LIBRARIES sh4_ntdll_vista_objs sh4_um_rtl_vista sh4_um_pseh
+    IMPORTS ntdll)

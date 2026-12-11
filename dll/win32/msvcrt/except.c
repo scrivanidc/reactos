@@ -130,7 +130,7 @@ void *find_catch_handler( void *object, uintptr_t frame, uintptr_t exc_base,
     return NULL;
 }
 
-#ifndef __i386__  /* i386 implementation is in except_i386.c */
+#if !defined(__i386__) && !defined(_M_SH)  /* i386 implementation is in except_i386.c, SH-4 in boot/sh4/msvcrt/full */
 
 typedef struct
 {
