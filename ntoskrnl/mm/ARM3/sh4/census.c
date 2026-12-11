@@ -22,7 +22,7 @@
 #include "../miarm.h"
 
 /* Balancer timer ticks (2 seconds) between two reports; 0: no reports */
-ULONG MiSh4CensusInterval = 15;
+ULONG MiSh4CensusInterval = 0;
 
 typedef enum _MI_SH4_CENSUS_USE
 {

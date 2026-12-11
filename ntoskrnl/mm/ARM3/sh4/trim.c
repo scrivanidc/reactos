@@ -58,7 +58,7 @@
 #include "../miarm.h"
 
 /* 0: off, 1: when memory is low, 2: always (test) */
-ULONG MiSh4TrimMode = 2;
+ULONG MiSh4TrimMode = 1;
 
 /* Totals since boot */
 ULONG MiSh4TrimmedPages;
