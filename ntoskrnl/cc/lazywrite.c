@@ -198,11 +198,24 @@ CcLazyWriteScan(VOID)
          */
         CcScheduleLazyWriteScan(FALSE);
     }
+    /* A write-behind pass only flushes one eighth of the dirty pages.
+     * Keep scanning every second while anything is still dirty, as
+     * Windows does. Otherwise the remainder (file data, FAT, directory
+     * entries) stays in memory until some other view gets dirty, and is
+     * lost on power off.
+     */
     else
     {
-        /* We're no longer active */
         OldIrql = KeAcquireQueuedSpinLock(LockQueueMasterLock);
-        LazyWriter.ScanActive = FALSE;
+        if (CcTotalDirtyPages != 0)
+        {
+            CcScheduleLazyWriteScan(FALSE);
+        }
+        else
+        {
+            /* We're no longer active */
+            LazyWriter.ScanActive = FALSE;
+        }
         KeReleaseQueuedSpinLock(LockQueueMasterLock, OldIrql);
     }
 }

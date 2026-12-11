@@ -92,6 +92,91 @@ MiSh4ClassifyActivePage(
     return CensusSystemOther;
 }
 
+/* Pages of "other system" per 4 MB of system space (one page table) */
+static ULONG MiSh4OtherSystemPages[PDE_PER_PAGE];
+
+extern SIZE_T PoolTrackTableSize;
+
+#define MI_SH4_CENSUS_TOP_TAGS 10
+
+/* The pool tags that hold the most bytes of one pool */
+static
+VOID
+MiSh4PrintTopPoolTags(
+    _In_ BOOLEAN Paged)
+{
+    ULONG Top[MI_SH4_CENSUS_TOP_TAGS];
+    SIZE_T TopBytes[MI_SH4_CENSUS_TOP_TAGS] = {0};
+    SIZE_T Bytes, Total = 0;
+    ULONG i, j, Key;
+    CHAR Line[MI_SH4_CENSUS_TOP_TAGS * 16 + 1];
+    ULONG Length = 0;
+
+    for (i = 0; i < PoolTrackTableSize; i++)
+    {
+        Bytes = Paged ? PoolTrackTable[i].PagedBytes : PoolTrackTable[i].NonPagedBytes;
+        if (!PoolTrackTable[i].Key || !Bytes)
+            continue;
+        Total += Bytes;
+
+        /* Insert in the sorted top list */
+        for (j = MI_SH4_CENSUS_TOP_TAGS; j > 0 && Bytes > TopBytes[j - 1]; j--)
+        {
+            if (j < MI_SH4_CENSUS_TOP_TAGS)
+            {
+                Top[j] = Top[j - 1];
+                TopBytes[j] = TopBytes[j - 1];
+            }
+        }
+        if (j < MI_SH4_CENSUS_TOP_TAGS)
+        {
+            Top[j] = i;
+            TopBytes[j] = Bytes;
+        }
+    }
+
+    for (j = 0; j < MI_SH4_CENSUS_TOP_TAGS && TopBytes[j]; j++)
+    {
+        Key = PoolTrackTable[Top[j]].Key;
+        Length += _snprintf(Line + Length, sizeof(Line) - Length, " %c%c%c%c %lu",
+                            (CHAR)(Key & 0xFF) >= ' ' ? (CHAR)(Key & 0xFF) : '?',
+                            (CHAR)((Key >> 8) & 0xFF) >= ' ' ? (CHAR)((Key >> 8) & 0xFF) : '?',
+                            (CHAR)((Key >> 16) & 0xFF) >= ' ' ? (CHAR)((Key >> 16) & 0xFF) : '?',
+                            (CHAR)((Key >> 24) & 0x7F) >= ' ' ? (CHAR)((Key >> 24) & 0x7F) : '?',
+                            (ULONG)(TopBytes[j] / 1024));
+    }
+    Line[Length] = ANSI_NULL;
+    DPRINT1("Mm census: %s pool %lu KB in tags, top (KB):%s\n",
+            Paged ? "paged" : "nonpaged", (ULONG)(Total / 1024), Line);
+}
+
+/* The drivers mapped in system space (system PTEs) */
+static
+VOID
+MiSh4PrintSystemImages(VOID)
+{
+    PLIST_ENTRY Entry;
+    PLDR_DATA_TABLE_ENTRY LdrEntry;
+    ULONG Total = 0;
+
+    KeEnterCriticalRegion();
+    ExAcquireResourceSharedLite(&PsLoadedModuleResource, TRUE);
+    for (Entry = PsLoadedModuleList.Flink;
+         Entry != &PsLoadedModuleList;
+         Entry = Entry->Flink)
+    {
+        LdrEntry = CONTAINING_RECORD(Entry, LDR_DATA_TABLE_ENTRY, InLoadOrderLinks);
+        if ((ULONG_PTR)LdrEntry->DllBase < (ULONG_PTR)MI_SYSTEM_CACHE_WS_START)
+            continue;
+        Total += LdrEntry->SizeOfImage;
+        DPRINT1("Mm census: image %wZ at %p, %lu KB\n",
+                &LdrEntry->BaseDllName, LdrEntry->DllBase, LdrEntry->SizeOfImage / 1024);
+    }
+    ExReleaseResourceLite(&PsLoadedModuleResource);
+    KeLeaveCriticalRegion();
+    DPRINT1("Mm census: images in system PTEs %lu KB\n", Total / 1024);
+}
+
 VOID
 NTAPI
 MiSh4PrintMemoryCensus(VOID)
@@ -101,6 +186,11 @@ MiSh4PrintMemoryCensus(VOID)
     PFN_NUMBER PageFrameIndex;
     PMMPFN Pfn1;
     KIRQL OldIrql;
+    MI_SH4_CENSUS_USE Use;
+    ULONG i;
+    static BOOLEAN ImagesPrinted;
+
+    RtlZeroMemory(MiSh4OtherSystemPages, sizeof(MiSh4OtherSystemPages));
 
     OldIrql = MiAcquirePfnLock();
     for (PageFrameIndex = MmLowestPhysicalPage;
@@ -114,7 +204,17 @@ MiSh4PrintMemoryCensus(VOID)
         if (Pfn1->u3.e1.PageLocation <= TransitionPage)
             Lists[Pfn1->u3.e1.PageLocation]++;
         if (Pfn1->u3.e1.PageLocation == ActiveAndValid)
-            Uses[MiSh4ClassifyActivePage(Pfn1)]++;
+        {
+            Use = MiSh4ClassifyActivePage(Pfn1);
+            Uses[Use]++;
+            if (Use == CensusSystemOther)
+            {
+                /* The PTE address gives the 4 MB region of the page */
+                i = MiGetPdeOffset(MiPteToAddress((PMMPTE)((ULONG_PTR)Pfn1->PteAddress &
+                                                          ~(ULONG_PTR)3)));
+                MiSh4OtherSystemPages[i]++;
+            }
+        }
     }
     MiReleasePfnLock(OldIrql);
 
@@ -132,5 +232,21 @@ MiSh4PrintMemoryCensus(VOID)
     DPRINT1("Mm census: no PTE (P1) %lu KB, legacy Mm (sections, cache) %lu KB, "
             "shared ARM3 sections %lu KB\n",
             KB(Uses[CensusNoPte]), KB(Uses[CensusLegacy]), KB(Uses[CensusShared]));
+    for (i = 0; i < PDE_PER_PAGE; i++)
+    {
+        if (MiSh4OtherSystemPages[i] >= 16)
+        {
+            DPRINT1("Mm census: other system at %p: %lu KB\n",
+                    (PVOID)(i * PDE_MAPPED_VA), KB(MiSh4OtherSystemPages[i]));
+        }
+    }
 #undef KB
+
+    MiSh4PrintTopPoolTags(TRUE);
+    MiSh4PrintTopPoolTags(FALSE);
+    if (!ImagesPrinted)
+    {
+        ImagesPrinted = TRUE;
+        MiSh4PrintSystemImages();
+    }
 }

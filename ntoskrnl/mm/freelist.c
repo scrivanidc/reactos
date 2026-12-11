@@ -162,6 +162,13 @@ BOOLEAN
 NTAPI
 MiIsPfnFree(IN PMMPFN Pfn1)
 {
+#if defined(_M_SH)
+    /* The standby list holds private pages the paging file has a copy of
+       (mm/ARM3/sh4/pagewrt.c): only those can go to another use, and
+       MiUnlinkFreeOrZeroedPage moves them to the free list first */
+    if (Pfn1->u3.e1.PageLocation == StandbyPageList)
+        return MiSh4IsReusableStandbyPage(Pfn1);
+#endif
     /* Must be a free or zero page, with no references, linked */
     return ((Pfn1->u3.e1.PageLocation <= StandbyPageList) &&
             (Pfn1->u1.Flink) &&

@@ -386,28 +386,56 @@ MmFreeSwapPage(SWAPENTRY Entry)
  * ARM3 paging file PTEs keep the file in PageFileLow and the page number
  * plus one in PageFileHigh, as MiReadPageFile takes them.
  */
-BOOLEAN
+/*
+ * Up to Count consecutive pages of one paging file, for one write: as many
+ * as can be found together, at least one; 0 when the files are full. No
+ * commit is charged: an ARM3 private page was charged when it was
+ * committed (MmAllocSwapPage charges for the legacy memory manager).
+ */
+ULONG
 NTAPI
-MiSh4AllocatePageFilePage(
+MiSh4AllocatePageFileRun(
+    _In_ ULONG Count,
     _Out_ PULONG PageFileIndex,
     _Out_ PULONG_PTR PageFileOffset)
 {
-    SWAPENTRY Entry;
+    PMMPAGING_FILE PagingFile;
+    ULONG i, off = 0xFFFFFFFF;
+    KIRQL OldIrql;
 
-    if (MiFreeSwapPages == 0)
-        return FALSE;
+    KeAcquireGuardedMutex(&MmPageFileCreationLock);
 
-    Entry = MmAllocSwapPage();
-    if (Entry == 0)
-        return FALSE;
+    for (; Count; Count /= 2)
+    {
+        for (i = 0; i < MAX_PAGING_FILES; i++)
+        {
+            PagingFile = MmPagingFile[i];
+            if ((PagingFile == NULL) || (PagingFile->FreeSpace < Count))
+                continue;
 
-    /* MmAllocSwapPage charges commit for the legacy memory manager; an
-       ARM3 private page was charged when it was committed */
-    UpdateTotalCommittedPages(-1);
+            KeAcquireSpinLock(&MiSh4PageFileLock, &OldIrql);
+            off = RtlFindClearBitsAndSet(PagingFile->Bitmap, Count, 0);
+            if (off != 0xFFFFFFFF)
+            {
+                PagingFile->FreeSpace -= Count;
+                PagingFile->CurrentUsage += Count;
+                MiUsedSwapPages += Count;
+                MiFreeSwapPages -= Count;
+            }
+            KeReleaseSpinLock(&MiSh4PageFileLock, OldIrql);
 
-    *PageFileIndex = FILE_FROM_ENTRY(Entry);
-    *PageFileOffset = OFFSET_FROM_ENTRY(Entry);
-    return TRUE;
+            if (off != 0xFFFFFFFF)
+            {
+                KeReleaseGuardedMutex(&MmPageFileCreationLock);
+                *PageFileIndex = i;
+                *PageFileOffset = off + 1;
+                return Count;
+            }
+        }
+    }
+
+    KeReleaseGuardedMutex(&MmPageFileCreationLock);
+    return 0;
 }
 
 /* Any IRQL up to DISPATCH_LEVEL */
@@ -423,14 +451,63 @@ MiSh4FreePageFilePage(
     MiFreePageFileOffset(PageFileIndex, PageFileOffset - 1, FALSE);
 }
 
+/*
+ * Writes Count pages to consecutive pages of a paging file, from
+ * PageFileOffset on (a page number plus one, as in the PTEs), in one
+ * request.
+ */
 NTSTATUS
 NTAPI
-MiSh4WritePageFile(
-    _In_ PFN_NUMBER Page,
+MiSh4WritePageFileRun(
+    _In_reads_(Count) PPFN_NUMBER Pages,
+    _In_ ULONG Count,
     _In_ ULONG PageFileIndex,
     _In_ ULONG_PTR PageFileOffset)
 {
-    return MmWriteToSwapPage(ENTRY_FROM_FILE_OFFSET(PageFileIndex, PageFileOffset), Page);
+    UCHAR MdlBase[sizeof(MDL) + MI_SH4_PAGE_FILE_RUN * sizeof(PFN_NUMBER)];
+    PMDL Mdl = (PMDL)MdlBase;
+    LARGE_INTEGER FileOffset;
+    IO_STATUS_BLOCK Iosb;
+    NTSTATUS Status;
+    KEVENT Event;
+    ULONG i;
+
+    ASSERT((Count != 0) && (Count <= MI_SH4_PAGE_FILE_RUN));
+    ASSERT(PageFileOffset != 0);
+    ASSERT(PageFileIndex < MAX_PAGING_FILES);
+
+    if ((MmPagingFile[PageFileIndex] == NULL) ||
+        (MmPagingFile[PageFileIndex]->FileObject == NULL) ||
+        (MmPagingFile[PageFileIndex]->FileObject->DeviceObject == NULL))
+    {
+        DPRINT1("Bad paging file %lu\n", PageFileIndex);
+        KeBugCheck(MEMORY_MANAGEMENT);
+    }
+
+    MmInitializeMdl(Mdl, NULL, Count * PAGE_SIZE);
+    MmBuildMdlFromPages(Mdl, Pages);
+    Mdl->MdlFlags |= MDL_PAGES_LOCKED;
+
+    FileOffset.QuadPart = (LONGLONG)(PageFileOffset - 1) * PAGE_SIZE;
+
+    KeInitializeEvent(&Event, NotificationEvent, FALSE);
+    Status = IoSynchronousPageWrite(MmPagingFile[PageFileIndex]->FileObject,
+                                    Mdl,
+                                    &FileOffset,
+                                    &Event,
+                                    &Iosb);
+    if (Status == STATUS_PENDING)
+    {
+        KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+        Status = Iosb.Status;
+    }
+
+    if (Mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA)
+        MmUnmapLockedPages(Mdl->MappedSystemVa, Mdl);
+
+    for (i = 0; i < (NT_SUCCESS(Status) ? Count : 1); i++)
+        MiSh4CountPageFileIo(&MiSh4PageFileWrites, Status);
+    return Status;
 }
 #endif
 

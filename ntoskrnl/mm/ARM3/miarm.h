@@ -2631,13 +2631,15 @@ MiDeletePde(
      ((Pte)->u.Soft.PageFileHigh != 0))
 
 /* mm/pagefile.c */
-BOOLEAN NTAPI MiSh4AllocatePageFilePage(_Out_ PULONG PageFileIndex, _Out_ PULONG_PTR PageFileOffset);
+ULONG NTAPI MiSh4AllocatePageFileRun(_In_ ULONG Count, _Out_ PULONG PageFileIndex, _Out_ PULONG_PTR PageFileOffset);
 VOID NTAPI MiSh4FreePageFilePage(_In_ ULONG PageFileIndex, _In_ ULONG_PTR PageFileOffset);
-NTSTATUS NTAPI MiSh4WritePageFile(_In_ PFN_NUMBER Page, _In_ ULONG PageFileIndex, _In_ ULONG_PTR PageFileOffset);
+NTSTATUS NTAPI MiSh4WritePageFileRun(_In_ PPFN_NUMBER Pages, _In_ ULONG Count, _In_ ULONG PageFileIndex, _In_ ULONG_PTR PageFileOffset);
 
 /* mm/ARM3/sh4/pagewrt.c */
 PFN_NUMBER NTAPI MiSh4RemoveStandbyPage(_In_ ULONG Color);
 VOID NTAPI MiSh4ReleasePageFileCopy(_In_ PMMPFN Pfn1);
+BOOLEAN NTAPI MiSh4IsReusableStandbyPage(_In_ PMMPFN Pfn1);
+VOID NTAPI MiSh4FreeStandbyPage(_In_ PMMPFN Pfn1);
 #endif
 
 /* EOF */

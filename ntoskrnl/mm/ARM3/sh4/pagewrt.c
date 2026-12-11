@@ -8,9 +8,11 @@
  * The working set trimmer (trim.c) puts the private pages that were not
  * used for a while on the modified list. Here:
  *
- *  - the balancer thread writes them to the paging file. The page keeps
- *    the place of its copy in its original PTE (PFN) and goes to the
- *    standby list, where it still counts as available memory;
+ *  - the balancer thread writes them to the paging file, up to 16 pages
+ *    to consecutive places in one request (one multiple block write of
+ *    the SD card). The page keeps the place of its copy in its original
+ *    PTE (PFN) and goes to the standby list, where it still counts as
+ *    available memory;
  *  - MiRemoveAnyPage and MiRemoveZeroPage take a standby page when the
  *    free and zeroed lists are empty: the PTE that still points to it (a
  *    transition PTE, in whatever process) becomes the paging file PTE, and
@@ -29,8 +31,9 @@
 #define MODULE_INVOLVED_IN_ARM3
 #include "../miarm.h"
 
-/* Pages written in one pass of the balancer */
-#define MI_SH4_WRITE_MAX_PAGES      64
+/* Pages written in one pass of the balancer, in requests of up to
+   MI_SH4_PAGE_FILE_RUN consecutive pages of the paging file */
+#define MI_SH4_WRITE_MAX_PAGES      128
 
 /* Write once the modified list holds this many pages (512 KB), or when
    memory gets short */
@@ -81,61 +84,40 @@ MiSh4ReleasePageFileCopy(
 }
 
 /*
- * A standby page for MiRemoveAnyPage/MiRemoveZeroPage, preferably of the
- * given color: taken off the list and left as a page from the free list
- * would be. 0 when there is none. PFN lock held.
+ * Whether a standby page can go to another use: a private page that the
+ * paging file holds a copy of, with no I/O and no reference. The other
+ * standby pages stay where they are. PFN lock held.
  */
-PFN_NUMBER
+BOOLEAN
 NTAPI
-MiSh4RemoveStandbyPage(
-    _In_ ULONG Color)
+MiSh4IsReusableStandbyPage(
+    _In_ PMMPFN Pfn1)
 {
-    PFN_NUMBER PageIndex, Found = 0, PageTableIndex;
-    PMMPFN Pfn1, Found1 = NULL;
+    return (Pfn1->u3.e1.PageLocation == StandbyPageList) &&
+           MiSh4IsPrivatePage(Pfn1) &&
+           MI_SH4_IS_PAGE_FILE_PTE(&Pfn1->OriginalPte) &&
+           !Pfn1->u3.e2.ReferenceCount &&
+           !Pfn1->u3.e1.ReadInProgress &&
+           !Pfn1->u3.e1.WriteInProgress;
+}
+
+/*
+ * Takes a reusable standby page off its list and points the PTE that held
+ * it to the paging file copy. The page is left as MiRemovePageByColor
+ * leaves a page of the free list. PFN lock held.
+ */
+static
+VOID
+MiSh4ReclaimStandbyPage(
+    _In_ PFN_NUMBER PageIndex,
+    _In_ PMMPFN Pfn1)
+{
+    PFN_NUMBER PageTableIndex;
     PMMPTE OwnerPte;
     MMPTE TempPte, NewPte;
     USHORT OldColor, OldCache;
-    ULONG Priority, Scanned;
 
-    MI_ASSERT_PFN_LOCK_HELD();
-
-    /* The oldest pages are at the back of each list */
-    for (Priority = 0; (Priority < 8) && !Found; Priority++)
-    {
-        PageIndex = MmStandbyPageListByPriority[Priority].Blink;
-        for (Scanned = 0;
-             (PageIndex != LIST_HEAD) && (Scanned < MI_SH4_STANDBY_SCAN);
-             Scanned++, PageIndex = Pfn1->u2.Blink)
-        {
-            Pfn1 = MI_PFN_ELEMENT(PageIndex);
-            if (!MiSh4IsPrivatePage(Pfn1) ||
-                !MI_SH4_IS_PAGE_FILE_PTE(&Pfn1->OriginalPte) ||
-                Pfn1->u3.e2.ReferenceCount ||
-                Pfn1->u3.e1.ReadInProgress ||
-                Pfn1->u3.e1.WriteInProgress)
-            {
-                continue;
-            }
-
-            if (!Found1)
-            {
-                Found = PageIndex;
-                Found1 = Pfn1;
-            }
-            if ((PageIndex & MmSecondaryColorMask) == Color)
-            {
-                Found = PageIndex;
-                Found1 = Pfn1;
-                break;
-            }
-        }
-    }
-
-    if (!Found)
-        return 0;
-
-    PageIndex = Found;
-    Pfn1 = Found1;
+    ASSERT(MiSh4IsReusableStandbyPage(Pfn1));
     PageTableIndex = Pfn1->u4.PteFrame;
 
     /* The PTE that points to the page, in whatever process: through the
@@ -176,7 +158,72 @@ MiSh4RemoveStandbyPage(
     ASSERT(Pfn1->u2.ShareCount == 0);
 
     MiSh4StandbyReused++;
-    return PageIndex;
+}
+
+/*
+ * A standby page for MiRemoveAnyPage/MiRemoveZeroPage, preferably of the
+ * given color: taken off the list and left as a page from the free list
+ * would be. 0 when there is none. PFN lock held.
+ */
+PFN_NUMBER
+NTAPI
+MiSh4RemoveStandbyPage(
+    _In_ ULONG Color)
+{
+    PFN_NUMBER PageIndex, Found = 0;
+    PMMPFN Pfn1, Found1 = NULL;
+    ULONG Priority, Scanned;
+
+    MI_ASSERT_PFN_LOCK_HELD();
+
+    /* The oldest pages are at the back of each list */
+    for (Priority = 0; (Priority < 8) && !Found; Priority++)
+    {
+        PageIndex = MmStandbyPageListByPriority[Priority].Blink;
+        for (Scanned = 0;
+             (PageIndex != LIST_HEAD) && (Scanned < MI_SH4_STANDBY_SCAN);
+             Scanned++, PageIndex = Pfn1->u2.Blink)
+        {
+            Pfn1 = MI_PFN_ELEMENT(PageIndex);
+            if (!MiSh4IsReusableStandbyPage(Pfn1))
+                continue;
+
+            if (!Found1)
+            {
+                Found = PageIndex;
+                Found1 = Pfn1;
+            }
+            if ((PageIndex & MmSecondaryColorMask) == Color)
+            {
+                Found = PageIndex;
+                Found1 = Pfn1;
+                break;
+            }
+        }
+    }
+
+    if (!Found)
+        return 0;
+
+    MiSh4ReclaimStandbyPage(Found, Found1);
+    return Found;
+}
+
+/*
+ * Moves a reusable standby page to the free list, for the allocators that
+ * pick physical pages themselves (MiFindContiguousPages for kernel stacks,
+ * MiAllocatePagesForMdl): MiIsPfnFree lets them take such pages, then
+ * MiUnlinkFreeOrZeroedPage calls this. PFN lock held.
+ */
+VOID
+NTAPI
+MiSh4FreeStandbyPage(
+    _In_ PMMPFN Pfn1)
+{
+    PFN_NUMBER PageIndex = MiGetPfnEntryIndex(Pfn1);
+
+    MiSh4ReclaimStandbyPage(PageIndex, Pfn1);
+    MiInsertPageInFreeList(PageIndex);
 }
 
 /*
@@ -236,11 +283,12 @@ MiSh4WriteModifiedPages(
     _In_ ULONG MinimumAvailablePages)
 {
     static ULONG Reports;
-    PFN_NUMBER PageIndex;
+    PFN_NUMBER Pages[MI_SH4_PAGE_FILE_RUN];
+    PMMPFN Pfns[MI_SH4_PAGE_FILE_RUN];
     ULONG PageFileIndex;
     ULONG_PTR PageFileOffset;
-    ULONG Written = 0, Protection;
-    NTSTATUS Status;
+    ULONG Written = 0, Writes = 0, Wanted, Run, Taken, i, Protection;
+    NTSTATUS Status = STATUS_SUCCESS;
     BOOLEAN FreeCopy;
     PMMPFN Pfn1;
     KIRQL OldIrql;
@@ -252,68 +300,86 @@ MiSh4WriteModifiedPages(
            ((MmModifiedPageListHead.Total >= MI_SH4_WRITE_MODIFIED_PAGES) ||
             (MmAvailablePages < 2 * MinimumAvailablePages)))
     {
-        /* A place in the paging file first (this may wait) */
-        if (!MiSh4AllocatePageFilePage(&PageFileIndex, &PageFileOffset))
+        /* Consecutive places in the paging file first (this may wait) */
+        Wanted = min(MmModifiedPageListHead.Total, MI_SH4_PAGE_FILE_RUN);
+        Run = MiSh4AllocatePageFileRun(Wanted, &PageFileIndex, &PageFileOffset);
+        if (!Run)
             break;
 
         OldIrql = MiAcquirePfnLock();
-        Pfn1 = MiSh4TakeModifiedPage(&PageIndex);
-        MiReleasePfnLock(OldIrql);
-        if (!Pfn1)
+        for (Taken = 0; Taken < Run; Taken++)
         {
-            MiSh4FreePageFilePage(PageFileIndex, PageFileOffset);
+            Pfns[Taken] = MiSh4TakeModifiedPage(&Pages[Taken]);
+            if (!Pfns[Taken])
+                break;
+        }
+        MiReleasePfnLock(OldIrql);
+
+        /* Fewer pages than places: give the rest back */
+        for (i = Taken; i < Run; i++)
+            MiSh4FreePageFilePage(PageFileIndex, PageFileOffset + i);
+        if (!Taken)
             break;
+
+        /* The trimmer left no line of the pages in the cache, and nothing
+           maps them: make sure, since the SD card driver reads them through
+           their physical addresses */
+        for (i = 0; i < Taken; i++)
+        {
+            KiSh4FlushDcacheRange((PVOID)SH4_P1(Pages[i] << PAGE_SHIFT),
+                                  PAGE_SIZE,
+                                  TRUE,
+                                  TRUE);
         }
 
-        /* The trimmer left no line of the page in the cache, and nothing
-           maps it: make sure, since the SD card driver reads it through its
-           physical address */
-        KiSh4FlushDcacheRange((PVOID)SH4_P1(PageIndex << PAGE_SHIFT),
-                              PAGE_SIZE,
-                              TRUE,
-                              TRUE);
-
-        Status = MiSh4WritePageFile(PageIndex, PageFileIndex, PageFileOffset);
+        Status = MiSh4WritePageFileRun(Pages, Taken, PageFileIndex, PageFileOffset);
+        Writes++;
 
         OldIrql = MiAcquirePfnLock();
-        ASSERT(Pfn1->u3.e1.WriteInProgress == 1);
-        ASSERT(Pfn1->u3.e2.ReferenceCount == 1);
-        Pfn1->u3.e1.WriteInProgress = 0;
-
-        /* Wake up the faults that waited for the write */
-        if (Pfn1->u1.Event)
-            KeSetEvent(Pfn1->u1.Event, IO_NO_INCREMENT, FALSE);
-        Pfn1->u1.Event = NULL;
-
-        FreeCopy = TRUE;
-        if (MI_IS_PFN_DELETED(Pfn1))
+        for (i = 0; i < Taken; i++)
         {
-            /* Freed meanwhile: the page goes to the free list below */
-        }
-        else if (!NT_SUCCESS(Status))
-        {
-            /* Back to the modified list */
-            Pfn1->u3.e1.Modified = 1;
-            MiSh4WriteFailures++;
-        }
-        else
-        {
-            /* The copy is good: the page goes to the standby list */
-            Protection = Pfn1->OriginalPte.u.Soft.Protection;
-            Pfn1->OriginalPte.u.Long = 0;
-            Pfn1->OriginalPte.u.Soft.Protection = Protection;
-            Pfn1->OriginalPte.u.Soft.PageFileLow = PageFileIndex;
-            Pfn1->OriginalPte.u.Soft.PageFileHigh = PageFileOffset;
-            FreeCopy = FALSE;
-            MiSh4PagesWritten++;
-            Written++;
-        }
+            Pfn1 = Pfns[i];
+            ASSERT(Pfn1->u3.e1.WriteInProgress == 1);
+            ASSERT(Pfn1->u3.e2.ReferenceCount == 1);
+            Pfn1->u3.e1.WriteInProgress = 0;
 
-        MiDecrementReferenceCount(Pfn1, PageIndex);
+            /* Wake up the faults that waited for the write */
+            if (Pfn1->u1.Event)
+                KeSetEvent(Pfn1->u1.Event, IO_NO_INCREMENT, FALSE);
+            Pfn1->u1.Event = NULL;
+
+            FreeCopy = TRUE;
+            if (MI_IS_PFN_DELETED(Pfn1))
+            {
+                /* Freed meanwhile: the page goes to the free list below */
+            }
+            else if (!NT_SUCCESS(Status))
+            {
+                /* Back to the modified list */
+                Pfn1->u3.e1.Modified = 1;
+                MiSh4WriteFailures++;
+            }
+            else
+            {
+                /* The copy is good: the page goes to the standby list */
+                Protection = Pfn1->OriginalPte.u.Soft.Protection;
+                Pfn1->OriginalPte.u.Long = 0;
+                Pfn1->OriginalPte.u.Soft.Protection = Protection;
+                Pfn1->OriginalPte.u.Soft.PageFileLow = PageFileIndex;
+                Pfn1->OriginalPte.u.Soft.PageFileHigh = PageFileOffset + i;
+                FreeCopy = FALSE;
+                MiSh4PagesWritten++;
+                Written++;
+            }
+
+            /* The PFN lock is a spin lock: freeing a place takes another
+               one, which is fine at DISPATCH_LEVEL */
+            if (FreeCopy)
+                MiSh4FreePageFilePage(PageFileIndex, PageFileOffset + i);
+
+            MiDecrementReferenceCount(Pfn1, Pages[i]);
+        }
         MiReleasePfnLock(OldIrql);
-
-        if (FreeCopy)
-            MiSh4FreePageFilePage(PageFileIndex, PageFileOffset);
 
         if (!NT_SUCCESS(Status))
             break;
@@ -321,9 +387,9 @@ MiSh4WriteModifiedPages(
 
     if (Written && ((++Reports % 8) == 1))
     {
-        DPRINT1("Mm page writer: %lu pages written (total %lu, failed %lu), standby pages "
-                "reused %lu, modified list %lu KB, available %lu KB\n",
-                Written, MiSh4PagesWritten, MiSh4WriteFailures, MiSh4StandbyReused,
+        DPRINT1("Mm page writer: %lu pages written in %lu writes (total %lu, failed %lu), "
+                "standby pages reused %lu, modified list %lu KB, available %lu KB\n",
+                Written, Writes, MiSh4PagesWritten, MiSh4WriteFailures, MiSh4StandbyReused,
                 (ULONG)(MmModifiedPageListHead.Total * (PAGE_SIZE / 1024)),
                 (ULONG)(MmAvailablePages * (PAGE_SIZE / 1024)));
     }

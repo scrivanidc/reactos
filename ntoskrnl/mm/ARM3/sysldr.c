@@ -1502,6 +1502,58 @@ Failure:
     return Status;
 }
 
+#if defined(_M_SH)
+/*
+ * The boot images (the kernel, with the HAL inside) live in P1, which no
+ * page table maps: their discardable sections go straight back to the free
+ * list, as MmFreeLoaderBlock does with the loader data.
+ */
+static
+VOID
+MiSh4FreeBootImagePages(
+    _In_ PVOID InitStart,
+    _In_ PVOID InitEnd)
+{
+    PFN_NUMBER PageFrameIndex, LastPage, Freed = 0, Skipped = 0;
+    PMMPFN Pfn1;
+    KIRQL OldIrql;
+
+    /* The pages get other uses at other cache colors: nothing of them may
+       stay in the caches */
+    KiSh4FlushDcacheRange(InitStart,
+                          (ULONG_PTR)InitEnd - (ULONG_PTR)InitStart,
+                          TRUE,
+                          TRUE);
+    KiSh4InvalidateIcache();
+
+    PageFrameIndex = ((ULONG_PTR)InitStart & SH4_PHYS_MASK) >> PAGE_SHIFT;
+    LastPage = ((ULONG_PTR)InitEnd & SH4_PHYS_MASK) >> PAGE_SHIFT;
+
+    OldIrql = MiAcquirePfnLock();
+    for (; PageFrameIndex < LastPage; PageFrameIndex++)
+    {
+        /* Only pages in the state the loader descriptors left them */
+        Pfn1 = MiGetPfnEntry(PageFrameIndex);
+        if (!Pfn1 ||
+            (Pfn1->u3.e1.PageLocation != ActiveAndValid) ||
+            (Pfn1->u2.ShareCount != 1) ||
+            (Pfn1->u3.e2.ReferenceCount != 1))
+        {
+            Skipped++;
+            continue;
+        }
+
+        MI_SET_PFN_DELETED(Pfn1);
+        MiDecrementShareCount(Pfn1, PageFrameIndex);
+        Freed++;
+    }
+    MiReleasePfnLock(OldIrql);
+
+    DPRINT1("Freed %lu KB of discardable sections at %p-%p (%lu pages skipped)\n",
+            Freed * (PAGE_SIZE / 1024), InitStart, InitEnd, Skipped);
+}
+#endif
+
 VOID
 NTAPI
 MiFreeInitializationCode(IN PVOID InitStart,
@@ -1509,6 +1561,14 @@ MiFreeInitializationCode(IN PVOID InitStart,
 {
     PMMPTE PointerPte;
     PFN_NUMBER PagesFreed;
+
+#if defined(_M_SH)
+    if (MI_IS_PHYSICAL_ADDRESS(InitStart))
+    {
+        MiSh4FreeBootImagePages(InitStart, InitEnd);
+        return;
+    }
+#endif
 
     /* Get the start PTE */
     PointerPte = MiAddressToPte(InitStart);
@@ -1570,6 +1630,32 @@ MiFindInitializationCode(OUT PVOID *StartVa,
             NextEntry = NextEntry->Flink;
             continue;
         }
+
+#if defined(_M_SH)
+        /* The kernel image is listed twice (ntoskrnl and hal): free its
+           sections once */
+        {
+            PLIST_ENTRY PreviousEntry;
+            BOOLEAN Seen = FALSE;
+
+            for (PreviousEntry = PsLoadedModuleList.Flink;
+                 PreviousEntry != NextEntry;
+                 PreviousEntry = PreviousEntry->Flink)
+            {
+                if (CONTAINING_RECORD(PreviousEntry, LDR_DATA_TABLE_ENTRY,
+                                      InLoadOrderLinks)->DllBase == (PVOID)DllBase)
+                {
+                    Seen = TRUE;
+                    break;
+                }
+            }
+            if (Seen)
+            {
+                NextEntry = NextEntry->Flink;
+                continue;
+            }
+        }
+#endif
 
         /* Get the NT header */
         NtHeader = RtlImageNtHeader((PVOID)DllBase);
@@ -1679,7 +1765,11 @@ MiFindInitializationCode(OUT PVOID *StartVa,
                     else
                     {
                         /* This isn't us -- go ahead and free it */
+#if !defined(_M_SH)
+                        /* (SH-4: boot images are in P1, see
+                           MiSh4FreeBootImagePages) */
                         ASSERT(MI_IS_PHYSICAL_ADDRESS((PVOID)InitStart) == FALSE);
+#endif
                         DPRINT("Freeing init code: %p-%p ('%wZ' @%p : '%s')\n",
                                (PVOID)InitStart,
                                (PVOID)InitEnd,

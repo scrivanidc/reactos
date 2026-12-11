@@ -146,6 +146,14 @@ MiUnlinkFreeOrZeroedPage(IN PMMPFN Entry)
     /* Make sure the PFN lock is held */
     MI_ASSERT_PFN_LOCK_HELD();
 
+#if defined(_M_SH)
+    /* MiIsPfnFree accepts reusable standby pages (kernel stacks and MDL
+       pages are picked by physical address): point their PTE to the paging
+       file and move them to the free list first */
+    if (Entry->u3.e1.PageLocation == StandbyPageList)
+        MiSh4FreeStandbyPage(Entry);
+#endif
+
     /* Make sure the PFN entry isn't in-use */
     ASSERT(Entry->u3.e1.WriteInProgress == 0);
     ASSERT(Entry->u3.e1.ReadInProgress == 0);

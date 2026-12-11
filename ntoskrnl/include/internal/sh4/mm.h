@@ -99,6 +99,10 @@
 #define MI_SH4_CACHE_COLORS                     4
 #define MI_SH4_CACHE_COLOR(Address)             ((((ULONG_PTR)(Address)) >> PAGE_SHIFT) & (MI_SH4_CACHE_COLORS - 1))
 
+/* Most pages written to the paging file in one request (64 KB: one
+   multiple block write of the SD card driver) */
+#define MI_SH4_PAGE_FILE_RUN                    16
+
 /* mm/ARM3/sh4/init.c: called before a valid PTE is written */
 struct _MMPTE;
 VOID

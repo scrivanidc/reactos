@@ -353,7 +353,7 @@ each area borrows from the closest existing design:
   with an odd protection was taken for a mapped one).
 * **ARM3 paging file (paging stage 2).** `mm/ARM3/sh4/pagewrt.c`: the
   balancer thread writes modified private pages to the paging file (up to
-  64 per pass, when the list passes 512 KB or memory gets short); the page
+  128 per pass, when the list passes 512 KB or memory gets short); the page
   keeps the place of its copy in its original PTE and goes to the standby
   list. `MiRemoveAnyPage`/`MiRemoveZeroPage` reuse standby pages once the
   free and zeroed lists are empty: the transition PTE that points to the
@@ -368,6 +368,37 @@ each area borrows from the closest existing design:
   prototype-only asserts, `OriginalPte` kept). In a test (trim on every
   pass, cmd session) 2.5 k pages were written, 1.2 k standby pages reused
   and about 600 read back, with 2 to 2.5 MB free instead of 1 to 1.5 MB.
+* **Paging file writes in runs.** The page writer takes a run of free
+  slots (`MiSh4AllocatePageFileRun`, up to `MI_SH4_PAGE_FILE_RUN` = 16
+  pages, 64 KB) and writes that many modified pages with one MDL: about
+  13 pages per SD card write in a cmd session instead of one.
+* **Standby pages and physical allocators.** `MiIsPfnFree` took every
+  standby page for a free one, which upstream ARM3 never noticed (its
+  standby list stays nearly empty). With the paging file it holds most of
+  the available memory, and `MiFindContiguousPages` (kernel stacks, which
+  are physically contiguous in P1 on SH) handed out a page whose owner
+  still pointed to it (assert in `MiUnlinkFreeOrZeroedPage` on Ctrl+C,
+  when csrss creates the handler thread). On SH, only standby pages the
+  paging file holds a copy of count as free, and `MiUnlinkFreeOrZeroedPage`
+  points their owner PTE to the copy and moves them to the free list first
+  (`MiSh4FreeStandbyPage`); this covers `MiAllocatePagesForMdl` too.
+* **Lazy writer** (`cc/lazywrite.c`). A scan flushes one eighth of the
+  dirty pages and then went idle even with dirty pages left, until some
+  other view got dirty: files copied shortly before power off (the
+  Dreamcast has no shutdown) could stay in memory, FAT and directory
+  included. The scan now runs again every second while anything is dirty,
+  as on Windows.
+* **Discardable kernel sections.** The kernel image (2.1 MB, with the HAL
+  inside) is in P1, where the PTE-based `MiFreeInitializationCode` does not
+  apply: `MiSh4FreeBootImagePages` (`sysldr.c`) flushes the caches and
+  frees the pages of INIT and `.reloc` (188 KB) like `MmFreeLoaderBlock`
+  frees loader data. `MiFindInitializationCode` skips the second listing of
+  the image (as hal).
+* **Memory census** (`mm/ARM3/sh4/census.c`, off unless
+  `MiSh4CensusInterval` is set) also prints the pool tags with the most
+  bytes and the drivers mapped in system PTEs. In a cmd session the paged
+  pool (1.6 MB) is mostly the registry hives (`CM`, 1.2 MB); win32k and
+  ftfd take 1.6 MB of system PTEs.
 * **Drivers loaded from disk.** `sh4_pe_module(... KERNEL ...)` links
   kernel-mode PE images against import libraries generated from
   `ntoskrnl.spec` and `hal.spec` (`sh4` added to the entries the kernel
