@@ -13,18 +13,16 @@
  * in between and can leave the working set:
  *
  *  - its PTE becomes a transition PTE (the page frame and the protection);
- *  - the page goes to the modified list (a private page has no copy
- *    anywhere else), from where a fault on it takes it back
- *    (MiResolveTransitionFault) or the deletion of the address frees it.
+ *  - the page goes to the modified list, or to the standby list when the
+ *    paging file has a good copy of it (pagewrt.c). A fault on it takes it
+ *    back (MiResolveTransitionFault), the deletion of the address frees
+ *    it; the page writer moves modified pages to the paging file and the
+ *    standby list, from where the page allocator reuses them.
  *
  * Only plain private pages are taken: not shared (prototype PTEs), not
  * locked, not of the legacy memory manager, with one PTE, and with a
- * protection the PTE agrees with.
- *
- * Until the modified page writer sends these pages to the paging file
- * this gives no memory back: it runs the trimming and the transition
- * faults. Clean pages are never trimmed, because MiRemoveAnyPage does not
- * take pages from the standby list yet.
+ * protection the PTE agrees with. A clean page without a copy in the
+ * paging file (none should exist: a new private page is modified) stays.
  *
  * MiSh4TrimMode: 0 off, 1 when the available memory runs low, 2 on every
  * pass of the balancer (a test of the transition faults).
@@ -50,8 +48,8 @@ ULONG MiSh4TrimPasses;
 /* Pages trimmed in one pass */
 #define MI_SH4_TRIM_MAX_PAGES       256
 
-/* No modified page writer yet: leave the rest once the modified list
-   holds this many pages (4 MB) */
+/* Leave the rest once the modified list holds this many pages (4 MB): the
+   page writer is behind, or the paging file is full */
 #define MI_SH4_TRIM_MODIFIED_LIMIT  1024
 
 /* Balancer passes (2 seconds) between two reports */
@@ -62,6 +60,7 @@ typedef struct _MI_SH4_TRIM_STATE
     BOOLEAN Trim;
     ULONG Aged;
     ULONG Trimmed;
+    ULONG Clean;
     ULONG Skipped;
 } MI_SH4_TRIM_STATE, *PMI_SH4_TRIM_STATE;
 
@@ -100,14 +99,18 @@ MiSh4TrimProtection(
     if (!TempPte.u.Hard.Owner || TempPte.u.Hard.CopyOnWrite)
         return 0;
 
-    /* No standby pages yet: only pages that the modified list keeps */
-    if (!Pfn1->u3.e1.Modified && !TempPte.u.Hard.Dirty)
-        return 0;
-
-    /* The original PTE of a private page: its protection only */
+    /* The original PTE of a private page: its protection, and maybe a
+       copy in the paging file (pagewrt.c) */
     if (Pfn1->OriginalPte.u.Soft.Prototype ||
-        Pfn1->OriginalPte.u.Soft.Transition ||
-        Pfn1->OriginalPte.u.Soft.PageFileHigh)
+        Pfn1->OriginalPte.u.Soft.Transition)
+    {
+        return 0;
+    }
+
+    /* A clean page goes to the standby list: only when the paging file
+       has its contents */
+    if (!Pfn1->u3.e1.Modified && !TempPte.u.Hard.Dirty &&
+        !MI_SH4_IS_PAGE_FILE_PTE(&Pfn1->OriginalPte))
     {
         return 0;
     }
@@ -192,9 +195,15 @@ MiSh4TrimPageTable(
             continue;
         }
 
-        /* Out of the working set: as TrimWsList does (wslist.cpp) */
+        /* Out of the working set: as TrimWsList does (wslist.cpp). A page
+           written to since it was read from the paging file goes to the
+           modified list and its copy there is no longer good. */
         if (TempPte.u.Hard.Dirty)
             Pfn1->u3.e1.Modified = 1;
+        if (Pfn1->u3.e1.Modified)
+            MiSh4ReleasePageFileCopy(Pfn1);
+        else
+            State->Clean++;
         MI_MAKE_TRANSITION_PTE(&TransitionPte, PageFrameIndex, Protection);
         MI_WRITE_INVALID_PTE(PointerPte, TransitionPte);
         Changed = TRUE;
@@ -272,7 +281,7 @@ NTAPI
 MiSh4TrimWorkingSets(
     _In_ ULONG MinimumAvailablePages)
 {
-    static ULONG ReportPasses, ReportTrimmed, ReportAged;
+    static ULONG ReportPasses, ReportTrimmed, ReportClean, ReportAged;
     PEPROCESS Processes[MI_SH4_TRIM_MAX_PROCESSES];
     MI_SH4_TRIM_STATE State;
     PLIST_ENTRY Entry;
@@ -341,16 +350,17 @@ MiSh4TrimWorkingSets(
 Report:
     /* Every few passes while there is something to tell */
     ReportTrimmed += State.Trimmed;
+    ReportClean += State.Clean;
     ReportAged += State.Aged;
 
     if (ReportTrimmed && (++ReportPasses >= MI_SH4_TRIM_REPORT_PASSES))
     {
-        DPRINT1("Mm trim: %lu pages trimmed, %lu aged in %lu passes; total trimmed %lu, "
+        DPRINT1("Mm trim: %lu pages trimmed (%lu clean), %lu aged in %lu passes; total trimmed %lu, "
                 "transition faults %lu, modified list %lu KB, available %lu KB\n",
-                ReportTrimmed, ReportAged, ReportPasses, MiSh4TrimmedPages,
+                ReportTrimmed, ReportClean, ReportAged, ReportPasses, MiSh4TrimmedPages,
                 KeGetCurrentPrcb()->MmTransitionCount,
                 (ULONG)(MmModifiedPageListHead.Total * (PAGE_SIZE / 1024)),
                 (ULONG)(MmAvailablePages * (PAGE_SIZE / 1024)));
-        ReportPasses = ReportTrimmed = ReportAged = 0;
+        ReportPasses = ReportTrimmed = ReportClean = ReportAged = 0;
     }
 }

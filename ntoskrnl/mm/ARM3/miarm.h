@@ -2622,4 +2622,22 @@ MiDeletePde(
 #endif
 }
 
+#if defined(_M_SH)
+/* A PTE (or original PTE) that points to a copy in the paging file */
+#define MI_SH4_IS_PAGE_FILE_PTE(Pte)        \
+    (!(Pte)->u.Soft.Valid &&                \
+     !(Pte)->u.Soft.Prototype &&            \
+     !(Pte)->u.Soft.Transition &&           \
+     ((Pte)->u.Soft.PageFileHigh != 0))
+
+/* mm/pagefile.c */
+BOOLEAN NTAPI MiSh4AllocatePageFilePage(_Out_ PULONG PageFileIndex, _Out_ PULONG_PTR PageFileOffset);
+VOID NTAPI MiSh4FreePageFilePage(_In_ ULONG PageFileIndex, _In_ ULONG_PTR PageFileOffset);
+NTSTATUS NTAPI MiSh4WritePageFile(_In_ PFN_NUMBER Page, _In_ ULONG PageFileIndex, _In_ ULONG_PTR PageFileOffset);
+
+/* mm/ARM3/sh4/pagewrt.c */
+PFN_NUMBER NTAPI MiSh4RemoveStandbyPage(_In_ ULONG Color);
+VOID NTAPI MiSh4ReleasePageFileCopy(_In_ PMMPFN Pfn1);
+#endif
+
 /* EOF */

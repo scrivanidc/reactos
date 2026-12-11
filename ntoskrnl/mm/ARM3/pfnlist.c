@@ -290,7 +290,11 @@ MiUnlinkPageFromList(IN PMMPFN Pfn)
         MiDecrementAvailablePages();
 
         /* Decrease transition page counter */
+#if !defined(_M_SH)
         ASSERT(Pfn->u3.e1.PrototypePte == 1); /* Only supported ARM3 case */
+#endif
+        /* SH-4: private pages written to the paging file come here too
+           (mm/ARM3/sh4/pagewrt.c) */
         MmTransitionSharedPages--;
     }
     else if (ListHead == &MmModifiedPageListHead)
@@ -347,8 +351,13 @@ MiUnlinkPageFromList(IN PMMPFN Pfn)
         ListHead->Flink = OldFlink;
     }
 
+#if !defined(_M_SH)
     /* ReactOS Hack */
     Pfn->OriginalPte.u.Long = 0;
+#endif
+    /* SH-4: a page taken back by a transition fault keeps its original
+       PTE, as on Windows: its protection, and the copy of it in the paging
+       file (mm/ARM3/sh4/pagewrt.c) */
 
     /* We are not on a list anymore */
     Pfn->u1.Flink = Pfn->u2.Blink = 0;
@@ -478,6 +487,9 @@ MiRemoveAnyPage(IN ULONG Color)
 {
     PFN_NUMBER PageIndex;
     PMMPFN Pfn1;
+#if defined(_M_SH)
+    ULONG WantedColor = Color;
+#endif
 
     /* Make sure PFN lock is held and we have pages */
     MI_ASSERT_PFN_LOCK_HELD();
@@ -505,6 +517,13 @@ MiRemoveAnyPage(IN ULONG Color)
                 ASSERT_LIST_INVARIANT(&MmZeroedPageListHead);
                 PageIndex = MmZeroedPageListHead.Flink;
                 Color = PageIndex & MmSecondaryColorMask;
+#if defined(_M_SH)
+                if (PageIndex == LIST_HEAD)
+                {
+                    /* Reuse a page that the paging file holds a copy of */
+                    return MiSh4RemoveStandbyPage(WantedColor);
+                }
+#endif
                 ASSERT(PageIndex != LIST_HEAD);
                 if (PageIndex == LIST_HEAD)
                 {
@@ -567,6 +586,15 @@ MiRemoveZeroPage(IN ULONG Color)
             {
                 /* Check the free list */
                 ASSERT_LIST_INVARIANT(&MmFreePageListHead);
+#if defined(_M_SH)
+                if (MmFreePageListHead.Flink == LIST_HEAD)
+                {
+                    /* Reuse a page that the paging file holds a copy of */
+                    PageIndex = MiSh4RemoveStandbyPage(Color);
+                    if (PageIndex) MiZeroPhysicalPage(PageIndex);
+                    return PageIndex;
+                }
+#endif
                 PageIndex = MmFreePageListHead.Flink;
                 Color = PageIndex & MmSecondaryColorMask;
                 ASSERT(PageIndex != LIST_HEAD);
@@ -735,7 +763,11 @@ MiInsertStandbyListAtFront(IN PFN_NUMBER PageFrameIndex)
     Pfn1 = MI_PFN_ELEMENT(PageFrameIndex);
     ASSERT(Pfn1->u4.MustBeCached == 0);
     ASSERT(Pfn1->u3.e2.ReferenceCount == 0);
+#if !defined(_M_SH)
     ASSERT(Pfn1->u3.e1.PrototypePte == 1);
+#endif
+    /* SH-4: private pages that the paging file holds a copy of come here
+       too (mm/ARM3/sh4/pagewrt.c) */
     ASSERT(Pfn1->u3.e1.Rom != 1);
 
     /* One more transition page on a list */

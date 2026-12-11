@@ -391,6 +391,16 @@ MiDeletePte(IN PMMPTE PointerPte,
     /* See if the PTE is valid */
     if (TempPte.u.Hard.Valid == 0)
     {
+#if defined(_M_SH)
+        /* A page in the paging file (mm/ARM3/sh4/pagewrt.c): free its copy.
+           Unlike a transition PTE, it holds no share of the page table */
+        if (MI_SH4_IS_PAGE_FILE_PTE(&TempPte))
+        {
+            MiSh4FreePageFilePage(TempPte.u.Soft.PageFileLow, TempPte.u.Soft.PageFileHigh);
+            MI_ERASE_PTE(PointerPte);
+            return;
+        }
+#endif
         /* Prototype and paged out PTEs not supported yet */
         ASSERT(TempPte.u.Soft.Prototype == 0);
         ASSERT((TempPte.u.Soft.PageFileHigh == 0) || (TempPte.u.Soft.Transition == 1));
@@ -414,6 +424,11 @@ MiDeletePte(IN PMMPTE PointerPte,
 
             /* In case of shared page, the prototype PTE must be in transition, not the process one */
             ASSERT(Pfn1->u3.e1.PrototypePte == 0);
+
+#if defined(_M_SH)
+            /* A standby page: its copy in the paging file goes too */
+            MiSh4ReleasePageFileCopy(Pfn1);
+#endif
 
             /* Delete the PFN */
             MI_SET_PFN_DELETED(Pfn1);
@@ -512,6 +527,12 @@ MiDeletePte(IN PMMPTE PointerPte,
 
         /* Drop the reference on the page table. */
         MiDecrementShareCount(MiGetPfnEntry(Pfn1->u4.PteFrame), Pfn1->u4.PteFrame);
+
+#if defined(_M_SH)
+        /* A page read back from the paging file may still have its copy */
+        if (PointerPte <= MiHighestUserPte)
+            MiSh4ReleasePageFileCopy(Pfn1);
+#endif
 
         /* Mark the PFN for deletion and dereference what should be the last ref */
         MI_SET_PFN_DELETED(Pfn1);
@@ -2413,23 +2434,28 @@ MiProtectVirtualMemory(IN PEPROCESS Process,
                 //ASSERT(PteContents.u.Soft.Transition == 0);
 
 #if defined(_M_SH)
-                /* A trimmed page keeps the protection in its PFN too, as a
-                   valid one does: the next trim (mm/ARM3/sh4/trim.c) takes
-                   it from there */
+                /* A standby page can become a paging file page at any time
+                   (mm/ARM3/sh4/pagewrt.c, with the PFN lock held): read the
+                   PTE again under the lock. A trimmed page keeps the
+                   protection in its PFN too, as a valid one does: the next
+                   trim (trim.c) takes it from there */
+                KIRQL OldIrql = MiAcquirePfnLock();
+                PteContents = *PointerPte;
                 if (PteContents.u.Soft.Transition &&
                     !(NewAccessProtection & PAGE_NOACCESS) &&
                     !(NewAccessProtection & PAGE_GUARD))
                 {
-                    KIRQL OldIrql = MiAcquirePfnLock();
                     Pfn1 = MiGetPfnEntry(PteContents.u.Trans.PageFrameNumber);
                     Pfn1->OriginalPte.u.Soft.Protection = ProtectionMask;
-                    MiReleasePfnLock(OldIrql);
                 }
-#endif
-
+                PteContents.u.Soft.Protection = ProtectionMask;
+                MI_WRITE_INVALID_PTE(PointerPte, PteContents);
+                MiReleasePfnLock(OldIrql);
+#else
                 /* The PTE is already demand-zero, just update the protection mask */
                 PteContents.u.Soft.Protection = ProtectionMask;
                 MI_WRITE_INVALID_PTE(PointerPte, PteContents);
+#endif
                 ASSERT(PointerPte->u.Long != 0);
             }
 
@@ -2585,6 +2611,10 @@ MiProcessValidPteList(IN PMMPTE *ValidPteList,
         // itself
         //
         MiDecrementShareCount(Pfn2, Pfn1->u4.PteFrame);
+#if defined(_M_SH)
+        /* A page read back from the paging file may still have its copy */
+        MiSh4ReleasePageFileCopy(Pfn1);
+#endif
         MI_SET_PFN_DELETED(Pfn1);
         MiDecrementShareCount(Pfn1, PageFrameIndex);
 
@@ -2704,11 +2734,15 @@ MiDecommitPages(IN PVOID StartingAddress,
                     ValidPteList[PteCount++] = PointerPte;
                 }
 #if defined(_M_SH)
-                else if (PteContents.u.Soft.Transition)
+                else if (!PteContents.u.Soft.Prototype &&
+                         (PteContents.u.Soft.Transition ||
+                          PteContents.u.Soft.PageFileHigh))
                 {
                     //
-                    // A trimmed page (mm/ARM3/sh4/trim.c): free it and make
-                    // the page decommitted
+                    // A trimmed page (mm/ARM3/sh4/trim.c), or one in the
+                    // paging file (pagewrt.c; the standby page may become
+                    // one until the PFN lock is held, MiDeletePte takes
+                    // both): free it and make the page decommitted
                     //
                     KIRQL OldIrql = MiAcquirePfnLock();
                     MiDeletePte(PointerPte, StartingAddress, Process, NULL);

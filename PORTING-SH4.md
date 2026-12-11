@@ -333,24 +333,41 @@ each area borrows from the closest existing design:
   port.
 * **Paging file.** smss creates `C:\pagefile.sys` (16 to 32 MB) even in
   MININT boots on SH, with a 16 MB free-space reserve instead of 256 MB.
-  Only the legacy memory manager pages out (copy-on-write pages of mapped
-  files and image sections); ARM3 private memory, pagefile-backed sections
-  and pools never leave RAM in ReactOS, so the paging file helps the GUI
-  little. Paging out ARM3 memory is a separate, large project.
+  The legacy memory manager pages out copy-on-write pages of mapped files
+  and image sections; on SH the private memory of the ARM3 processes goes
+  there too (below). Pagefile-backed sections and pools never leave RAM.
+  `MmFreeSwapPage` cleared bit `off >> 5` of the bitmap instead of `off`
+  (another page could be handed out twice); fixed.
 * **ARM3 working set trimming (paging stage 1).** ARM3 fills no working
   set lists, so `mm/ARM3/sh4/trim.c` walks the user page tables of each
   process from the balancer thread (every 2 s), with the Accessed bit (set
   by the TLB-miss handler) as the age of a page. When memory runs low,
   plain private pages left untouched since the last pass become transition
   PTEs and go to the modified list; a fault takes them back
-  (`MiResolveTransitionFault`), freeing the address frees them. Until the
-  modified page writer exists this gives no memory back: in a test (trim on
-  every pass) about 4 MB of the 5.5 MB of private memory of a cmd session
-  went cold on the modified list. ARM3 fixes it needed: `MiDecommitPages`
-  frees transition pages, the transition fault no longer asserts on low
-  memory, a protection change of a transition page reaches its PFN, and
+  (`MiResolveTransitionFault`), freeing the address frees them. In a test
+  (trim on every pass) about 4 MB of the 5.5 MB of private memory of a cmd
+  session went cold. ARM3 fixes it needed: `MiDecommitPages` frees
+  transition pages, the transition fault no longer asserts on low memory,
+  a protection change of a transition page reaches its PFN, and
   `MI_IS_MAPPED_PTE` uses the SH-4 software PTE layout (a demand-zero PTE
   with an odd protection was taken for a mapped one).
+* **ARM3 paging file (paging stage 2).** `mm/ARM3/sh4/pagewrt.c`: the
+  balancer thread writes modified private pages to the paging file (up to
+  64 per pass, when the list passes 512 KB or memory gets short); the page
+  keeps the place of its copy in its original PTE and goes to the standby
+  list. `MiRemoveAnyPage`/`MiRemoveZeroPage` reuse standby pages once the
+  free and zeroed lists are empty: the transition PTE that points to the
+  page (in whatever process, written through the P2 alias of its page
+  table) becomes a paging file PTE, and `MiResolvePageFileFault` reads it
+  back. A clean page with a copy goes straight to the standby list when
+  trimmed; one written to loses its copy. Deleting, decommitting and
+  protecting addresses handle paging file PTEs and free the copies; a
+  transition fault reads the PTE again under the PFN lock (the page may
+  have been reused meanwhile) and waits for a write in progress. The
+  standby list and `MiUnlinkPageFromList` take private pages (no
+  prototype-only asserts, `OriginalPte` kept). In a test (trim on every
+  pass, cmd session) 2.5 k pages were written, 1.2 k standby pages reused
+  and about 600 read back, with 2 to 2.5 MB free instead of 1 to 1.5 MB.
 * **Drivers loaded from disk.** `sh4_pe_module(... KERNEL ...)` links
   kernel-mode PE images against import libraries generated from
   `ntoskrnl.spec` and `hal.spec` (`sh4` added to the entries the kernel

@@ -1021,6 +1021,13 @@ MiResolveTransitionFault(IN BOOLEAN StoreInstruction,
 
     /* Capture the PTE and make sure it's in transition format */
     TempPte = *PointerPte;
+#if defined(_M_SH)
+    /* The caller read the PTE before taking the PFN lock: the standby page
+       may have gone to another use meanwhile (mm/ARM3/sh4/pagewrt.c), the
+       PTE pointing to the paging file now. Fault again. */
+    if (TempPte.u.Soft.Valid || TempPte.u.Soft.Prototype || !TempPte.u.Soft.Transition)
+        return STATUS_SUCCESS;
+#endif
     ASSERT((TempPte.u.Soft.Valid == 0) &&
            (TempPte.u.Soft.Prototype == 0) &&
            (TempPte.u.Soft.Transition == 1));
@@ -1037,8 +1044,14 @@ MiResolveTransitionFault(IN BOOLEAN StoreInstruction,
     ASSERT(Pfn1->u4.InPageError == 0);
 
     /* See if we should wait before terminating the fault */
+#if defined(_M_SH)
+    /* A page being written to the paging file is on no list
+       (mm/ARM3/sh4/pagewrt.c): wait for the write, then fault again */
+    if ((Pfn1->u3.e1.ReadInProgress == 1) || (Pfn1->u3.e1.WriteInProgress == 1))
+#else
     if ((Pfn1->u3.e1.ReadInProgress == 1)
             || ((Pfn1->u3.e1.WriteInProgress == 1) && StoreInstruction))
+#endif
     {
         DPRINT1("The page is currently in a page transition !\n");
         *InPageBlock = &Pfn1->u1.Event;

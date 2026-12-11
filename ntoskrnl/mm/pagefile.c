@@ -147,6 +147,10 @@ MmShowOutOfSpaceMessagePagingFile(VOID)
    is slow enough for this to matter) */
 static ULONG MiSh4PageFileWrites, MiSh4PageFileReads;
 
+/* ARM3 frees paging file pages with the PFN lock held (mm/ARM3/sh4/
+   pagewrt.c): the bitmaps and the counters take this lock as well */
+static KSPIN_LOCK MiSh4PageFileLock;
+
 static
 VOID
 MiSh4CountPageFileIo(
@@ -305,6 +309,9 @@ MmInitPagingFile(VOID)
     ULONG i;
 
     KeInitializeGuardedMutex(&MmPageFileCreationLock);
+#if defined(_M_SH)
+    KeInitializeSpinLock(&MiSh4PageFileLock);
+#endif
 
     MiFreeSwapPages = 0;
     MiUsedSwapPages = 0;
@@ -317,18 +324,18 @@ MmInitPagingFile(VOID)
     MmNumberOfPagingFiles = 0;
 }
 
+static
 VOID
-NTAPI
-MmFreeSwapPage(SWAPENTRY Entry)
+MiFreePageFileOffset(
+    _In_ ULONG i,
+    _In_ ULONG_PTR off)
 {
-    ULONG i;
-    ULONG_PTR off;
     PMMPAGING_FILE PagingFile;
+#if defined(_M_SH)
+    KIRQL OldIrql;
 
-    i = FILE_FROM_ENTRY(Entry);
-    off = OFFSET_FROM_ENTRY(Entry) - 1;
-
-    KeAcquireGuardedMutex(&MmPageFileCreationLock);
+    KeAcquireSpinLock(&MiSh4PageFileLock, &OldIrql);
+#endif
 
     PagingFile = MmPagingFile[i];
     if (PagingFile == NULL)
@@ -336,7 +343,20 @@ MmFreeSwapPage(SWAPENTRY Entry)
         KeBugCheck(MEMORY_MANAGEMENT);
     }
 
-    RtlClearBit(PagingFile->Bitmap, off >> 5);
+    /* Freed twice: say so, and keep the counters right */
+    if (!RtlTestBit(PagingFile->Bitmap, off))
+    {
+        DPRINT1("Paging file %lu page %lu freed twice (from %p)\n",
+                i, (ULONG)off, _ReturnAddress());
+#if defined(_M_SH)
+        KeReleaseSpinLock(&MiSh4PageFileLock, OldIrql);
+#endif
+        return;
+    }
+
+    /* The bit of the page itself (not off >> 5: that freed another page,
+       which could then be handed out twice) */
+    RtlClearBit(PagingFile->Bitmap, off);
 
     PagingFile->FreeSpace++;
     PagingFile->CurrentUsage--;
@@ -345,8 +365,66 @@ MmFreeSwapPage(SWAPENTRY Entry)
     MiUsedSwapPages--;
     UpdateTotalCommittedPages(-1);
 
+#if defined(_M_SH)
+    KeReleaseSpinLock(&MiSh4PageFileLock, OldIrql);
+#endif
+}
+
+VOID
+NTAPI
+MmFreeSwapPage(SWAPENTRY Entry)
+{
+    KeAcquireGuardedMutex(&MmPageFileCreationLock);
+    MiFreePageFileOffset(FILE_FROM_ENTRY(Entry), OFFSET_FROM_ENTRY(Entry) - 1);
     KeReleaseGuardedMutex(&MmPageFileCreationLock);
 }
+
+#if defined(_M_SH)
+/*
+ * ARM3 paging file PTEs keep the file in PageFileLow and the page number
+ * plus one in PageFileHigh, as MiReadPageFile takes them.
+ */
+BOOLEAN
+NTAPI
+MiSh4AllocatePageFilePage(
+    _Out_ PULONG PageFileIndex,
+    _Out_ PULONG_PTR PageFileOffset)
+{
+    SWAPENTRY Entry;
+
+    if (MiFreeSwapPages == 0)
+        return FALSE;
+
+    Entry = MmAllocSwapPage();
+    if (Entry == 0)
+        return FALSE;
+
+    *PageFileIndex = FILE_FROM_ENTRY(Entry);
+    *PageFileOffset = OFFSET_FROM_ENTRY(Entry);
+    return TRUE;
+}
+
+/* Any IRQL up to DISPATCH_LEVEL */
+VOID
+NTAPI
+MiSh4FreePageFilePage(
+    _In_ ULONG PageFileIndex,
+    _In_ ULONG_PTR PageFileOffset)
+{
+    ASSERT(PageFileOffset != 0);
+    MiFreePageFileOffset(PageFileIndex, PageFileOffset - 1);
+}
+
+NTSTATUS
+NTAPI
+MiSh4WritePageFile(
+    _In_ PFN_NUMBER Page,
+    _In_ ULONG PageFileIndex,
+    _In_ ULONG_PTR PageFileOffset)
+{
+    return MmWriteToSwapPage(ENTRY_FROM_FILE_OFFSET(PageFileIndex, PageFileOffset), Page);
+}
+#endif
 
 SWAPENTRY
 NTAPI
@@ -369,6 +447,11 @@ MmAllocSwapPage(VOID)
         if (MmPagingFile[i] != NULL &&
                 MmPagingFile[i]->FreeSpace >= 1)
         {
+#if defined(_M_SH)
+            KIRQL OldIrql;
+
+            KeAcquireSpinLock(&MiSh4PageFileLock, &OldIrql);
+#endif
             off = RtlFindClearBitsAndSet(MmPagingFile[i]->Bitmap, 1, 0);
             if (off == 0xFFFFFFFF)
             {
@@ -376,9 +459,16 @@ MmAllocSwapPage(VOID)
                 KeReleaseGuardedMutex(&MmPageFileCreationLock);
                 return(STATUS_UNSUCCESSFUL);
             }
+            /* The other half of MiFreePageFileOffset */
+            MmPagingFile[i]->FreeSpace--;
+            MmPagingFile[i]->CurrentUsage++;
+
             MiUsedSwapPages++;
             MiFreeSwapPages--;
             UpdateTotalCommittedPages(1);
+#if defined(_M_SH)
+            KeReleaseSpinLock(&MiSh4PageFileLock, OldIrql);
+#endif
 
             KeReleaseGuardedMutex(&MmPageFileCreationLock);
 
