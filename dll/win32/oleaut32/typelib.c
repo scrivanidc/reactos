@@ -6819,6 +6819,161 @@ HRESULT WINAPI DispCallFunc( void *instance, ULONG_PTR offset, CALLCONV cc, VART
     return S_OK;
 }
 
+#elif defined(__sh__)
+
+extern LONGLONG CDECL call_method( void *func, int nb_stk_args, const DWORD *stk_args, const DWORD *reg_args );
+extern float CDECL call_float_method( void *func, int nb_stk_args, const DWORD *stk_args, const DWORD *reg_args );
+extern double CDECL call_double_method( void *func, int nb_stk_args, const DWORD *stk_args, const DWORD *reg_args );
+
+/* The GCC calling convention of SH-4 (-m4-single, little endian): an integer
+ * argument or structure of n words goes in the next n of r4-r7 if they all
+ * remain, else on the stack (a later argument may still take a register);
+ * floats go in fr4-fr11 in swapped pairs (fr5, fr4, fr7...), doubles in
+ * dr4-dr10 (the high word in the even register), then on the stack; the
+ * address of a structure returned by value goes in r2. */
+HRESULT WINAPI DispCallFunc( void* pvInstance, ULONG_PTR oVft, CALLCONV cc, VARTYPE vtReturn,
+                             UINT cActuals, VARTYPE* prgvt, VARIANTARG** prgpvarg, VARIANT* pvargResult )
+{
+    struct
+    {
+        DWORD r[4];     /* r4-r7 */
+        DWORD f[8];     /* fr4-fr11 */
+        DWORD ret;      /* r2 */
+    } regs;
+    unsigned int gp = 0, fp = 0, fpreg, argspos = 0, words;
+    const DWORD *src;
+    DWORD value, *args;
+    void *func;
+    UINT i;
+
+    TRACE("(%p, %Id, %d, %d, %d, %p, %p, %p (vt=%d))\n",
+        pvInstance, oVft, cc, vtReturn, cActuals, prgvt, prgpvarg, pvargResult, V_VT(pvargResult));
+
+    if (cc != CC_STDCALL && cc != CC_CDECL)
+    {
+        FIXME("unsupported calling convention %d\n",cc);
+        return E_INVALIDARG;
+    }
+
+    memset( &regs, 0, sizeof(regs) );
+
+    if (pvInstance)
+    {
+        const FARPROC *vtable = *(FARPROC **)pvInstance;
+        func = vtable[oVft/sizeof(void *)];
+        regs.r[gp++] = (DWORD)pvInstance; /* the This pointer is always the first parameter */
+    }
+    else func = (void *)oVft;
+
+    switch (vtReturn)
+    {
+    case VT_DECIMAL:
+    case VT_VARIANT:
+        regs.ret = (DWORD)pvargResult;
+        break;
+    case VT_HRESULT:
+        WARN("invalid return type %u\n", vtReturn);
+        return E_INVALIDARG;
+    default:
+        break;
+    }
+
+    args = malloc( sizeof(VARIANT) * cActuals + sizeof(DWORD) );
+    if (!args) return E_OUTOFMEMORY;
+
+    for (i = 0; i < cActuals; i++)
+    {
+        VARIANT *arg = prgpvarg[i];
+
+        words = 1;
+        src = &value;
+        switch (prgvt[i])
+        {
+        case VT_R4:
+            if (fp < 8)
+            {
+                regs.f[fp ^ 1] = V_UI4(arg);
+                fp++;
+            }
+            else args[argspos++] = V_UI4(arg);
+            TRACE("arg %u: type %s %s\n", i, debugstr_vt(prgvt[i]), debugstr_variant(arg));
+            continue;
+        case VT_R8:
+        case VT_DATE:
+            fpreg = (fp + 1) & ~1;
+            if (fpreg + 2 <= 8)
+            {
+                regs.f[fpreg] = (DWORD)(V_UI8(arg) >> 32);
+                regs.f[fpreg + 1] = (DWORD)V_UI8(arg);
+                fp = fpreg + 2;
+            }
+            else
+            {
+                memcpy( &args[argspos], &V_R8(arg), sizeof(V_R8(arg)) );
+                argspos += 2;
+            }
+            TRACE("arg %u: type %s %s\n", i, debugstr_vt(prgvt[i]), debugstr_variant(arg));
+            continue;
+        case VT_I8:
+        case VT_UI8:
+        case VT_CY:
+            words = 2;
+            src = (const DWORD *)&V_UI8(arg);
+            break;
+        case VT_DECIMAL:
+        case VT_VARIANT:
+            words = sizeof(*arg) / sizeof(DWORD);
+            src = (const DWORD *)arg;
+            break;
+        /* extend parameters to 32 bits */
+        case VT_I1:   value = V_I1(arg); break;
+        case VT_UI1:  value = V_UI1(arg); break;
+        case VT_I2:   value = V_I2(arg); break;
+        case VT_UI2:  value = V_UI2(arg); break;
+        case VT_BOOL: value = V_BOOL(arg); break;
+        default:      value = V_UI4(arg); break;
+        }
+        if (gp + words <= 4)
+        {
+            memcpy( &regs.r[gp], src, words * sizeof(DWORD) );
+            gp += words;
+        }
+        else
+        {
+            memcpy( &args[argspos], src, words * sizeof(DWORD) );
+            argspos += words;
+        }
+        TRACE("arg %u: type %s %s\n", i, debugstr_vt(prgvt[i]), debugstr_variant(arg));
+    }
+
+    switch (vtReturn)
+    {
+    case VT_DECIMAL:    /* DECIMAL and VARIANT already have their address in r2 (see above) */
+    case VT_VARIANT:
+        call_method( func, argspos, args, (DWORD *)&regs );
+        break;
+    case VT_R4:
+        V_R4(pvargResult) = call_float_method( func, argspos, args, (DWORD *)&regs );
+        break;
+    case VT_R8:
+    case VT_DATE:
+        V_R8(pvargResult) = call_double_method( func, argspos, args, (DWORD *)&regs );
+        break;
+    case VT_I8:
+    case VT_UI8:
+    case VT_CY:
+        V_UI8(pvargResult) = call_method( func, argspos, args, (DWORD *)&regs );
+        break;
+    default:
+        V_UI4(pvargResult) = call_method( func, argspos, args, (DWORD *)&regs );
+        break;
+    }
+    free( args );
+    if (vtReturn != VT_VARIANT) V_VT(pvargResult) = vtReturn;
+    TRACE("retval: %s\n", debugstr_variant(pvargResult));
+    return S_OK;
+}
+
 #else  /* __aarch64__ */
 
 HRESULT WINAPI DispCallFunc( void* pvInstance, ULONG_PTR oVft, CALLCONV cc, VARTYPE vtReturn,

@@ -479,6 +479,12 @@ static inline __attribute__((always_inline)) __attribute__((returns_twice)) void
 #define _SEH2_GetExceptionCode() ((_SEH2FrameP)->SF_Code)
 #define _SEH2_AbnormalTermination() (_SEHAbnormalTermination)
 
+/* The names excpt.h maps GetExceptionCode() and the others to, as pseh3.h
+   defines them */
+#define _exception_code() _SEH2_GetExceptionCode()
+#define _exception_info() ((void *)_SEH2_GetExceptionInformation())
+#define _abnormal_termination() _SEH2_AbnormalTermination()
+
 #define _SEH2_YIELD(STMT_) \
 	for(;;) \
 	{ \

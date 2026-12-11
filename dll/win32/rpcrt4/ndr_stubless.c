@@ -492,7 +492,7 @@ void client_do_args( PMIDL_STUB_MESSAGE pStubMsg, PFORMAT_STRING pFormat, enum s
         unsigned char *pArg = pStubMsg->StackTop + params[i].stack_offset;
         PFORMAT_STRING pTypeFormat = (PFORMAT_STRING)&pStubMsg->StubDesc->pFormatTypes[params[i].u.type_offset];
 
-#ifndef __i386__  /* floats are passed as doubles through varargs functions */
+#if !defined(__i386__) && !defined(__sh__)  /* floats are passed as doubles through varargs functions */
         float f;
 
         if (params[i].attr.IsBasetype &&
@@ -1062,6 +1062,15 @@ __ASM_GLOBAL_FUNC( NdrClientCall2,
                    __ASM_CFI(".cfi_def_cfa %esp,4\n\t")
                    __ASM_CFI(".cfi_same_value %ebp\n\t")
                    "ret" )
+#elif defined(__sh__)
+/* As on i386, the third argument points to the arguments, laid out as
+ * the format string says: widl builds the client stubs for i386 */
+__ASM_GLOBAL_FUNC( NdrClientCall2,
+                   "mov.l 1f,r0\n\t"
+                   "jmp @r0\n\t"
+                   "mov #0,r7\n\t"           /* fpu_args */
+                   ".balign 4\n"
+                   "1:\t.long " __ASM_NAME("NdrpClientCall2") )
 #endif
 
 #if defined(__aarch64__) || defined(__arm__)
@@ -1118,6 +1127,12 @@ LONG_PTR WINAPI ndr_stubless_client_call( unsigned int index, void **args, void 
         unsigned int hdr_size = (proc->Oi_flags & Oi_HAS_RPCFLAGS) ? sizeof(NDR_PROC_HEADER_RPC) : sizeof(NDR_PROC_HEADER);
         const NDR_PROC_PARTIAL_OIF_HEADER *hdr = (const NDR_PROC_PARTIAL_OIF_HEADER *)(format + hdr_size);
 
+#ifdef __sh__
+        stack_top = sh4_args_regs_to_stack( args, fpu_regs, hdr,
+                                            (proc->Oi_flags & Oi_HAS_RPCFLAGS) ?
+                                            ((const NDR_PROC_HEADER_RPC *)proc)->stack_size :
+                                            proc->stack_size );
+#else
         if (hdr->Oi2Flags.HasExtensions)
         {
             const NDR_PROC_HEADER_EXTS *ext = (const NDR_PROC_HEADER_EXTS *)(hdr + 1);
@@ -1131,6 +1146,7 @@ LONG_PTR WINAPI ndr_stubless_client_call( unsigned int index, void **args, void 
 #endif
             }
         }
+#endif
     }
 
     ret = NdrpClientCall2( proxy_info->pStubDesc, format, stack_top, TRUE );
@@ -1904,6 +1920,13 @@ __ASM_GLOBAL_FUNC( NdrAsyncClientCall,
                    __ASM_CFI(".cfi_def_cfa %esp,4\n\t")
                    __ASM_CFI(".cfi_same_value %ebp\n\t")
                    "ret" )
+#elif defined(__sh__)
+__ASM_GLOBAL_FUNC( NdrAsyncClientCall,
+                   "mov.l 1f,r0\n\t"
+                   "jmp @r0\n\t"
+                   "nop\n\t"
+                   ".balign 4\n"
+                   "1:\t.long " __ASM_NAME("ndr_async_client_call") )
 #endif
 
 RPCRTAPI LONG RPC_ENTRY NdrAsyncStubCall(struct IRpcStubBuffer* pThis,

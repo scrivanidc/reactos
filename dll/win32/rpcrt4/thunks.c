@@ -229,6 +229,47 @@ __ASM_GLOBAL_FUNC( call_stubless_func,
     "b.w call_stubless_func\n" \
     "1:\t.long "#num"\n\t"
 
+#elif defined __sh__
+
+/* r1 = index. The arguments are stored as r4-r7 followed by the stack
+ * arguments, and fr4-fr11 apart: sh4_args_regs_to_stack lays them out
+ * as the format string describes them */
+__ASM_GLOBAL_FUNC( call_stubless_func,
+                   "mov.l r7,@-r15\n\t"
+                   "mov.l r6,@-r15\n\t"
+                   "mov.l r5,@-r15\n\t"
+                   "mov.l r4,@-r15\n\t"
+                   "mov r15,r5\n\t"              /* args */
+                   "fmov.s fr11,@-r15\n\t"
+                   "fmov.s fr10,@-r15\n\t"
+                   "fmov.s fr9,@-r15\n\t"
+                   "fmov.s fr8,@-r15\n\t"
+                   "fmov.s fr7,@-r15\n\t"
+                   "fmov.s fr6,@-r15\n\t"
+                   "fmov.s fr5,@-r15\n\t"
+                   "fmov.s fr4,@-r15\n\t"
+                   "mov r15,r6\n\t"              /* fpu_regs */
+                   "sts.l pr,@-r15\n\t"
+                   "mov.l 1f,r0\n\t"
+                   "jsr @r0\n\t"
+                   "mov r1,r4\n\t"               /* index */
+                   "lds.l @r15+,pr\n\t"
+                   "rts\n\t"
+                   "add #48,r15\n\t"
+                   ".balign 4\n"
+                   "1:\t.long " __ASM_NAME("ndr_stubless_client_call") )
+
+#define T(num) \
+    ".balign 4\n\t" \
+    ".globl " __ASM_NAME("ObjectStublessClient" #num) "\n" \
+    __ASM_NAME("ObjectStublessClient" #num) ":\n\t" \
+    "mov.l 1f,r1\n\t" \
+    "mov.l 2f,r0\n\t" \
+    "braf r0\n\t" \
+    "nop\n" \
+    "1:\t.long "#num"\n" \
+    "2:\t.long " __ASM_NAME("call_stubless_func") "-1b\n\t"
+
 #endif  /* __i386__ */
 
 __ASM_GLOBAL_FUNC( stubless_thunks, ALL_THUNK_ENTRIES )
@@ -285,6 +326,20 @@ __ASM_GLOBAL_FUNC( stubless_thunks, ALL_THUNK_ENTRIES )
     "ldr r0, [r0, #0x10]\n\t" \
     "ldr ip, [r0]\n\t" \
     "ldr pc, [ip, #(4*"#num")]\n\t"
+
+#elif defined __sh__
+
+#define T(num) \
+    ".balign 4\n\t" \
+    ".globl " __ASM_NAME("NdrProxyForwardingFunction" #num) "\n" \
+    __ASM_NAME("NdrProxyForwardingFunction" #num) ":\n\t" \
+    "mov.l @(16,r4),r4\n\t" \
+    "mov.l 1f,r1\n\t" \
+    "mov.l @r4,r0\n\t" \
+    "mov.l @(r0,r1),r0\n\t" \
+    "jmp @r0\n\t" \
+    "nop\n" \
+    "1:\t.long 4*"#num"\n\t"
 
 #endif  /* __i386__ */
 
@@ -540,4 +595,205 @@ __ASM_GLOBAL_FUNC( call_server_func,
                    "ldp x19, x20, [sp, #0x10]\n\t"
                    "ldp x29, x30, [sp], #0x20\n\t"
                    "ret" )
+#elif defined __sh__
+/* r4 = func, r5 = args, r6 = stack_size, r7 = header. sh4_args_stack_to_regs
+ * fills 12 words (r4-r7, fr4-fr11) and the stack arguments after them */
+__ASM_GLOBAL_FUNC( call_server_func,
+                   "mov.l r14,@-r15\n\t"
+                   "mov.l r8,@-r15\n\t"
+                   "sts.l pr,@-r15\n\t"
+                   "mov r15,r14\n\t"
+                   "mov r4,r8\n\t"         /* func */
+                   "mov r6,r1\n\t"
+                   "add #55,r1\n\t"        /* 12 words + stack_size, 8-byte aligned */
+                   "mov #-8,r2\n\t"
+                   "and r2,r1\n\t"
+                   "sub r1,r15\n\t"
+                   "mov r5,r4\n\t"         /* args */
+                   "mov r15,r5\n\t"        /* regs, then stack */
+                   "mov r7,r0\n\t"
+                   "mov r6,r7\n\t"         /* stack_size */
+                   "mov r0,r6\n\t"         /* header */
+                   "mov.l 1f,r0\n\t"
+                   "jsr @r0\n\t"
+                   "nop\n\t"
+                   "mov.l @r15+,r4\n\t"
+                   "mov.l @r15+,r5\n\t"
+                   "mov.l @r15+,r6\n\t"
+                   "mov.l @r15+,r7\n\t"
+                   "fmov.s @r15+,fr4\n\t"
+                   "fmov.s @r15+,fr5\n\t"
+                   "fmov.s @r15+,fr6\n\t"
+                   "fmov.s @r15+,fr7\n\t"
+                   "fmov.s @r15+,fr8\n\t"
+                   "fmov.s @r15+,fr9\n\t"
+                   "fmov.s @r15+,fr10\n\t"
+                   "fmov.s @r15+,fr11\n\t"
+                   "jsr @r8\n\t"
+                   "nop\n\t"
+                   "mov r14,r15\n\t"
+                   "lds.l @r15+,pr\n\t"
+                   "mov.l @r15+,r8\n\t"
+                   "rts\n\t"
+                   "mov.l @r15+,r14\n\t"
+                   ".balign 4\n"
+                   "1:\t.long " __ASM_NAME("sh4_args_stack_to_regs") )
 #endif
+
+#ifdef __sh__
+
+#include <stdlib.h>
+#include <string.h>
+
+/*
+ * The procedures get their arguments as an i386 stack (the layout of the
+ * format strings: widl builds them for i386 on SH-4, and so does
+ * ndr_typelib.c). The GCC calling convention of SH-4 (-m4-single, little
+ * endian) passes, in order:
+ * - an integer argument, structure or union of n words in the next n of
+ *   r4-r7 if they all remain, else on the stack, where a later argument may
+ *   still take a free register;
+ * - a float in fr4-fr11, taken in pairs and in swapped order (fr5, fr4,
+ *   fr7...), else on the stack;
+ * - a double in the next pair (dr4, dr6...: the high word in the even
+ *   register), else on the stack;
+ * - the stack arguments in words, without alignment.
+ * The 12 words of regs hold r4-r7 and fr4-fr11.
+ */
+enum sh4_arg_class { SH4_ARG_INT, SH4_ARG_FLOAT, SH4_ARG_DOUBLE };
+
+static void sh4_convert_args( const NDR_PROC_PARTIAL_OIF_HEADER *header, unsigned int stack_size,
+                              DWORD *args, DWORD *regs, DWORD *stack, BOOL to_args )
+{
+    const NDR_PARAM_OIF *params = NULL;
+    unsigned int count = 0, gp = 0, fp = 0, sp = 0, offset, end = stack_size & ~3;
+    unsigned int i, j, next, words, fpreg;
+    enum sh4_arg_class class;
+    DWORD *where[2];
+
+    if (header)
+    {
+        const unsigned char *format = (const unsigned char *)(header + 1);
+        if (header->Oi2Flags.HasExtensions) format += ((const NDR_PROC_HEADER_EXTS *)format)->Size;
+        params = (const NDR_PARAM_OIF *)format;
+        count = header->number_of_params;
+        for (i = 0; i < count; i++)
+            if (params[i].attr.IsReturn && params[i].stack_offset < end) end = params[i].stack_offset;
+    }
+
+    for (offset = 0; offset < end; offset += words * sizeof(DWORD))
+    {
+        /* what is not a parameter (This, a binding handle) is a word */
+        class = SH4_ARG_INT;
+        words = 1;
+        for (i = 0; i < count; i++)
+            if (!params[i].attr.IsReturn && params[i].stack_offset == offset) break;
+        if (i < count)
+        {
+            if (params[i].attr.IsBasetype && !params[i].attr.IsSimpleRef)
+            {
+                switch (params[i].u.type_format_char)
+                {
+                case FC_FLOAT:  class = SH4_ARG_FLOAT; break;
+                case FC_DOUBLE: class = SH4_ARG_DOUBLE; words = 2; break;
+                case FC_HYPER:  words = 2; break;
+                default: break;
+                }
+            }
+            else if (params[i].attr.IsByValue)
+            {
+                next = end;
+                for (j = 0; j < count; j++)
+                    if (params[j].stack_offset > offset && params[j].stack_offset < next)
+                        next = params[j].stack_offset;
+                words = (next - offset) / sizeof(DWORD);
+                if (!words) words = 1;
+            }
+        }
+        if (offset + words * sizeof(DWORD) > end) words = (end - offset) / sizeof(DWORD);
+
+        switch (class)
+        {
+        case SH4_ARG_FLOAT:
+            if (fp < 8)
+            {
+                where[0] = &regs[4 + (fp ^ 1)];
+                fp++;
+            }
+            else where[0] = &stack[sp++];
+            break;
+        case SH4_ARG_DOUBLE:
+            fpreg = (fp + 1) & ~1;
+            if (fpreg + 2 <= 8)
+            {
+                where[0] = &regs[4 + fpreg + 1];  /* low word */
+                where[1] = &regs[4 + fpreg];
+                fp = fpreg + 2;
+            }
+            else
+            {
+                where[0] = &stack[sp];
+                where[1] = &stack[sp + 1];
+                sp += 2;
+            }
+            break;
+        default:
+            if (gp + words <= 4)
+            {
+                if (to_args) memcpy( &args[offset / sizeof(DWORD)], &regs[gp], words * sizeof(DWORD) );
+                else memcpy( &regs[gp], &args[offset / sizeof(DWORD)], words * sizeof(DWORD) );
+                gp += words;
+            }
+            else
+            {
+                if (to_args) memcpy( &args[offset / sizeof(DWORD)], &stack[sp], words * sizeof(DWORD) );
+                else memcpy( &stack[sp], &args[offset / sizeof(DWORD)], words * sizeof(DWORD) );
+                sp += words;
+            }
+            continue;
+        }
+
+        for (j = 0; j < words; j++)
+        {
+            if (to_args) args[offset / sizeof(DWORD) + j] = *where[j];
+            else *where[j] = args[offset / sizeof(DWORD) + j];
+        }
+    }
+}
+
+/* ObjectStublessClient: args holds r4-r7 and the stack arguments,
+ * fpu_regs fr4-fr11. Returns args itself or a new stack (free it). */
+void **sh4_args_regs_to_stack( void **args, void **fpu_regs,
+                               const NDR_PROC_PARTIAL_OIF_HEADER *header, unsigned int stack_size )
+{
+    DWORD regs[12], *stack;
+
+    if (!header) return args;  /* integer arguments only */
+    if (!(stack = malloc( stack_size + sizeof(DWORD) ))) return args;
+    memcpy( regs, args, 4 * sizeof(DWORD) );
+    memcpy( regs + 4, fpu_regs, 8 * sizeof(DWORD) );
+    sh4_convert_args( header, stack_size, stack, regs, (DWORD *)(args + 4), TRUE );
+    return (void **)stack;
+}
+
+/* call_server_func: regs gets r4-r7 and fr4-fr11, followed by the stack */
+void __attribute__((used)) sh4_args_stack_to_regs( DWORD *args, DWORD *regs,
+                                                    const NDR_PROC_PARTIAL_OIF_HEADER *header,
+                                                    unsigned int stack_size )
+{
+    DWORD *stack = regs + 12;
+
+    memset( regs, 0, 12 * sizeof(DWORD) );
+    if (!header)
+    {
+        /* integer arguments only */
+        stack_size &= ~3;
+        memcpy( regs, args, min( stack_size, 4 * sizeof(DWORD) ) );
+        if (stack_size > 4 * sizeof(DWORD))
+            memcpy( stack, args + 4, stack_size - 4 * sizeof(DWORD) );
+        return;
+    }
+    sh4_convert_args( header, stack_size, args, regs, stack, FALSE );
+}
+
+#endif  /* __sh__ */

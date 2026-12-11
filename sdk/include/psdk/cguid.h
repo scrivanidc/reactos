@@ -19,7 +19,9 @@
 #ifndef __CGUID_H__
 #define __CGUID_H__
 
-#if __GNUC__ >= 8
+/* SH-4 (ELF objects): selectany makes the declaration a weak reference,
+   which does not take the GUID out of the uuid library (see guiddef.h) */
+#if __GNUC__ >= 8 && !defined(__sh__)
 #define GCC8DECLSPEC_SELECTANY DECLSPEC_SELECTANY
 #else
 #define GCC8DECLSPEC_SELECTANY

@@ -184,4 +184,61 @@ __ASM_GLOBAL_FUNC( call_float_method,
 __ASM_GLOBAL_FUNC( call_double_method,
                    "b " __ASM_NAME("call_method") )
 
+#elif defined __sh__
+
+__ASM_GLOBAL_FUNC( call_method,
+                   /* r4 = func
+                    * r5 = nb_stk_args
+                    * r6 = stk_args (nb_stk_args DWORD values to push on the stack)
+                    * r7 = reg_args (r4-r7, fr4-fr11, then r2: the address of a
+                    *      structure returned by value)
+                    * The result stays in r0/r1, fr0 or dr0.
+                    */
+                   "mov.l r14,@-r15\n\t"
+                   "sts.l pr,@-r15\n\t"
+                   "mov r15,r14\n\t"
+                   "shll2 r5\n\t"                  /* stack arguments size */
+                   "sub r5,r15\n\t"
+                   "tst r5,r5\n\t"
+                   "bt/s 2f\n\t"
+                   "mov r15,r1\n"
+                   "1:\tmov.l @r6+,r0\n\t"
+                   "add #-4,r5\n\t"
+                   "mov.l r0,@r1\n\t"
+                   "tst r5,r5\n\t"
+                   "bf/s 1b\n\t"
+                   "add #4,r1\n"
+                   "2:\tmov r4,r3\n\t"             /* func */
+                   "mov r7,r0\n\t"
+                   "mov.l @r0+,r4\n\t"
+                   "mov.l @r0+,r5\n\t"
+                   "mov.l @r0+,r6\n\t"
+                   "mov.l @r0+,r7\n\t"
+                   "fmov.s @r0+,fr4\n\t"
+                   "fmov.s @r0+,fr5\n\t"
+                   "fmov.s @r0+,fr6\n\t"
+                   "fmov.s @r0+,fr7\n\t"
+                   "fmov.s @r0+,fr8\n\t"
+                   "fmov.s @r0+,fr9\n\t"
+                   "fmov.s @r0+,fr10\n\t"
+                   "fmov.s @r0+,fr11\n\t"
+                   "jsr @r3\n\t"
+                   "mov.l @r0,r2\n\t"
+                   "mov r14,r15\n\t"
+                   "lds.l @r15+,pr\n\t"
+                   "rts\n\t"
+                   "mov.l @r15+,r14" )
+__ASM_GLOBAL_FUNC( call_float_method,
+                   "mov.l 1f,r0\n\t"
+                   "jmp @r0\n\t"
+                   "nop\n\t"
+                   ".balign 4\n"
+                   "1:\t.long " __ASM_NAME("call_method") )
+__ASM_GLOBAL_FUNC( call_double_method,
+                   "mov.l 1f,r0\n\t"
+                   "jmp @r0\n\t"
+                   "nop\n\t"
+                   ".balign 4\n"
+                   "1:\t.long " __ASM_NAME("call_method") )
+
 #endif

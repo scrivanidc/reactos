@@ -32,7 +32,7 @@
 
 static inline void *image_base(void)
 {
-#if defined(__MINGW32__) || defined(_MSC_VER)
+#if defined(__MINGW32__) || defined(_MSC_VER) || defined(__sh__) /* SH-4: PE images */
     extern IMAGE_DOS_HEADER __ImageBase;
     return (void *)&__ImageBase;
 #else

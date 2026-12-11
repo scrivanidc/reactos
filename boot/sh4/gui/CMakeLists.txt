@@ -20,10 +20,11 @@ set(GUI_INCLUDES
 sh4_pe_declare_import(gdi32 gdi32.dll ${W32SS_DIR}/gdi/gdi32/gdi32.spec)
 sh4_pe_declare_import(user32 user32.dll ${W32SS_DIR}/user/user32/user32.spec)
 # advapi32: the registry API only (advapi32_sh4.c); its exports are the Reg*
-# entries of advapi32.spec, SystemFunction036 (RtlGenRandom, for msvcrt) and
-# the SID routines imm32 uses
+# entries of advapi32.spec, SystemFunction036 (RtlGenRandom, for msvcrt),
+# the SID routines imm32 uses and the security descriptor, impersonation
+# and service manager routines rpcrt4 and combase use
 set(ADVAPI32_DIR ${REACTOS_SOURCE_DIR}/dll/win32/advapi32)
-file(STRINGS ${ADVAPI32_DIR}/advapi32.spec _advapi32_lines REGEX "^@ stdcall (-[^ ]+ )*(Reg|SystemFunction036|AllocateAndInitializeSid|FreeSid|CheckTokenMembership)")
+file(STRINGS ${ADVAPI32_DIR}/advapi32.spec _advapi32_lines REGEX "^@ stdcall (-[^ ]+ )*(Reg|SystemFunction036|AllocateAndInitializeSid|FreeSid|CheckTokenMembership|InitializeSecurityDescriptor\\(|InitializeAcl\\(|AddAccessAllowedAce\\(|SetSecurityDescriptor(Dacl|Owner|Group)\\(|MakeSelfRelativeSD\\(|RevertToSelf\\(|ImpersonateNamedPipeClient\\(|OpenSCManagerW\\(|OpenServiceW\\(|StartServiceW\\(|QueryServiceStatusEx\\(|CloseServiceHandle\\()")
 set(ADVAPI32_SH4_SPEC ${CMAKE_CURRENT_BINARY_DIR}/advapi32_sh4.spec)
 set(_advapi32_spec "")
 foreach(_line ${_advapi32_lines})
@@ -192,6 +193,32 @@ sh4_pe_module(advapi32
     OBJECTS sh4_advapi32_objs
     LIBRARIES sh4_um_wine sh4_um_pseh
     IMPORTS kernel32 ntdll)
+
+# advapi32_vista.dll: the NT 6 registry routines of reg/reg.c (rpcrt4 uses
+# RegDeleteTreeW), as upstream builds it
+set(ADVAPI32_VISTA_DIR ${REACTOS_SOURCE_DIR}/dll/win32/advapi32_vista)
+add_library(sh4_advapi32_vista_objs OBJECT
+    ${ADVAPI32_VISTA_DIR}/DllMain.c
+    ${ADVAPI32_DIR}/reg/reg.c)
+target_compile_definitions(sh4_advapi32_vista_objs PRIVATE _ADVAPI32_ _ADVAPI32_VISTA_)
+target_compile_options(sh4_advapi32_vista_objs PRIVATE
+    -U_WIN32_WINNT -D_WIN32_WINNT=0x600 -UWINVER -DWINVER=0x600)
+target_include_directories(sh4_advapi32_vista_objs PRIVATE
+    ${ADVAPI32_VISTA_DIR} ${ADVAPI32_DIR} ${IDL_DIR} ${CMAKE_CURRENT_BINARY_DIR} ${GUI_INCLUDES})
+set_target_properties(sh4_advapi32_vista_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_advapi32_vista_objs psdk xdk sh4_advapi32_rpc_headers)
+
+sh4_pe_module(advapi32_vista
+    DLL
+    FILE advapi32_vista.dll
+    BASE 0x7c090000
+    ENTRY _DllMain
+    SUBSYSTEM console
+    SPEC ${ADVAPI32_VISTA_DIR}/advapi32_vista.spec
+    OBJECTS sh4_advapi32_vista_objs
+    LIBRARIES sh4_um_wine sh4_um_pseh
+    IMPORTS advapi32 kernel32 ntdll
+    RESOURCES ${ADVAPI32_VISTA_DIR}/advapi32_vista.rc)
 
 # winsrv.dll: the USER server (usersrv) and the console server (consrv,
 # with its GUI terminal and the concfg settings library). What consrv

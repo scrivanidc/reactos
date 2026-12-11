@@ -70,7 +70,7 @@ MemoryBarrier (
 #error Unsupported architecture
 #endif /* _M_ARM */
 
-#if defined(_M_IX86) || defined(_M_AMD64)
+#if defined(_M_IX86) || defined(_M_AMD64) || defined(_M_SH)
 #define __iso_volatile_load8(p) (*(volatile char*)(p))
 #define __iso_volatile_load16(p) (*(volatile short*)(p))
 #define __iso_volatile_load32(p) (*(volatile int*)(p))

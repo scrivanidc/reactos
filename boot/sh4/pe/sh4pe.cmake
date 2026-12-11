@@ -283,11 +283,16 @@ function(sh4_pe_module NAME)
         foreach(_target ${M_LIBRARIES})
             list(APPEND _library_objects $<TARGET_OBJECTS:${_target}>)
         endforeach()
+        # Read-only symbols defined by several objects (the selectany GUIDs)
+        # stay global in the first one only: mk-archive.py
         add_custom_command(
             OUTPUT ${_archive}
-            COMMAND ${CMAKE_COMMAND} -E rm -f ${_archive}
-            COMMAND ${CMAKE_AR} rcs ${_archive} ${_library_objects}
-            DEPENDS ${_library_objects} ${M_LIBRARIES}
+            COMMAND python3 ${SH4_PE_DIR}/mk-archive.py --nm ${SH4_ELF_NM}
+                    --objcopy ${CMAKE_OBJCOPY} --ar ${CMAKE_AR}
+                    --workdir ${_bin}/archive --output ${_archive}
+                    "--module;$<JOIN:${_objects},;--module;>"
+                    ${_library_objects}
+            DEPENDS ${_library_objects} ${M_LIBRARIES} ${_targets} ${SH4_PE_DIR}/mk-archive.py
             COMMAND_EXPAND_LISTS
             VERBATIM)
         list(APPEND _depends ${_archive})

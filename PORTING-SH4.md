@@ -530,6 +530,47 @@ each area borrows from the closest existing design:
   The ATL window thunk (`atlwin.h`, `_M_SH`) is `mov.l` this into r4,
   `mov.l` the procedure into r0, `jmp @r0`. `dcatl.dll` tests all this from
   dcwin32.
+* **COM** (`boot/sh4/com`). rpcrt4, combase, coml2, ole32 and oleaut32
+  are the upstream sources with the upstream definitions; the proxy and
+  header files come from widl through `sh4_widl` and `sh4_widl_proxies`.
+  widl runs for i386, so the NDR format strings describe the i386 stack:
+  every argument in 4-byte slots. Where rpcrt4 and oleaut32 meet the
+  machine's calling convention, SH-4 code converts:
+  * the GCC user convention (probed): an integer or structure of n words
+    goes in the next n of r4-r7 if they all remain, else on the stack, and
+    a later word may still take a free register; floats go in fr4-fr11 in
+    swapped pairs (fr5, fr4, fr7...), doubles in dr4-dr10 (the high word in
+    the even register); stack arguments are only word-aligned; the address
+    of a structure returned by value goes in r2.
+  * rpcrt4 `thunks.c`: `ObjectStublessClientN` loads the method number into
+    r1 and reaches `call_stubless_func` with a PC-relative `braf` (no
+    relocation); that pushes r4-r7 and fr4-fr11 and calls
+    `ndr_stubless_client_call`, where `sh4_args_regs_to_stack` rebuilds the
+    i386 argument block from the procedure's parameter list (base types
+    FC_FLOAT, FC_DOUBLE and FC_HYPER by type, the rest by size).
+    `call_server_func` does the reverse (`sh4_args_stack_to_regs`) before
+    calling the server method. `NdrProxyForwardingFunctionN` jumps through
+    the base interface's vtable. NdrClientCall2 keeps floats as floats, as
+    i386 does.
+  * oleaut32: `DispCallFunc` (typelib.c) places VARIANT arguments by the
+    same rules, and `call_method` (thunks.c) loads r4-r7, fr4-fr11 and r2.
+  Not handled: structures of floats passed by value are taken as
+  integers. There is no rpcss, service manager or named pipe file system,
+  so calls between apartments or processes and the running object table
+  fail (ole32 logs "Failed to open service manager"); in-process objects
+  in one apartment work. The registration resources of the proxies are
+  not built. Build helpers: `mk-archive.py` builds each module's archive
+  and, where several uuid objects define the same GUID (strong, see
+  above), keeps the first and localizes the others; `gen-idata.py` imports
+  the exports a module forwards from another one (ole32's `GetConvertStg`
+  from coml2). advapi32 gained the security descriptor and ACL functions,
+  `RevertToSelf`, `ImpersonateNamedPipeClient` and service manager stubs
+  that fail with RPC_S_SERVER_UNAVAILABLE; `advapi32_vista.dll`
+  (`RegDeleteTreeW`...) is built from upstream. `dccom.dll` tests it from
+  dcwin32: OleInitialize, the task allocator, GUID strings, streams on
+  HGLOBAL, a docfile on ILockBytes, BSTR/VARIANT/SAFEARRAY, and
+  `DispCallFunc` into methods that check every argument. The five DLLs
+  take about 520 KB of free memory when loaded.
 * **Narrow return values across system calls.** The kernel is built with
   `-mrenesas`, whose functions leave the upper bits of an 8 or 16-bit
   return value to the caller; user-mode code (the GCC ABI) expects the
@@ -591,6 +632,7 @@ boot/sh4/csr/, kernel32/, dcwin32/          csrss.exe, csrsrv.dll, basesrv.dll, 
 boot/sh4/dreamcast.inf                      registry settings of the Dreamcast boot
 boot/sh4/drivers/                           drivers loaded from the card (null, dcvideo, dcmaple)
 boot/sh4/win32k/, gui/                      win32k.sys, ftfd.dll, framebuf.dll; gdi32, user32, advapi32 (registry), winsrv, kbdus
+boot/sh4/desktop/, cpprt/, com/             explorer's DLLs (comctl32...), C++ runtime, COM (rpcrt4, combase, coml2, ole32, oleaut32)
 dll/win32/kernel32/client/sh4/              fiber stubs
 dll/ntdll/dispatch/sh4/                     ntdll user-mode dispatchers and system call stubs
 ntoskrnl/config/sh4/                        CentralProcessor registry keys

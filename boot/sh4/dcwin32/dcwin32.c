@@ -875,6 +875,42 @@ DcTestAtl(
     DcPrint("dcwin32: dcatl done, %lu KB free\r\n", DcFreeKb());
 }
 
+/*
+ * COM (dccom.dll: rpcrt4, combase, coml2, ole32, oleaut32): DcComTest
+ * shows its results in a list box in the right half of the third color
+ * band, the summary first
+ */
+static
+VOID
+DcTestCom(
+    _In_ HWND Window)
+{
+    PDC_ATL_TEST DcComTest;
+    HMODULE Com;
+    RECT Client;
+
+    DcPrint("dcwin32: %lu KB free before dccom (COM)\r\n", DcFreeKb());
+    Com = LoadLibraryW(L"dccom.dll");
+    if (!Com)
+    {
+        DcPrint("dcwin32: cannot load dccom.dll, error %lu\r\n", GetLastError());
+        return;
+    }
+    DcPrint("dcwin32: dccom.dll and the COM DLLs loaded, %lu KB free\r\n", DcFreeKb());
+    DcComTest = (PDC_ATL_TEST)GetProcAddress(Com, "DcComTest");
+    if (!DcComTest)
+    {
+        DcPrint("dcwin32: dccom.dll has no DcComTest\r\n");
+        return;
+    }
+
+    GetClientRect(Window, &Client);
+    if (!DcComTest(Window, Client.right / 2 + 8, Client.bottom * 2 / 6 + 4,
+                   Client.right - 8, Client.bottom * 3 / 6 - 4))
+        DcPrint("dcwin32: DcComTest reported failures\r\n");
+    DcPrint("dcwin32: dccom done, %lu KB free\r\n", DcFreeKb());
+}
+
 /* Start the command processor in a console of its own (consrv), in the
    root of the system drive (dccon.exe, the console test program, is still
    on the card) */
@@ -941,6 +977,7 @@ DcWin32Startup(VOID)
     {
         DcTestCommonControls(Window);
         DcTestAtl(Window);
+        DcTestCom(Window);
         DcStartConsole();
     }
     DcPrint("dcwin32: tests done\r\n");

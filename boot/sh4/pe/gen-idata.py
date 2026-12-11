@@ -281,11 +281,18 @@ def main():
 
     defined, undefined = read_symbols(args.nm, args.files) if args.files else (set(), set())
 
-    # Export aliases to routines defined elsewhere (forwarders excluded)
+    # Export aliases to routines defined elsewhere (forwarders excluded),
+    # and exports the module does not define: it exports the routine it
+    # imports (ole32 GetConvertStg from coml2), as the MinGW import
+    # libraries' thunks let it
     if args.exports:
         with open(args.exports) as f:
             for line in f:
                 m = re.match(r"^\s*[A-Za-z0-9_@?$]+=([A-Za-z0-9_@?$]+)(\s|$)", line)
+                if not m:
+                    m = re.match(r"^\s*([A-Za-z0-9_@?$]+)(\s+@\d+)?(\s+(NONAME|PRIVATE))*\s*$", line)
+                    if m and m.group(1) in ("LIBRARY", "EXPORTS"):
+                        m = None
                 if m and ("_" + m.group(1)) not in defined:
                     undefined.add("_" + m.group(1))
 

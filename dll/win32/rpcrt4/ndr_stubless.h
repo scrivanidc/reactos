@@ -262,3 +262,7 @@ PFORMAT_STRING convert_old_args( PMIDL_STUB_MESSAGE pStubMsg, PFORMAT_STRING pFo
                                  void *buffer, unsigned int size, unsigned int *count );
 RPC_STATUS NdrpCompleteAsyncClientCall(RPC_ASYNC_STATE *pAsync, void *Reply);
 RPC_STATUS NdrpCompleteAsyncServerCall(RPC_ASYNC_STATE *pAsync, void *Reply);
+#ifdef __sh__
+void **sh4_args_regs_to_stack( void **args, void **fpu_regs,
+                               const NDR_PROC_PARTIAL_OIF_HEADER *header, unsigned int stack_size );
+#endif
