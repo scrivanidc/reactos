@@ -8,11 +8,15 @@
  * The working set trimmer (trim.c) puts the private pages that were not
  * used for a while on the modified list. Here:
  *
- *  - the balancer thread writes them to the paging file, up to 16 pages
+ *  - a thread of its own writes them to the paging file, up to 16 pages
  *    to consecutive places in one request (one multiple block write of
  *    the SD card). The page keeps the place of its copy in its original
  *    PTE (PFN) and goes to the standby list, where it still counts as
- *    available memory;
+ *    available memory. The balancer thread wakes it up on every pass. The
+ *    SD card driver moves the data with the CPU (about 100 KB/s), so the
+ *    thread runs below the threads of the user interface, which take the
+ *    CPU back in the middle of a write; when the available memory falls
+ *    under the minimum it runs at the priority of the balancer instead;
  *  - MiRemoveAnyPage and MiRemoveZeroPage take a standby page when the
  *    free and zeroed lists are empty: the PTE that still points to it (a
  *    transition PTE, in whatever process) becomes the paging file PTE, and
@@ -45,10 +49,25 @@
 /* pfnlist.c: the list that the modified pages are linked in */
 extern MMPFNLIST MmModifiedPageListByColor[1];
 
+/* Priorities of the page writer thread: below the user interface (normal
+   8, csrss 13), or as the balancer when memory is short */
+#define MI_SH4_WRITER_PRIORITY          7
+#define MI_SH4_WRITER_URGENT_PRIORITY   (LOW_REALTIME_PRIORITY + 1)
+
 /* Totals since boot */
 ULONG MiSh4PagesWritten;
 ULONG MiSh4WriteFailures;
 ULONG MiSh4StandbyReused;
+
+/* The page writer thread and what wakes it up */
+static KEVENT MiSh4PageWriterEvent;
+static PKTHREAD MiSh4WriterThread;
+static ULONG MiSh4WriterMinimumPages;
+static KPRIORITY MiSh4WriterPriority;
+ULONG MiSh4UrgentWrites;
+
+/* Time spent in the writes, 100 ns units */
+static ULONGLONG MiSh4WriteTime;
 
 static
 BOOLEAN
@@ -275,10 +294,36 @@ MiSh4TakeModifiedPage(
 }
 
 /*
- * Called by the balancer thread on every pass, at PASSIVE_LEVEL.
+ * Low priority while memory lasts, the balancer's when it is short. From
+ * the writer itself, and from the balancer when memory gets short.
  */
+static
 VOID
-NTAPI
+MiSh4SetWriterPriority(
+    _In_ ULONG MinimumAvailablePages)
+{
+    KPRIORITY Priority = MI_SH4_WRITER_PRIORITY;
+
+    if (!MiSh4WriterThread)
+        return;
+
+    if (MmAvailablePages < MinimumAvailablePages)
+        Priority = MI_SH4_WRITER_URGENT_PRIORITY;
+
+    if (Priority != MiSh4WriterPriority)
+    {
+        if (Priority == MI_SH4_WRITER_URGENT_PRIORITY)
+            MiSh4UrgentWrites++;
+        MiSh4WriterPriority = Priority;
+        KeSetPriorityThread(MiSh4WriterThread, Priority);
+    }
+}
+
+/*
+ * One pass of the page writer thread, at PASSIVE_LEVEL.
+ */
+static
+VOID
 MiSh4WriteModifiedPages(
     _In_ ULONG MinimumAvailablePages)
 {
@@ -289,6 +334,8 @@ MiSh4WriteModifiedPages(
     ULONG_PTR PageFileOffset;
     ULONG Written = 0, Writes = 0, Wanted, Run, Taken, i, Protection;
     NTSTATUS Status = STATUS_SUCCESS;
+    ULONGLONG StartTime;
+    ULONG Milliseconds;
     BOOLEAN FreeCopy;
     PMMPFN Pfn1;
     KIRQL OldIrql;
@@ -300,6 +347,8 @@ MiSh4WriteModifiedPages(
            ((MmModifiedPageListHead.Total >= MI_SH4_WRITE_MODIFIED_PAGES) ||
             (MmAvailablePages < 2 * MinimumAvailablePages)))
     {
+        MiSh4SetWriterPriority(MinimumAvailablePages);
+
         /* Consecutive places in the paging file first (this may wait) */
         Wanted = min(MmModifiedPageListHead.Total, MI_SH4_PAGE_FILE_RUN);
         Run = MiSh4AllocatePageFileRun(Wanted, &PageFileIndex, &PageFileOffset);
@@ -332,7 +381,9 @@ MiSh4WriteModifiedPages(
                                   TRUE);
         }
 
+        StartTime = KeQueryInterruptTime();
         Status = MiSh4WritePageFileRun(Pages, Taken, PageFileIndex, PageFileOffset);
+        MiSh4WriteTime += KeQueryInterruptTime() - StartTime;
         Writes++;
 
         OldIrql = MiAcquirePfnLock();
@@ -387,10 +438,88 @@ MiSh4WriteModifiedPages(
 
     if (Written && ((++Reports % 8) == 1))
     {
-        DPRINT1("Mm page writer: %lu pages written in %lu writes (total %lu, failed %lu), "
-                "standby pages reused %lu, modified list %lu KB, available %lu KB\n",
-                Written, Writes, MiSh4PagesWritten, MiSh4WriteFailures, MiSh4StandbyReused,
+        /* Wall time of the writes (the thread may have been preempted in
+           the middle of one) */
+        Milliseconds = (ULONG)(MiSh4WriteTime / 10000);
+        DPRINT1("Mm page writer: %lu pages written in %lu writes (total %lu in %lu ms, %lu KB/s, "
+                "failed %lu, urgent %lu), standby pages reused %lu, modified list %lu KB, "
+                "available %lu KB\n",
+                Written, Writes, MiSh4PagesWritten, Milliseconds,
+                Milliseconds ? (ULONG)((ULONGLONG)MiSh4PagesWritten * (PAGE_SIZE / 1024) * 1000 / Milliseconds) : 0,
+                MiSh4WriteFailures, MiSh4UrgentWrites,
+                MiSh4StandbyReused,
                 (ULONG)(MmModifiedPageListHead.Total * (PAGE_SIZE / 1024)),
                 (ULONG)(MmAvailablePages * (PAGE_SIZE / 1024)));
     }
+}
+
+static
+VOID
+NTAPI
+MiSh4PageWriterThread(
+    _In_ PVOID Context)
+{
+    UNREFERENCED_PARAMETER(Context);
+
+    while (TRUE)
+    {
+        KeWaitForSingleObject(&MiSh4PageWriterEvent, Executive, KernelMode, FALSE, NULL);
+        MiSh4WriteModifiedPages(MiSh4WriterMinimumPages);
+    }
+}
+
+/*
+ * Called by the balancer thread on every pass: the page writer looks at
+ * the modified list.
+ */
+VOID
+NTAPI
+MiSh4WakePageWriter(
+    _In_ ULONG MinimumAvailablePages)
+{
+    MiSh4WriterMinimumPages = MinimumAvailablePages;
+
+    /* Short of memory: the writer may be waiting behind the user interface
+       for the CPU, take it up now */
+    if (MmAvailablePages < MinimumAvailablePages)
+        MiSh4SetWriterPriority(MinimumAvailablePages);
+
+    KeSetEvent(&MiSh4PageWriterEvent, IO_NO_INCREMENT, FALSE);
+}
+
+/*
+ * Starts the page writer thread (with the balancer thread).
+ */
+VOID
+NTAPI
+MiSh4InitPageWriter(VOID)
+{
+    HANDLE Handle;
+    NTSTATUS Status;
+
+    KeInitializeEvent(&MiSh4PageWriterEvent, SynchronizationEvent, FALSE);
+
+    Status = PsCreateSystemThread(&Handle,
+                                  THREAD_ALL_ACCESS,
+                                  NULL,
+                                  NULL,
+                                  NULL,
+                                  MiSh4PageWriterThread,
+                                  NULL);
+    if (!NT_SUCCESS(Status))
+        KeBugCheck(MEMORY_MANAGEMENT);
+
+    /* Kept for its priority; a system thread never goes away */
+    Status = ObReferenceObjectByHandle(Handle,
+                                       THREAD_ALL_ACCESS,
+                                       PsThreadType,
+                                       KernelMode,
+                                       (PVOID *)&MiSh4WriterThread,
+                                       NULL);
+    ZwClose(Handle);
+    if (!NT_SUCCESS(Status))
+        KeBugCheck(MEMORY_MANAGEMENT);
+
+    MiSh4WriterPriority = MI_SH4_WRITER_PRIORITY;
+    KeSetPriorityThread(MiSh4WriterThread, MiSh4WriterPriority);
 }

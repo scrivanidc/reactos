@@ -365,7 +365,8 @@ extern ULONG MiSh4CensusInterval;
 VOID NTAPI MiSh4TrimWorkingSets(_In_ ULONG MinimumAvailablePages);
 
 /* mm/ARM3/sh4/pagewrt.c */
-VOID NTAPI MiSh4WriteModifiedPages(_In_ ULONG MinimumAvailablePages);
+VOID NTAPI MiSh4WakePageWriter(_In_ ULONG MinimumAvailablePages);
+VOID NTAPI MiSh4InitPageWriter(VOID);
 #endif
 
 VOID
@@ -402,12 +403,13 @@ MiBalancerThread(PVOID Unused)
             MiSh4PrintMemoryCensus();
         }
 
-        /* Age and trim the private pages of the processes, then write the
-           modified ones to the paging file (also when memory is asked for) */
+        /* Age and trim the private pages of the processes, then have the
+           modified ones written to the paging file (also when memory is
+           asked for) */
         if (Status == STATUS_WAIT_1)
             MiSh4TrimWorkingSets(MiMinimumAvailablePages);
         if ((Status == STATUS_WAIT_0) || (Status == STATUS_WAIT_1))
-            MiSh4WriteModifiedPages(MiMinimumAvailablePages);
+            MiSh4WakePageWriter(MiMinimumAvailablePages);
 #endif
 
         if (Status == STATUS_WAIT_0 || Status == STATUS_WAIT_1)
@@ -477,6 +479,11 @@ MiInitBalancerThread(VOID)
                  Timeout,
                  2000,         /* 2 sec */
                  NULL);
+
+#if defined(_M_SH)
+    /* Before the balancer, which wakes it up */
+    MiSh4InitPageWriter();
+#endif
 
     Status = PsCreateSystemThread(&MiBalancerThreadHandle,
                                   THREAD_ALL_ACCESS,
