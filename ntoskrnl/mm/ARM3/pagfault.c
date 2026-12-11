@@ -923,7 +923,11 @@ MiResolvePageFileFault(_In_ BOOLEAN StoreInstruction,
     ULONG Protection = TempPte.u.Soft.Protection;
 
     /* Things we don't support yet */
+#if !defined(_M_SH)
+    /* (SH-4: paged pool pages come from the paging file too, without a
+       process, see mm/ARM3/sh4/trim.c) */
     ASSERT(CurrentProcess > HYDRA_PROCESS);
+#endif
     ASSERT(*OldIrql != MM_NOIRQL);
 
     MI_SET_USAGE(MI_USAGE_PAGE_FILE);
@@ -938,7 +942,13 @@ MiResolvePageFileFault(_In_ BOOLEAN StoreInstruction,
     ASSERT(TempPte.u.Soft.PageFileHigh != MI_PTE_LOOKUP_NEEDED);
 
     /* Get any page, it will be overwritten */
+#if defined(_M_SH)
+    /* Of the cache color of the address: a mapping of another color would
+       be uncached (MiSh4PrepareValidPte) */
+    Color = MI_SH4_CACHE_COLOR(FaultingAddress) & MmSecondaryColorMask;
+#else
     Color = MI_GET_NEXT_PROCESS_COLOR(CurrentProcess);
+#endif
     Page = MiRemoveAnyPage(Color);
     if (Page == 0)
     {
@@ -2084,8 +2094,14 @@ RetryKernel:
         }
         else
         {
+#if !defined(_M_SH)
             /* We don't implement transition PTEs */
             ASSERT(TempPte.u.Soft.Transition == 0);
+#endif
+            /* (SH-4: trimmed paged pool pages are in transition or in the
+               paging file, mm/ARM3/sh4/trim.c; MiDispatchFault takes them
+               back. Their PTEs keep the protection where a software PTE
+               has it.) */
 
             /* Check for no-access PTE */
             if (TempPte.u.Soft.Protection == MM_NOACCESS)
@@ -2117,7 +2133,9 @@ RetryKernel:
             !(TempPte.u.Hard.Valid))
         {
             /* Get the protection code */
+#if !defined(_M_SH)
             ASSERT(TempPte.u.Soft.Transition == 0);
+#endif
             if (!(TempPte.u.Soft.Protection & MM_READWRITE))
             {
                 /* Bugcheck the system! */

@@ -399,6 +399,25 @@ each area borrows from the closest existing design:
   bytes and the drivers mapped in system PTEs. In a cmd session the paged
   pool (1.6 MB) is mostly the registry hives (`CM`, 1.2 MB); win32k and
   ftfd take 1.6 MB of system PTEs.
+* **Pageable registry hives (paging stage 4).** The trimmer also ages and
+  trims the paged pool pages of the big pool allocations tagged `CM`
+  (the hive bins, found in `PoolBigPageTable`), under the system working
+  set lock (try-lock) and the PFN lock: they go to the modified list and
+  the paging file like private pages. The kernel fault path takes them
+  back (`MiDispatchFault` resolves transition and paging file PTEs of
+  system addresses; ARM3 asserted on them), the paging file fault picks the
+  page color from the faulting address, and `MiDeleteSystemPageableVm`
+  frees transition and paging file PTEs. Only the registry is trimmed: it
+  touches its hives at PASSIVE_LEVEL only. In a cmd session the paged pool
+  went from 1.6 MB to about 0.5 MB.
+* **GUI thread conversion and the kernel stack switch.** The first win32k
+  system call converts the thread (`PsConvertToGuiThread`), which moves it
+  to a 48 KB stack (`KeSwitchKernelStack` copies the stack and moves r15
+  only). `KiSh4SystemService` keeps r14 as a frame pointer, which still
+  pointed to the old, freed stack (STOP 0x1E after cmd.exe loaded). `KiSh4ConvertToGuiThread` (`trapc.c`)
+  now converts the thread before the service dispatch, from code built
+  without a frame pointer, and the caller relocates the trap frame by the
+  stack base delta.
 * **Drivers loaded from disk.** `sh4_pe_module(... KERNEL ...)` links
   kernel-mode PE images against import libraries generated from
   `ntoskrnl.spec` and `hal.spec` (`sh4` added to the entries the kernel

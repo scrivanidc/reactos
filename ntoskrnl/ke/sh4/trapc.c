@@ -667,12 +667,77 @@ KiSh4RestartGusaSequence(
         TrapFrame->Spc = Start;
 }
 
+/*
+ * The first GUI system service of a user thread moves the thread to a
+ * large kernel stack (PsConvertToGuiThread, KeSwitchKernelStack), which
+ * frees the old stack at once. That must happen here, before
+ * KiSh4SystemService: its SEH needs a frame pointer (R14), which would
+ * keep pointing into the old stack, and its epilogue would take the stack
+ * pointer back there (the rest of the service then ran on freed memory,
+ * and the trap exit restored the old copy of the trap frame). Up to the
+ * trap entry, the frames are addressed through R15, which moves with the
+ * stack; values survive the move, pointers into the stack (such as the
+ * trap frame) must be moved by the caller (see KiSh4ExceptionDispatch).
+ * Returns the status of the conversion (success when none was needed).
+ */
+static
+__attribute__((noinline, optimize("omit-frame-pointer")))
+NTSTATUS
+KiSh4ConvertToGuiThread(
+    _Inout_ PKTRAP_FRAME TrapFrame)
+{
+    PKTHREAD Thread = KeGetCurrentThread();
+    ULONG SystemCallNumber = TrapFrame->R0;
+    ULONG Offset = (SystemCallNumber >> SERVICE_TABLE_SHIFT) & SERVICE_TABLE_MASK;
+    ULONG Id = SystemCallNumber & SERVICE_NUMBER_MASK;
+    PKSERVICE_TABLE_DESCRIPTOR DescriptorTable;
+    PKTRAP_FRAME PreviousTrapFrame;
+    KPROCESSOR_MODE PreviousMode;
+    ULONG_PTR OldStackBase, OldStackLimit;
+    NTSTATUS Status;
+
+    /* A GUI service the thread has no table for yet, from user mode */
+    if (!(Offset & SERVICE_TABLE_TEST) || !KiUserTrap(TrapFrame))
+        return STATUS_SUCCESS;
+    DescriptorTable = (PVOID)((ULONG_PTR)Thread->ServiceTable + Offset);
+    if (Id < DescriptorTable->Limit)
+        return STATUS_SUCCESS;
+
+    /* As in the system service: the trap frame is the thread's (the stack
+       switch moves it) and the previous mode is user mode (checked by
+       PsConvertToGuiThread) */
+    PreviousTrapFrame = Thread->TrapFrame;
+    PreviousMode = Thread->PreviousMode;
+    OldStackBase = (ULONG_PTR)Thread->StackBase;
+    OldStackLimit = Thread->StackLimit;
+    Thread->TrapFrame = TrapFrame;
+    Thread->PreviousMode = UserMode;
+    KiSh4EnableInterruptsFromTrap(TrapFrame);
+
+    Status = PsConvertToGuiThread();
+
+    /* Back as the trap entry left things (interrupts masked), with the
+       previous trap frame moved too if it was on the old stack */
+    _disable();
+    if (((ULONG_PTR)PreviousTrapFrame >= OldStackLimit) &&
+        ((ULONG_PTR)PreviousTrapFrame < OldStackBase))
+    {
+        PreviousTrapFrame = (PKTRAP_FRAME)((ULONG_PTR)PreviousTrapFrame +
+                                           (ULONG_PTR)Thread->StackBase - OldStackBase);
+    }
+    Thread->TrapFrame = PreviousTrapFrame;
+    Thread->PreviousMode = PreviousMode;
+    return Status;
+}
+
 VOID
 NTAPI
 KiSh4ExceptionDispatch(
     _Inout_ PKTRAP_FRAME TrapFrame)
 {
     ULONG_PTR Address = TrapFrame->FaultAddress;
+    ULONG_PTR StackBase;
+    NTSTATUS Status;
 
     KiSh4RestartGusaSequence(TrapFrame);
 
@@ -755,7 +820,17 @@ KiSh4ExceptionDispatch(
             switch (TrapFrame->TrapaCode)
             {
                 case KI_SH4_TRAPA_SYSTEM_SERVICE:
-                    TrapFrame = KiSh4SystemService(TrapFrame);
+                    /* A first GUI service moves the stack first, and the
+                       trap frame with it */
+                    StackBase = (ULONG_PTR)KeGetCurrentThread()->StackBase;
+                    Status = KiSh4ConvertToGuiThread(TrapFrame);
+                    TrapFrame = (PKTRAP_FRAME)((ULONG_PTR)TrapFrame +
+                                               (ULONG_PTR)KeGetCurrentThread()->StackBase -
+                                               StackBase);
+                    if (NT_SUCCESS(Status))
+                        TrapFrame = KiSh4SystemService(TrapFrame);
+                    else
+                        TrapFrame->R0 = (ULONG)Status;
                     break;
 
                 case KI_SH4_TRAPA_CMPXCHG64:

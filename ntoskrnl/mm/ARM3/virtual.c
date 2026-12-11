@@ -328,6 +328,28 @@ MiDeleteSystemPageableVm(IN PMMPTE PointerPte,
             }
             else
             {
+#if defined(_M_SH)
+                /* A paged pool page trimmed by mm/ARM3/sh4/trim.c: in
+                   transition, or in the paging file. Standby reuse turns
+                   the one into the other under the PFN lock only: look at
+                   the PTE there. */
+                OldIrql = MiAcquirePfnLock();
+                if (!PointerPte->u.Soft.Prototype &&
+                    (PointerPte->u.Soft.Transition ||
+                     MI_SH4_IS_PAGE_FILE_PTE(PointerPte)))
+                {
+                    MiDeletePte(PointerPte,
+                                MiPteToAddress(PointerPte),
+                                PsGetCurrentProcess(),
+                                NULL);
+                    MiReleasePfnLock(OldIrql);
+                    ActualPages++;
+                    PointerPte++;
+                    PageCount--;
+                    continue;
+                }
+                MiReleasePfnLock(OldIrql);
+#endif
                 /* As always, only handle current ARM3 scenarios */
                 ASSERT(PointerPte->u.Soft.Prototype == 0);
                 ASSERT(PointerPte->u.Soft.Transition == 0);
