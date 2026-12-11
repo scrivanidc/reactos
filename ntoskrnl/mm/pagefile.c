@@ -328,7 +328,8 @@ static
 VOID
 MiFreePageFileOffset(
     _In_ ULONG i,
-    _In_ ULONG_PTR off)
+    _In_ ULONG_PTR off,
+    _In_ BOOLEAN Charged)
 {
     PMMPAGING_FILE PagingFile;
 #if defined(_M_SH)
@@ -363,7 +364,8 @@ MiFreePageFileOffset(
 
     MiFreeSwapPages++;
     MiUsedSwapPages--;
-    UpdateTotalCommittedPages(-1);
+    if (Charged)
+        UpdateTotalCommittedPages(-1);
 
 #if defined(_M_SH)
     KeReleaseSpinLock(&MiSh4PageFileLock, OldIrql);
@@ -375,7 +377,7 @@ NTAPI
 MmFreeSwapPage(SWAPENTRY Entry)
 {
     KeAcquireGuardedMutex(&MmPageFileCreationLock);
-    MiFreePageFileOffset(FILE_FROM_ENTRY(Entry), OFFSET_FROM_ENTRY(Entry) - 1);
+    MiFreePageFileOffset(FILE_FROM_ENTRY(Entry), OFFSET_FROM_ENTRY(Entry) - 1, TRUE);
     KeReleaseGuardedMutex(&MmPageFileCreationLock);
 }
 
@@ -399,6 +401,10 @@ MiSh4AllocatePageFilePage(
     if (Entry == 0)
         return FALSE;
 
+    /* MmAllocSwapPage charges commit for the legacy memory manager; an
+       ARM3 private page was charged when it was committed */
+    UpdateTotalCommittedPages(-1);
+
     *PageFileIndex = FILE_FROM_ENTRY(Entry);
     *PageFileOffset = OFFSET_FROM_ENTRY(Entry);
     return TRUE;
@@ -412,7 +418,9 @@ MiSh4FreePageFilePage(
     _In_ ULONG_PTR PageFileOffset)
 {
     ASSERT(PageFileOffset != 0);
-    MiFreePageFileOffset(PageFileIndex, PageFileOffset - 1);
+
+    /* Not charged: see MiSh4AllocatePageFilePage */
+    MiFreePageFileOffset(PageFileIndex, PageFileOffset - 1, FALSE);
 }
 
 NTSTATUS
