@@ -155,9 +155,12 @@ add_subdirectory(dcwin32)
 # The C runtime (msvcrt.dll) and the command processor (cmd.exe)
 add_subdirectory(msvcrt)
 add_subdirectory(cmd)
+
+# The DLLs of explorer (common controls...)
+add_subdirectory(desktop)
 set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     advapi32 gdi32 user32 winsrv framebuf kbdus ntdll_vista kernel32_vista
-    msvcrt cmd)
+    msvcrt cmd msimg32 version usp10 imm32 uxtheme comctl32)
 set(DC_SDCARD_DRIVERS null dcvideo dcmaple)
 
 # Fonts (win32k loads what \SystemRoot\Fonts holds): the user interface

@@ -184,6 +184,10 @@ endfunction()
 #     ENTRY <symbol|0>              entry point, as an ELF symbol (_DllMain)
 #     SUBSYSTEM <native|console|windows>
 #     [DLL]                         build a DLL
+#     [OLDNAMES]                    the old C runtime names (wcsicmp), as
+#                                   sdk/lib/crt/oldnames.cmake: declared
+#                                   for the OBJECTS, imported from msvcrt
+#                                   as their "_" names
 #     [KERNEL]                      kernel-mode image (driver): its OBJECTS
 #                                   are built with the kernel ABI (no
 #                                   SH4_USER_MODE) and it links the kernel
@@ -194,6 +198,9 @@ endfunction()
 #                                   (only the members the module needs)
 #     [ARCHIVES <targets...>]       STATIC libraries, linked as they are
 #     [IMPORTS <names...>]          DLLs it imports from (ntdll csrsrv)
+#     [DELAY_IMPORTS <names...>]    DLLs loaded on the first call to one
+#                                   of their functions (gen-idata.py,
+#                                   sdk/lib/delayimp)
 #     [RESOURCES <.rc files...>]    resources, compiled with the include
 #                                   directories and definitions of the
 #                                   first OBJECTS target (English only)
@@ -208,14 +215,21 @@ endfunction()
 # refer to; boot/sh4/ntos sets it for ntoskrnl.exe and hal.dll).
 #
 function(sh4_pe_module NAME)
-    cmake_parse_arguments(M "DLL;KERNEL" "FILE;BASE;ENTRY;SUBSYSTEM;SPEC;LDSCRIPT"
-                          "OBJECTS;LIBRARIES;ARCHIVES;IMPORTS;RESOURCES;RC_DEPENDS" ${ARGN})
+    cmake_parse_arguments(M "DLL;KERNEL;OLDNAMES" "FILE;BASE;ENTRY;SUBSYSTEM;SPEC;LDSCRIPT"
+                          "OBJECTS;LIBRARIES;ARCHIVES;IMPORTS;DELAY_IMPORTS;RESOURCES;RC_DEPENDS" ${ARGN})
     set(_bin ${CMAKE_CURRENT_BINARY_DIR}/${NAME})
     file(MAKE_DIRECTORY ${_bin})
 
     set(_targets ${M_OBJECTS})
     set(_first_inputs)
     set(_depends)
+
+    if(M_OLDNAMES)
+        foreach(_target ${M_OBJECTS})
+            target_compile_definitions(${_target} PRIVATE
+                _CRT_DECLARE_NONSTDC_NAMES=1 _CRT_NONSTDC_NO_DEPRECATE)
+        endforeach()
+    endif()
 
     # Exports, stubs and the import .def
     if(M_SPEC)
@@ -255,6 +269,11 @@ function(sh4_pe_module NAME)
     foreach(_target ${_targets})
         list(APPEND _objects $<TARGET_OBJECTS:${_target}>)
     endforeach()
+
+    # The delay-load helper (__delayLoadHelper2), from boot/sh4/kernel32
+    if(M_DELAY_IMPORTS)
+        list(APPEND M_LIBRARIES sh4_um_delayimp)
+    endif()
 
     # The libraries go into one archive
     set(_archive)
@@ -297,6 +316,24 @@ function(sh4_pe_module NAME)
                 set(_import_file ${_import}.dll)
             endif()
             list(APPEND _import_options --dll ${_import_file} --def ${_import_def})
+            list(APPEND _import_depends ${_import}_implib_def ${_import_def})
+        endforeach()
+        if(M_OLDNAMES)
+            # "wcsicmp==_wcsicmp": a second descriptor for msvcrt.dll
+            set(_oldnames_def ${REACTOS_SOURCE_DIR}/sdk/lib/crt/moldname-msvcrt.def)
+            list(APPEND _import_options --dll msvcrt.dll --def ${_oldnames_def})
+            list(APPEND _import_depends ${_oldnames_def})
+        endif()
+        foreach(_import ${M_DELAY_IMPORTS})
+            get_property(_import_def GLOBAL PROPERTY SH4_IMPLIB_DEF_${_import})
+            if(NOT _import_def)
+                message(FATAL_ERROR "${NAME}: ${_import} has no import .def (define it first)")
+            endif()
+            get_property(_import_file GLOBAL PROPERTY SH4_IMPORT_FILE_${_import})
+            if(NOT _import_file)
+                set(_import_file ${_import}.dll)
+            endif()
+            list(APPEND _import_options --delay-dll ${_import_file} --delay-def ${_import_def})
             list(APPEND _import_depends ${_import}_implib_def ${_import_def})
         endforeach()
         set(_idata ${_bin}/imports.S)

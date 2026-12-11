@@ -500,6 +500,23 @@ each area borrows from the closest existing design:
   link `wmaincrt.c`, which splits the command line the Microsoft way and
   passes no environment. cmd.exe is built unchanged (`boot/sh4/cmd`);
   dcwin32 starts it in `C:\`.
+* **Explorer's DLLs** (`boot/sh4/desktop`). comctl32, uxtheme, usp10,
+  imm32, version and msimg32 are the upstream sources unchanged, with the
+  upstream compile definitions and include order (the Wine include
+  directory first only where upstream uses `set_wine_module_FIXME`). Two
+  `sh4_pe_module` options cover what the PE toolchain does not:
+  `OLDNAMES` declares and imports the POSIX names (`wcsicmp`...) as
+  aliases of msvcrt's (`moldname-msvcrt.def`; MinGW's `__STDC__` turns
+  them off), and `DELAY_IMPORTS` builds a delay-load import table with
+  `gen-idata.py` (`.didat$2`..`$7`; each thunk saves the argument and FPU
+  argument registers and calls `__delayLoadHelper2` of
+  `sdk/lib/delayimp`). comctl32 delay-loads uxtheme and winmm (not built),
+  uxtheme msimg32. The interface GUIDs come from `sh4_um_uuid`, the IDL
+  list of `sdk/lib/uuid`. ELF GCC makes `selectany` weak, and the PE
+  linker does not take archive members for weak references, so
+  `guiddef.h` leaves `DECLSPEC_SELECTANY` off the GUID declarations on
+  `__sh__`, and the uuid objects are built with it empty. The reduced
+  advapi32 gained the SID functions comctl32 and uxtheme import.
 * **Input** (`drivers/input/dcmaple/dcmaple.c`). One driver stands in for
   the keyboard and mouse port and class drivers: `\Device\KeyboardClass0`
   and `\Device\PointerClass0`, read by win32k's raw input thread. A 20 ms

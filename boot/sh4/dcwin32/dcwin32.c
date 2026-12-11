@@ -16,6 +16,7 @@
 
 #define WIN32_NO_STATUS
 #include <windows.h>
+#include <commctrl.h>
 
 #define NTOS_MODE_USER
 #include <ndk/exfuncs.h>
@@ -675,6 +676,169 @@ DcTestProcess(VOID)
     CloseHandle(ProcessInfo.hProcess);
 }
 
+/*
+ * The common controls (comctl32.dll, explorer's first DLLs): a progress
+ * bar, a trackbar, a list view and a status bar in the color bands below
+ * the text lines. The list shows the file version of the new DLLs, read
+ * with version.dll. Both DLLs are loaded here, so that dcwin32 still runs
+ * without them.
+ */
+typedef BOOL (WINAPI *PDC_INIT_COMMON_CONTROLS_EX)(const INITCOMMONCONTROLSEX *);
+typedef DWORD (WINAPI *PDC_GET_FILE_VERSION_INFO_SIZE_W)(LPCWSTR, LPDWORD);
+typedef BOOL (WINAPI *PDC_GET_FILE_VERSION_INFO_W)(LPCWSTR, DWORD, DWORD, LPVOID);
+typedef BOOL (WINAPI *PDC_VER_QUERY_VALUE_W)(LPCVOID, LPCWSTR, LPVOID *, PUINT);
+
+static
+VOID
+DcFileVersion(
+    _In_ HMODULE Version,
+    _In_ PCWSTR File,
+    _Out_writes_(Size) PWSTR Text,
+    _In_ ULONG Size)
+{
+    PDC_GET_FILE_VERSION_INFO_SIZE_W DcGetFileVersionInfoSizeW;
+    PDC_GET_FILE_VERSION_INFO_W DcGetFileVersionInfoW;
+    PDC_VER_QUERY_VALUE_W DcVerQueryValueW;
+    VS_FIXEDFILEINFO *Fixed;
+    DWORD Handle, InfoSize;
+    UINT FixedSize;
+    PVOID Info;
+
+    lstrcpynW(Text, L"(no version)", Size);
+    if (!Version)
+        return;
+    DcGetFileVersionInfoSizeW = (PDC_GET_FILE_VERSION_INFO_SIZE_W)
+        GetProcAddress(Version, "GetFileVersionInfoSizeW");
+    DcGetFileVersionInfoW = (PDC_GET_FILE_VERSION_INFO_W)
+        GetProcAddress(Version, "GetFileVersionInfoW");
+    DcVerQueryValueW = (PDC_VER_QUERY_VALUE_W)GetProcAddress(Version, "VerQueryValueW");
+    if (!DcGetFileVersionInfoSizeW || !DcGetFileVersionInfoW || !DcVerQueryValueW)
+        return;
+
+    InfoSize = DcGetFileVersionInfoSizeW(File, &Handle);
+    if (!InfoSize)
+        return;
+    Info = HeapAlloc(GetProcessHeap(), 0, InfoSize);
+    if (!Info)
+        return;
+    if (DcGetFileVersionInfoW(File, 0, InfoSize, Info) &&
+        DcVerQueryValueW(Info, L"\\", (PVOID *)&Fixed, &FixedSize) &&
+        (FixedSize >= sizeof(*Fixed)))
+    {
+        wsprintfW(Text, L"%u.%u.%u.%u",
+                  HIWORD(Fixed->dwFileVersionMS), LOWORD(Fixed->dwFileVersionMS),
+                  HIWORD(Fixed->dwFileVersionLS), LOWORD(Fixed->dwFileVersionLS));
+    }
+    HeapFree(GetProcessHeap(), 0, Info);
+}
+
+static
+VOID
+DcTestCommonControls(
+    _In_ HWND Window)
+{
+    static PCWSTR const Files[] =
+    {
+        L"comctl32.dll", L"version.dll", L"uxtheme.dll", L"usp10.dll",
+        L"imm32.dll", L"msimg32.dll"
+    };
+    PDC_INIT_COMMON_CONTROLS_EX DcInitCommonControlsEx;
+    INITCOMMONCONTROLSEX Controls;
+    HINSTANCE Instance = GetModuleHandleW(NULL);
+    HMODULE Comctl32, Version;
+    HWND Status, Progress, Trackbar, List;
+    RECT Client, StatusRect;
+    LVCOLUMNW Column;
+    LVITEMW Item;
+    WCHAR Text[32];
+    LONG Top, Bottom;
+    ULONG i;
+
+    DcPrint("dcwin32: %lu KB free before comctl32\r\n", DcFreeKb());
+    Comctl32 = LoadLibraryW(L"comctl32.dll");
+    if (!Comctl32)
+    {
+        DcPrint("dcwin32: cannot load comctl32.dll, error %lu\r\n", GetLastError());
+        return;
+    }
+    Version = LoadLibraryW(L"version.dll");
+    if (!Version)
+        DcPrint("dcwin32: cannot load version.dll, error %lu\r\n", GetLastError());
+    DcPrint("dcwin32: comctl32.dll and version.dll loaded, %lu KB free\r\n", DcFreeKb());
+
+    DcInitCommonControlsEx = (PDC_INIT_COMMON_CONTROLS_EX)
+        GetProcAddress(Comctl32, "InitCommonControlsEx");
+    Controls.dwSize = sizeof(Controls);
+    Controls.dwICC = ICC_WIN95_CLASSES;
+    if (!DcInitCommonControlsEx || !DcInitCommonControlsEx(&Controls))
+    {
+        DcPrint("dcwin32: InitCommonControlsEx failed, error %lu\r\n", GetLastError());
+        return;
+    }
+
+    /* The window's bands must not paint over its controls */
+    SetWindowLongW(Window, GWL_STYLE, GetWindowLongW(Window, GWL_STYLE) | WS_CLIPCHILDREN);
+    GetClientRect(Window, &Client);
+
+    Status = CreateWindowExW(0, STATUSCLASSNAMEW, L"comctl32.dll: status bar",
+                             WS_CHILD | WS_VISIBLE | SBARS_SIZEGRIP,
+                             0, 0, 0, 0, Window, (HMENU)1, Instance, NULL);
+    Bottom = Client.bottom;
+    if (Status && GetWindowRect(Status, &StatusRect))
+        Bottom -= StatusRect.bottom - StatusRect.top;
+
+    Top = Client.bottom * 3 / 6 + 6;
+    Progress = CreateWindowExW(0, PROGRESS_CLASSW, NULL, WS_CHILD | WS_VISIBLE,
+                               16, Top, 200, 18, Window, (HMENU)2, Instance, NULL);
+    if (Progress)
+        SendMessageW(Progress, PBM_SETPOS, 60, 0);
+
+    Trackbar = CreateWindowExW(0, TRACKBAR_CLASSW, NULL,
+                               WS_CHILD | WS_VISIBLE | TBS_AUTOTICKS,
+                               232, Top - 6, Client.right - 248, 30,
+                               Window, (HMENU)3, Instance, NULL);
+    if (Trackbar)
+    {
+        SendMessageW(Trackbar, TBM_SETRANGE, TRUE, MAKELONG(0, 10));
+        SendMessageW(Trackbar, TBM_SETPOS, TRUE, 7);
+    }
+
+    List = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, NULL,
+                           WS_CHILD | WS_VISIBLE | LVS_REPORT,
+                           16, Top + 30, Client.right - 32, Bottom - Top - 36,
+                           Window, (HMENU)4, Instance, NULL);
+    if (List)
+    {
+        ZeroMemory(&Column, sizeof(Column));
+        Column.mask = LVCF_TEXT | LVCF_WIDTH;
+        Column.cx = 160;
+        Column.pszText = (PWSTR)L"DLL";
+        SendMessageW(List, LVM_INSERTCOLUMNW, 0, (LPARAM)&Column);
+        Column.cx = 140;
+        Column.pszText = (PWSTR)L"File version";
+        SendMessageW(List, LVM_INSERTCOLUMNW, 1, (LPARAM)&Column);
+
+        for (i = 0; i < RTL_NUMBER_OF(Files); i++)
+        {
+            ZeroMemory(&Item, sizeof(Item));
+            Item.mask = LVIF_TEXT;
+            Item.iItem = i;
+            Item.pszText = (PWSTR)Files[i];
+            SendMessageW(List, LVM_INSERTITEMW, 0, (LPARAM)&Item);
+
+            DcFileVersion(Version, Files[i], Text, RTL_NUMBER_OF(Text));
+            Item.iSubItem = 1;
+            Item.pszText = Text;
+            SendMessageW(List, LVM_SETITEMTEXTW, i, (LPARAM)&Item);
+            DcPrint("dcwin32: %S version %S\r\n", Files[i], Text);
+        }
+    }
+
+    DcPrint("dcwin32: common controls: status %p, progress %p, trackbar %p, list %p, "
+            "%lu KB free\r\n", Status, Progress, Trackbar, List, DcFreeKb());
+    SetFocus(Window);
+}
+
 /* Start the command processor in a console of its own (consrv), in the
    root of the system drive (dccon.exe, the console test program, is still
    on the card) */
@@ -738,7 +902,10 @@ DcWin32Startup(VOID)
     DcTestGuiDlls();
     Window = DcTestWindow();
     if (Window)
+    {
+        DcTestCommonControls(Window);
         DcStartConsole();
+    }
     DcPrint("dcwin32: tests done\r\n");
 
     /* Input: the window shows what is typed and clicked; a timer reports

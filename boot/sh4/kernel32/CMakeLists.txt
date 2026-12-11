@@ -99,6 +99,15 @@ target_include_directories(sh4_um_wine BEFORE PRIVATE ${REACTOS_SOURCE_DIR}/sdk/
 set_target_properties(sh4_um_wine PROPERTIES SH4_USER_MODE TRUE)
 add_dependencies(sh4_um_wine psdk xdk)
 
+# delayimp (__delayLoadHelper2), for the modules with DELAY_IMPORTS
+set(DELAYIMP_DIR ${REACTOS_SOURCE_DIR}/sdk/lib/delayimp)
+add_library(sh4_um_delayimp OBJECT
+    ${DELAYIMP_DIR}/delayimp.c ${DELAYIMP_DIR}/pfnDliFailureHook2.c
+    ${DELAYIMP_DIR}/pfnDliNotifyHook2.c)
+target_compile_definitions(sh4_um_delayimp PRIVATE UNICODE _UNICODE)
+set_target_properties(sh4_um_delayimp PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_um_delayimp psdk xdk)
+
 sh4_pe_module(kernel32
     DLL
     FILE kernel32.dll

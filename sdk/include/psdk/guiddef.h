@@ -61,7 +61,9 @@ typedef struct _GUID
 	{ l, w1, w2, { b1, b2,  b3,  b4,  b5,  b6,  b7,  b8 } }
 #endif
 #else
-#if __GNUC__ >= 8
+/* SH-4 (ELF objects): selectany makes the declaration a weak reference,
+   which does not take the GUID out of the uuid library */
+#if __GNUC__ >= 8 && !defined(__sh__)
 #define DEFINE_GUID(name, l, w1, w2, b1, b2, b3, b4, b5, b6, b7, b8) \
     EXTERN_C const GUID DECLSPEC_SELECTANY name
 #else

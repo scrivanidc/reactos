@@ -20,9 +20,10 @@ set(GUI_INCLUDES
 sh4_pe_declare_import(gdi32 gdi32.dll ${W32SS_DIR}/gdi/gdi32/gdi32.spec)
 sh4_pe_declare_import(user32 user32.dll ${W32SS_DIR}/user/user32/user32.spec)
 # advapi32: the registry API only (advapi32_sh4.c); its exports are the Reg*
-# entries of advapi32.spec and SystemFunction036 (RtlGenRandom, for msvcrt)
+# entries of advapi32.spec, SystemFunction036 (RtlGenRandom, for msvcrt) and
+# the SID routines imm32 uses
 set(ADVAPI32_DIR ${REACTOS_SOURCE_DIR}/dll/win32/advapi32)
-file(STRINGS ${ADVAPI32_DIR}/advapi32.spec _advapi32_lines REGEX "^@ stdcall (-[^ ]+ )*(Reg|SystemFunction036)")
+file(STRINGS ${ADVAPI32_DIR}/advapi32.spec _advapi32_lines REGEX "^@ stdcall (-[^ ]+ )*(Reg|SystemFunction036|AllocateAndInitializeSid|FreeSid|CheckTokenMembership)")
 set(ADVAPI32_SH4_SPEC ${CMAKE_CURRENT_BINARY_DIR}/advapi32_sh4.spec)
 set(_advapi32_spec "")
 foreach(_line ${_advapi32_lines})

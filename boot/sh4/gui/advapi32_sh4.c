@@ -7,8 +7,8 @@
  * The SH-4 port's advapi32.dll holds only the registry API (reg/reg.c,
  * reg/hkcr.c), what user32 and gdi32 need: the full DLL brings RPC, the
  * service control manager and cryptography, too large for 16 MB for now.
- * Its exports are the Reg* entries of advapi32.spec and SystemFunction036
- * (boot/sh4/gui).
+ * Its exports are the Reg* entries of advapi32.spec, SystemFunction036 and
+ * the SID routines imm32 uses (boot/sh4/gui).
  */
 
 #include <windef.h>
@@ -74,4 +74,111 @@ SystemFunction036(
         CopyMemory(Byte, &Random, Length);
     }
     return TRUE;
+}
+
+/* Security identifiers (imm32) ------------------------------------------- */
+
+#define STATUS_NO_TOKEN_SH4         ((LONG)0xC000007CL)
+#define STATUS_BUFFER_TOO_SMALL_SH4 ((LONG)0xC0000023L)
+
+LONG NTAPI RtlAllocateAndInitializeSid(PSID_IDENTIFIER_AUTHORITY, UCHAR, ULONG, ULONG,
+    ULONG, ULONG, ULONG, ULONG, ULONG, ULONG, PSID *);
+PVOID NTAPI RtlFreeSid(PSID);
+BOOLEAN NTAPI RtlEqualSid(PSID, PSID);
+ULONG NTAPI RtlNtStatusToDosError(LONG);
+LONG NTAPI NtOpenThreadToken(HANDLE, ACCESS_MASK, BOOLEAN, PHANDLE);
+LONG NTAPI NtOpenProcessToken(HANDLE, ACCESS_MASK, PHANDLE);
+LONG NTAPI NtQueryInformationToken(HANDLE, TOKEN_INFORMATION_CLASS, PVOID, ULONG, PULONG);
+LONG NTAPI NtClose(HANDLE);
+
+static BOOL
+Sh4SetStatus(LONG Status)
+{
+    if (Status >= 0)
+        return TRUE;
+    SetLastError(RtlNtStatusToDosError(Status));
+    return FALSE;
+}
+
+BOOL
+WINAPI
+AllocateAndInitializeSid(
+    _In_ PSID_IDENTIFIER_AUTHORITY Authority,
+    _In_ BYTE SubAuthorityCount,
+    _In_ DWORD SubAuthority0, _In_ DWORD SubAuthority1,
+    _In_ DWORD SubAuthority2, _In_ DWORD SubAuthority3,
+    _In_ DWORD SubAuthority4, _In_ DWORD SubAuthority5,
+    _In_ DWORD SubAuthority6, _In_ DWORD SubAuthority7,
+    _Outptr_ PSID *Sid)
+{
+    return Sh4SetStatus(RtlAllocateAndInitializeSid(Authority, SubAuthorityCount,
+        SubAuthority0, SubAuthority1, SubAuthority2, SubAuthority3,
+        SubAuthority4, SubAuthority5, SubAuthority6, SubAuthority7, Sid));
+}
+
+PVOID
+WINAPI
+FreeSid(_In_ PSID Sid)
+{
+    return RtlFreeSid(Sid);
+}
+
+/*
+ * CheckTokenMembership: the user and the enabled groups of the token
+ * (token/token.c does an access check against a one-SID DACL instead,
+ * which needs the impersonation token routines this DLL leaves out)
+ */
+BOOL
+WINAPI
+CheckTokenMembership(
+    _In_opt_ HANDLE TokenHandle,
+    _In_ PSID SidToCheck,
+    _Out_ PBOOL IsMember)
+{
+    HANDLE Token = TokenHandle;
+    UCHAR Buffer[512];
+    PTOKEN_GROUPS Groups = (PTOKEN_GROUPS)Buffer;
+    PTOKEN_USER User = (PTOKEN_USER)Buffer;
+    ULONG Length, i;
+    LONG Status;
+
+    *IsMember = FALSE;
+
+    if (!Token)
+    {
+        Status = NtOpenThreadToken((HANDLE)(LONG_PTR)-2, TOKEN_QUERY, FALSE, &Token);
+        if (Status == STATUS_NO_TOKEN_SH4)
+            Status = NtOpenProcessToken((HANDLE)(LONG_PTR)-1, TOKEN_QUERY, &Token);
+        if (Status < 0)
+            return Sh4SetStatus(Status);
+    }
+
+    Status = NtQueryInformationToken(Token, TokenUser, Buffer, sizeof(Buffer), &Length);
+    if (Status >= 0 && RtlEqualSid(User->User.Sid, SidToCheck))
+    {
+        *IsMember = TRUE;
+    }
+    else if (Status >= 0)
+    {
+        Status = NtQueryInformationToken(Token, TokenGroups, Buffer, sizeof(Buffer), &Length);
+        if (Status >= 0)
+        {
+            for (i = 0; i < Groups->GroupCount; i++)
+            {
+                if ((Groups->Groups[i].Attributes & SE_GROUP_ENABLED) &&
+                    RtlEqualSid(Groups->Groups[i].Sid, SidToCheck))
+                {
+                    *IsMember = TRUE;
+                    break;
+                }
+            }
+        }
+    }
+
+    if (!TokenHandle)
+        NtClose(Token);
+    /* A token with more groups than the buffer holds: not a member */
+    if (Status == STATUS_BUFFER_TOO_SMALL_SH4)
+        Status = 0;
+    return Sh4SetStatus(Status);
 }
