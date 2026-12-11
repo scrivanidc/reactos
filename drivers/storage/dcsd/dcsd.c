@@ -17,8 +17,10 @@
  *   \Device\Harddisk0\PartitionN   the primary partitions in use (not
  *                                  extended), numbered from 1 in MBR order
  *
- * Transfers are programmed I/O through sdspi.c, one 512-byte block at a
- * time, serialized by a guarded mutex. Writes complete when the card has
+ * Transfers go through sdspi.c (data blocks by DMA), serialized by a
+ * guarded mutex: up to 8 consecutive 512-byte blocks per read command, up
+ * to 128 per write command, since cards take about as long to store one
+ * block as a run of them. Writes complete when the card has
  * stored the data, so flushes have nothing left to do.
  *
  * Cache coherency: every cached mapping of a page shares the cache color
@@ -32,6 +34,7 @@
 #include <ntddk.h>
 #include <ntdddisk.h>
 #include <ntddstor.h>
+#include <ntstrsafe.h>
 
 #include "sdspi.h"
 
@@ -41,6 +44,8 @@
 #define DCSD_SECTOR_SIZE        512
 #define DCSD_SECTOR_SHIFT       9
 #define DCSD_MAX_PARTITIONS     4
+#define DCSD_BUFFER_SECTORS     8       /* Sectors per read command at most */
+#define DCSD_WRITE_SECTORS      128     /* Sectors per write command at most */
 #define DCSD_TAG                'DSCD'
 
 /* P1: the cached, untranslated alias of a physical address; P2: uncached */
@@ -60,7 +65,8 @@ typedef struct _DCSD_EXTENSION
 static KGUARDED_MUTEX DcSdLock;
 static uint32_t DcSdSectorCount;
 static ULONG DcSdSignature;
-static UCHAR DcSdBuffer[DCSD_SECTOR_SIZE] __attribute__((aligned(32)));
+static UCHAR DcSdBuffer[DCSD_BUFFER_SECTORS * DCSD_SECTOR_SIZE] __attribute__((aligned(32)));
+
 
 DRIVER_INITIALIZE DcSdDriverEntry;
 
@@ -99,6 +105,60 @@ DcSdGetPartitionInformation(
     Information->Mbr.HiddenSectors = (ULONG)Extension->StartingSector;
 }
 
+/* Copy Length bytes between the transfer buffer and the buffer an MDL
+   describes, from byte Done of the MDL on; a run may cross pages */
+static
+VOID
+DcSdCopyMdl(
+    _In_ PMDL Mdl,
+    _In_ ULONG Done,
+    _In_ ULONG Length,
+    _In_ BOOLEAN ToMdl)
+{
+    PPFN_NUMBER Page = MmGetMdlPfnArray(Mdl);
+    ULONG Offset = MmGetMdlByteOffset(Mdl);
+    ULONG Copied, Chunk, Position;
+    ULONG_PTR Physical;
+
+    for (Copied = 0; Copied < Length; Copied += Chunk)
+    {
+        Position = Offset + Done + Copied;
+        Chunk = min(Length - Copied, PAGE_SIZE - (Position & (PAGE_SIZE - 1)));
+        Physical = (Page[Position >> PAGE_SHIFT] << PAGE_SHIFT) + (Position & (PAGE_SIZE - 1));
+        if (ToMdl)
+            RtlCopyMemory(DCSD_P1(Physical), DcSdBuffer + Copied, Chunk);
+        else
+            RtlCopyMemory(DcSdBuffer + Copied, DCSD_P2(Physical), Chunk);
+    }
+}
+
+/*
+ * After an error that retries did not cure, start the card over (CMD0 and
+ * the whole initialization, as KallistiOS does): a card can drop out of SPI
+ * mode or refuse writes until then. Logs what happened; TRUE if the card
+ * is usable again.
+ */
+static
+BOOLEAN
+DcSdRecover(
+    _In_ PCSTR Operation,
+    _In_ ULONGLONG Sector,
+    _In_ ULONG Count)
+{
+    CHAR Reason[64];
+    uint32_t Sectors;
+    BOOLEAN Usable;
+
+    RtlStringCbCopyA(Reason, sizeof(Reason), DcSdStatus());
+    Usable = (DcSdInit() == 0 && DcSdReadCapacity(&Sectors) == 0);
+    DPRINT1("DcSd: %s sectors %I64u-%I64u failed (%s); card started over: %s, "
+            "CSD write protection %d, DMA %s\n",
+            Operation, Sector, Sector + Count - 1, Reason,
+            Usable ? "ready" : DcSdStatus(), DcSdCsdWriteProtection(),
+            DcSdDmaEnabled() ? "on" : "off");
+    return Usable;
+}
+
 /* Read sectors into the buffer an MDL describes, through its P1 alias */
 static
 NTSTATUS
@@ -107,35 +167,27 @@ DcSdReadToMdl(
     _In_ ULONGLONG Sector,
     _In_ ULONG Length)
 {
-    PPFN_NUMBER Page = MmGetMdlPfnArray(Mdl);
-    ULONG Offset = MmGetMdlByteOffset(Mdl);
-    ULONG Done, Chunk, Copied, Retries;
+    ULONG Done, Count, Retries;
 
-    for (Done = 0; Done < Length; Done += DCSD_SECTOR_SIZE, Sector++)
+    for (Done = 0; Done < Length; Done += Count * DCSD_SECTOR_SIZE, Sector += Count)
     {
+        Count = min((Length - Done) >> DCSD_SECTOR_SHIFT, DCSD_BUFFER_SECTORS);
+
         Retries = DcSdRetryCount();
-        if (DcSdReadBlock((ULONG)Sector, DcSdBuffer) != 0)
+        if (DcSdReadBlocks((ULONG)Sector, Count, DcSdBuffer) != 0 &&
+            (!DcSdRecover("reading", Sector, Count) ||
+             DcSdReadBlocks((ULONG)Sector, Count, DcSdBuffer) != 0))
         {
-            DPRINT1("DcSd: sector %I64u: %s\n", Sector, DcSdStatus());
+            DPRINT1("DcSd: sectors %I64u-%I64u: %s\n", Sector, Sector + Count - 1, DcSdStatus());
             return STATUS_IO_DEVICE_ERROR;
         }
         if (DcSdRetryCount() != Retries)
         {
-            DPRINT1("DcSd: sector %I64u read %lu more time(s): %s\n",
-                    Sector, DcSdRetryCount() - Retries, DcSdStatus());
+            DPRINT1("DcSd: sectors %I64u-%I64u read %lu more time(s): %s\n",
+                    Sector, Sector + Count - 1, DcSdRetryCount() - Retries, DcSdStatus());
         }
 
-        /* A sector may straddle two pages of the buffer */
-        for (Copied = 0; Copied < DCSD_SECTOR_SIZE; Copied += Chunk)
-        {
-            ULONG Position = Offset + Done + Copied;
-
-            Chunk = min(DCSD_SECTOR_SIZE - Copied, PAGE_SIZE - (Position & (PAGE_SIZE - 1)));
-            RtlCopyMemory(DCSD_P1((Page[Position >> PAGE_SHIFT] << PAGE_SHIFT) +
-                                  (Position & (PAGE_SIZE - 1))),
-                          DcSdBuffer + Copied,
-                          Chunk);
-        }
+        DcSdCopyMdl(Mdl, Done, Count * DCSD_SECTOR_SIZE, TRUE);
     }
 
     /* Write the data back to memory for uncached mappings and devices, and
@@ -143,6 +195,40 @@ DcSdReadToMdl(
     KeFlushIoBuffers(Mdl, TRUE, TRUE);
     KeFlushIoBuffers(Mdl, TRUE, FALSE);
     return STATUS_SUCCESS;
+}
+
+/* Where the sectors of a write come from: the pages of the MDL */
+typedef struct _DCSD_MDL_SOURCE
+{
+    PPFN_NUMBER Page;
+    ULONG Offset;               /* Byte offset of the MDL in its first page */
+    ULONG Done;                 /* Bytes of the MDL already written */
+} DCSD_MDL_SOURCE, *PDCSD_MDL_SOURCE;
+
+/* Sector Index of the current run, through the P2 alias of its page; a
+   sector that straddles two pages is gathered in the transfer buffer */
+static
+const uint8_t *
+DcSdMdlSource(
+    _In_ void *Context,
+    _In_ unsigned Index)
+{
+    PDCSD_MDL_SOURCE Source = Context;
+    ULONG Position = Source->Offset + Source->Done + Index * DCSD_SECTOR_SIZE;
+    ULONG InPage = Position & (PAGE_SIZE - 1);
+    ULONG First;
+
+    if (InPage + DCSD_SECTOR_SIZE <= PAGE_SIZE)
+        return DCSD_P2((Source->Page[Position >> PAGE_SHIFT] << PAGE_SHIFT) + InPage);
+
+    First = PAGE_SIZE - InPage;
+    RtlCopyMemory(DcSdBuffer,
+                  DCSD_P2((Source->Page[Position >> PAGE_SHIFT] << PAGE_SHIFT) + InPage),
+                  First);
+    RtlCopyMemory(DcSdBuffer + First,
+                  DCSD_P2(Source->Page[(Position >> PAGE_SHIFT) + 1] << PAGE_SHIFT),
+                  DCSD_SECTOR_SIZE - First);
+    return DcSdBuffer;
 }
 
 /* Write sectors from the buffer an MDL describes, through its P2 alias */
@@ -153,37 +239,33 @@ DcSdWriteFromMdl(
     _In_ ULONGLONG Sector,
     _In_ ULONG Length)
 {
-    PPFN_NUMBER Page = MmGetMdlPfnArray(Mdl);
-    ULONG Offset = MmGetMdlByteOffset(Mdl);
-    ULONG Done, Chunk, Copied, Retries;
+    DCSD_MDL_SOURCE Source;
+    ULONG Done, Count, Retries;
 
     /* Dirty cached data to memory first (see the top of this file) */
     KeFlushIoBuffers(Mdl, FALSE, TRUE);
 
-    for (Done = 0; Done < Length; Done += DCSD_SECTOR_SIZE, Sector++)
-    {
-        /* A sector may straddle two pages of the buffer */
-        for (Copied = 0; Copied < DCSD_SECTOR_SIZE; Copied += Chunk)
-        {
-            ULONG Position = Offset + Done + Copied;
+    Source.Page = MmGetMdlPfnArray(Mdl);
+    Source.Offset = MmGetMdlByteOffset(Mdl);
 
-            Chunk = min(DCSD_SECTOR_SIZE - Copied, PAGE_SIZE - (Position & (PAGE_SIZE - 1)));
-            RtlCopyMemory(DcSdBuffer + Copied,
-                          DCSD_P2((Page[Position >> PAGE_SHIFT] << PAGE_SHIFT) +
-                                  (Position & (PAGE_SIZE - 1))),
-                          Chunk);
-        }
+    for (Done = 0; Done < Length; Done += Count * DCSD_SECTOR_SIZE, Sector += Count)
+    {
+        Count = min((Length - Done) >> DCSD_SECTOR_SHIFT, DCSD_WRITE_SECTORS);
+        Source.Done = Done;
 
         Retries = DcSdRetryCount();
-        if (DcSdWriteBlock((ULONG)Sector, DcSdBuffer) != 0)
+        if (DcSdWriteBlocksFrom((ULONG)Sector, Count, DcSdMdlSource, &Source) != 0 &&
+            (!DcSdRecover("writing", Sector, Count) ||
+             DcSdWriteBlocksFrom((ULONG)Sector, Count, DcSdMdlSource, &Source) != 0))
         {
-            DPRINT1("DcSd: writing sector %I64u: %s\n", Sector, DcSdStatus());
+            DPRINT1("DcSd: writing sectors %I64u-%I64u: %s\n",
+                    Sector, Sector + Count - 1, DcSdStatus());
             return STATUS_IO_DEVICE_ERROR;
         }
         if (DcSdRetryCount() != Retries)
         {
-            DPRINT1("DcSd: sector %I64u written %lu more time(s): %s\n",
-                    Sector, DcSdRetryCount() - Retries, DcSdStatus());
+            DPRINT1("DcSd: sectors %I64u-%I64u written %lu more time(s): %s\n",
+                    Sector, Sector + Count - 1, DcSdRetryCount() - Retries, DcSdStatus());
         }
     }
     return STATUS_SUCCESS;
@@ -397,6 +479,7 @@ DcSdCreateDisk(
     return STATUS_SUCCESS;
 }
 
+
 NTSTATUS
 NTAPI
 DcSdDriverEntry(
@@ -430,6 +513,7 @@ DcSdDriverEntry(
                 (DcSdGetPort() == DC_SD_PORT_SCIF) ? "SCIF" : "SCI", DcSdStatus());
         return STATUS_NO_SUCH_DEVICE;
     }
+    DcSdEnableDma();
 
     InitializeObjectAttributes(&ObjectAttributes,
                                &Name,

@@ -33,12 +33,30 @@ int DcSdReadBlock(uint32_t Block, void *Buffer);
    success */
 int DcSdWriteBlock(uint32_t Block, const void *Buffer);
 
+/* Move data blocks by DMA (SCI only, after DcSdInit); 0 on success. A DMA
+   failure turns it off again, see DcSdDmaEnabled and DcSdStatus. */
+int DcSdEnableDma(void);
+int DcSdDmaEnabled(void);
+
+/* Count consecutive 512-byte blocks with one command (CMD18 / CMD25),
+   falling back to single blocks after an error; 0 on success */
+int DcSdReadBlocks(uint32_t Block, unsigned Count, void *Buffer);
+int DcSdWriteBlocks(uint32_t Block, unsigned Count, const void *Buffer);
+
+/* The same, each block from Source(Context, Index), which may return the
+   same scratch buffer every time (a block is sent before the next call) */
+typedef const uint8_t *(*DC_SD_BLOCK_SOURCE)(void *Context, unsigned Index);
+int DcSdWriteBlocksFrom(uint32_t Block, unsigned Count, DC_SD_BLOCK_SOURCE Source, void *Context);
+
 /* Card type after a successful DcSdInit, or the reason it failed */
 const char *DcSdStatus(void);
 
-/* Reads and writes (commands or blocks) repeated after an error since
-   DcSdInit */
+/* Reads and writes (commands or blocks) repeated after an error */
 unsigned DcSdRetryCount(void);
+
+/* Write protection bits of the CSD last read by DcSdReadCapacity: 1
+   temporary, 2 permanent */
+int DcSdCsdWriteProtection(void);
 
 /* Nonzero if the card accepted CRC checking (CMD59) */
 int DcSdCrcEnabled(void);

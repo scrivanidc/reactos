@@ -17,7 +17,7 @@ paging file. The G1 ATA driver will use DMA only.
 | 2a | Exceptions and interrupts (trap frames), IRQL in the HAL, TMU clock | done (Flycast) |
 | 2b | MMU on: page tables, TLB refill, cache colors | done (console only: Flycast has no MMU emulation here) |
 | 2c | Link the generic kernel (Ke, Rtl, Ex, Mm, Ob...) and run KiInitializeKernel | done (console): executive phases 0 and 1, threads, clock, paged pool; stops with INACCESSIBLE_BOOT_DEVICE (no disk driver yet) |
-| 3a | SD card on the SCI port, disk driver, FAT file system | done (console): built-in SD disk driver (polled SPI) and fastfat mount the card, read and write; a card on the SCIF port is used instead when present |
+| 3a | SD card on the SCI port, disk driver, FAT file system | done (console): built-in SD disk driver (SPI, data by DMA) and fastfat mount the card, read and write; a card on the SCIF port is used instead when present |
 | 3b | G1 ATA DMA driver (IDE disk or SSD) under the same disk stack | later; a paging file already works on the SD card (slowly) |
 | 4 | Native user mode: ntdll, smss and a native program from the SD card | done (console): smss initializes the session and starts `dchello.exe`, which keeps running |
 | 5 | Win32 base: kernel32, csrss with basesrv | done (console): csrss runs with basesrv; `dcwin32.exe`, a Win32 program, is the initial command and passes its kernel32 tests (files, threads, `CreateProcess`, system messages, locale tables) |
@@ -304,12 +304,28 @@ each area borrows from the closest existing design:
 
 * **SD card writes and the SCIF card.** The SPI core
   (`drivers/storage/dcsd/sdspi.c`, shared by the boot stub and the kernel)
-  writes single blocks (CMD24, data CRC, data response, busy wait, CMD13
-  status; failures report the R1/R2 bytes). The stub probes a card on the
-  SCIF port first (bit-banged through SCSPTR2, the KOS pin map), then on the
-  SCI; with the card on the SCIF there is no serial debug output, the same
-  rule as DOSBox DC. Windows may ask to repair the card after a crash with
-  the volume dirty.
+  writes blocks with CMD24 or CMD25 (data CRC, data response, busy wait,
+  CMD13 status; failures report the R1/R2 bytes). The stub probes a card on
+  the SCIF port first (bit-banged through SCSPTR2, the KOS pin map), then on
+  the SCI; with the card on the SCIF there is no serial debug output, the
+  same rule as DOSBox DC. Windows may ask to repair the card after a crash
+  with the volume dirty.
+* **SD card speed.** In the kernel, data blocks on the SCI move by DMA
+  (DMAC channel 1, the KallistiOS scheme): writes with the transmitter alone
+  on and the channel feeding SCTDR1 on TXI; reads with the channel emptying
+  SCRDR1 on RXI while the CPU queues the 0xFF bytes. A CPU-only pipeline
+  cannot keep up at 12.5 MHz (about 115 ns per SCI register access, 640 ns
+  per byte on the wire) and overruns. `dcsd.c` reads up to 8 sectors per
+  CMD18 and writes up to 128 per CMD25, straight from the MDL pages: cards
+  take about as long to store one block as a run of them (one tested card:
+  80 KB/s one sector per command, 340 to 1060 KB/s 64 KB per command).
+  Reads reach about 690 KB/s in use (230 KB/s before). ACMD23 pre-erase made
+  writes slower on that card and is not used. Twice the card refused every
+  write with WP violation (R2 0x20) for a whole session, with clean CSD
+  protection bits and the console power-cycled before; after an error that
+  retries do not cure, `dcsd.c` now starts the card over (CMD0 and the whole
+  initialization, as KallistiOS does) and retries once. The boot stub keeps
+  byte-by-byte transfers.
 * **Paging file.** smss creates `C:\pagefile.sys` (16 to 32 MB) even in
   MININT boots on SH, with a 16 MB free-space reserve instead of 256 MB.
   Only the legacy memory manager pages out (copy-on-write pages of mapped

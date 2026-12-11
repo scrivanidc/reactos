@@ -11,9 +11,15 @@
  * byte is bit-reversed on the way in and out.
  *
  * The card runs at 312.5 kHz during initialization and 12.5 MHz (Pclk/4,
- * the SCI maximum) afterwards. Polled transfers. CRC checking is turned on
- * (CMD59): commands carry their CRC7, received data blocks are checked
- * against their CRC16 and read again when it does not match.
+ * the SCI maximum) afterwards. Commands go byte by byte (polled); data
+ * blocks go by DMA once DcSdEnableDma has been called (the kernel driver
+ * does, the boot stub does not). CRC checking is turned on (CMD59):
+ * commands carry their CRC7, received data blocks are checked against
+ * their CRC16 and read again when it does not match. Runs of blocks use
+ * one command (CMD18 / CMD25).
+ *
+ * The other wiring, on the serial port (SCIF), is driven bit by bit
+ * through the port register; everything but DMA works the same there.
  *
  * Freestanding code: the boot stub and the kernel SD disk driver (dcsd.c)
  * both build this file.
@@ -85,7 +91,10 @@
 #define SD_CMD16_SET_BLOCKLEN       16
 #define SD_CMD13_SEND_STATUS        13
 #define SD_CMD17_READ_SINGLE_BLOCK  17
+#define SD_CMD12_STOP_TRANSMISSION  12
+#define SD_CMD18_READ_MULTIPLE      18
 #define SD_CMD24_WRITE_BLOCK        24
+#define SD_CMD25_WRITE_MULTIPLE     25
 #define SD_CMD59_CRC_ON_OFF         59
 #define SD_CMD55_APP_CMD            55
 #define SD_CMD58_READ_OCR           58
@@ -94,6 +103,8 @@
 #define SD_R1_IDLE                  0x01
 #define SD_R1_ILLEGAL_COMMAND       0x04
 #define SD_TOKEN_START_BLOCK        0xFE
+#define SD_TOKEN_START_MULTIPLE     0xFC    /* Each block of a CMD25 write */
+#define SD_TOKEN_STOP_MULTIPLE      0xFD    /* Ends a CMD25 write */
 #define SD_DATA_RESPONSE_MASK       0x1F
 #define SD_DATA_ACCEPTED            0x05
 #define SD_DATA_CRC_ERROR           0x0B
@@ -124,12 +135,23 @@ static inline void SciWrite8(uintptr_t Address, uint8_t Value)
     *(volatile uint8_t *)Address = Value;
 }
 
+/* Bit-reversed bytes, filled by DcSdInit */
+static uint8_t SdReversed[256];
+
 static uint8_t SdReverseBits(uint8_t Value)
 {
     Value = (uint8_t)((Value >> 4) | (Value << 4));
     Value = (uint8_t)(((Value & 0xCC) >> 2) | ((Value & 0x33) << 2));
     Value = (uint8_t)(((Value & 0xAA) >> 1) | ((Value & 0x55) << 1));
     return Value;
+}
+
+static void SdBuildReverseTable(void)
+{
+    unsigned i;
+
+    for (i = 0; i < 256; i++)
+        SdReversed[i] = SdReverseBits((uint8_t)i);
 }
 
 static void SdDelay(unsigned Loops)
@@ -262,7 +284,7 @@ static uint8_t SdExchange(uint8_t Value)
             return 0xFF;
     }
 
-    SciWrite8(SCI_SCTDR1, SdReverseBits(Value));
+    SciWrite8(SCI_SCTDR1, SdReversed[Value]);
     SciWrite8(SCI_SCSSR1, SciRead8(SCI_SCSSR1) & ~SCSSR_TDRE);
 
     for (Wait = 0; ; Wait++)
@@ -281,7 +303,250 @@ static uint8_t SdExchange(uint8_t Value)
 
     Value = SciRead8(SCI_SCRDR1);
     SciWrite8(SCI_SCSSR1, SciRead8(SCI_SCSSR1) & ~SCSSR_RDRF);
-    return SdReverseBits(Value);
+    return SdReversed[Value];
+}
+
+/*
+ * DMA transfers, as KallistiOS does them (one DMAC channel, 1: channel 0
+ * serves the ASIC, 2 the PVR, 3 takes memory to memory requests only):
+ *
+ *   writes  the transmitter alone is on; the channel feeds the transmit
+ *           data register on each TDRE request. Nothing is received, so
+ *           nothing can overrun.
+ *   reads   the channel empties the receive data register on each RDRF
+ *           request, within a bus cycle or two; the CPU only queues the
+ *           0xFF bytes that clock the data in, which has no deadline.
+ *
+ * The DMAC uses physical addresses and bypasses the cache: the bounce
+ * buffer is only ever touched through its uncached P2 alias.
+ */
+#define DMAC_BASE           0xFFA00000
+#define DMAC_SAR(n)         (DMAC_BASE + (n) * 0x10 + 0x00)
+#define DMAC_DAR(n)         (DMAC_BASE + (n) * 0x10 + 0x04)
+#define DMAC_DMATCR(n)      (DMAC_BASE + (n) * 0x10 + 0x08)
+#define DMAC_CHCR(n)        (DMAC_BASE + (n) * 0x10 + 0x0C)
+#define DMAC_DMAOR          (DMAC_BASE + 0x40)
+
+#define DMAOR_DME           0x0001      /* DMA master enable */
+#define DMAOR_NMIF          0x0002
+#define DMAOR_AE            0x0004      /* Address error */
+
+#define CHCR_DM_INC         0x4000      /* Destination increments */
+#define CHCR_SM_INC         0x1000      /* Source increments */
+#define CHCR_RS_SCI_TXI     0x0800
+#define CHCR_RS_SCI_RXI     0x0900
+#define CHCR_TS_8BIT        0x0010
+#define CHCR_TE             0x0002      /* Transfer end */
+#define CHCR_DE             0x0001      /* Channel enable */
+
+#define SD_DMA_CHANNEL      1
+
+#define SCSSR_TEND          0x04
+
+/* The SCI data registers as DMA (physical) addresses */
+#define SCI_SCTDR1_PHYSICAL 0x1FE0000C
+#define SCI_SCRDR1_PHYSICAL 0x1FE00014
+
+#define SD_DMA_BLOCK        512
+
+static uint8_t SdDmaArea[SD_DMA_BLOCK] __attribute__((aligned(32)));
+static volatile uint8_t *SdDmaBuffer;      /* P2 alias */
+static uint32_t SdDmaPhysical;
+static int SdDmaEnabled;
+static char SdDmaText[] = "DMA timeout (CHCR xxxxxxxx, DMAOR xxxxxxxx, SCSSR xx)";
+
+static inline uint32_t DmacRead32(uintptr_t Address)
+{
+    return *(volatile uint32_t *)Address;
+}
+
+static inline void DmacWrite32(uintptr_t Address, uint32_t Value)
+{
+    *(volatile uint32_t *)Address = Value;
+}
+
+static void SdHex(char *Text, uint32_t Value, int Digits)
+{
+    static const char Hex[] = "0123456789abcdef";
+    int i;
+
+    for (i = Digits - 1; i >= 0; i--, Value >>= 4)
+        Text[i] = Hex[Value & 15];
+}
+
+int DcSdEnableDma(void)
+{
+    uintptr_t Address = (uintptr_t)SdDmaArea;
+    uint32_t Dmaor;
+    unsigned i;
+
+    /* The kernel and the boot stub both live in P1 */
+    if (SdPort != DC_SD_PORT_SCI || Address < 0x80000000 || Address >= 0xA0000000)
+        return -1;
+
+    /* No cached copy of the buffer may be written back over DMA data */
+    for (i = 0; i < sizeof(SdDmaArea); i += 32)
+        __asm__ __volatile__ ("ocbp @%0" : : "r" (Address + i) : "memory");
+
+    SdDmaPhysical = (uint32_t)(Address & 0x1FFFFFFF);
+    SdDmaBuffer = (volatile uint8_t *)(SdDmaPhysical | 0xA0000000);
+
+    DmacWrite32(DMAC_CHCR(SD_DMA_CHANNEL), 0);
+
+    /* Master enable, keeping the mode the boot ROM chose; clear errors */
+    Dmaor = DmacRead32(DMAC_DMAOR);
+    DmacWrite32(DMAC_DMAOR, (Dmaor & ~(DMAOR_NMIF | DMAOR_AE)) | DMAOR_DME);
+
+    SdDmaEnabled = 1;
+    return 0;
+}
+
+int DcSdDmaEnabled(void)
+{
+    return SdDmaEnabled;
+}
+
+/* Switch the transmitter and receiver: both off, a pause, then on */
+static void SdSciSetMode(uint8_t Mode)
+{
+    SciWrite8(SCI_SCSCR1, 0);
+    SdDelay(200);
+    SciWrite8(SCI_SCSCR1, Mode);
+}
+
+static void SdSciClearErrors(void)
+{
+    uint8_t Status = SciRead8(SCI_SCSSR1);
+
+    if (Status & SCSSR_RDRF)
+        (void)SciRead8(SCI_SCRDR1);
+    SciWrite8(SCI_SCSSR1, Status & ~(SCSSR_RDRF | SCSSR_ORER | SCSSR_FER | SCSSR_PER));
+}
+
+static void SdDmaStart(uint32_t Source, uint32_t Destination, unsigned Length, uint32_t Control)
+{
+    DmacWrite32(DMAC_CHCR(SD_DMA_CHANNEL), 0);
+    DmacWrite32(DMAC_SAR(SD_DMA_CHANNEL), Source);
+    DmacWrite32(DMAC_DAR(SD_DMA_CHANNEL), Destination);
+    DmacWrite32(DMAC_DMATCR(SD_DMA_CHANNEL), Length);
+    DmacWrite32(DMAC_CHCR(SD_DMA_CHANNEL), Control | CHCR_TS_8BIT | CHCR_DE);
+}
+
+/* Wait for the end of the channel's run and for the last bit on the wire
+   (TEND); 0 on success, the channel stopped either way */
+static int SdDmaFinish(int Reading)
+{
+    uint32_t Control;
+    unsigned Wait;
+
+    for (Wait = 0; !((Control = DmacRead32(DMAC_CHCR(SD_DMA_CHANNEL))) & CHCR_TE); Wait++)
+    {
+        if (Wait > SD_WAIT_LOOPS)
+            break;
+    }
+    if (Control & CHCR_TE)
+    {
+        for (Wait = 0; !(SciRead8(SCI_SCSSR1) & SCSSR_TEND); Wait++)
+        {
+            if (Wait > SD_WAIT_LOOPS)
+                break;
+        }
+    }
+    DmacWrite32(DMAC_CHCR(SD_DMA_CHANNEL), 0);
+
+    if ((Control & CHCR_TE) && (SciRead8(SCI_SCSSR1) & SCSSR_TEND) &&
+        !(SciRead8(SCI_SCSSR1) & SCSSR_ORER))
+    {
+        return 0;
+    }
+
+    /* Report it, clean up and stay with programmed I/O from now on */
+    SdHex(&SdDmaText[18], Control, 8);
+    SdHex(&SdDmaText[34], DmacRead32(DMAC_DMAOR), 8);
+    SdHex(&SdDmaText[50], SciRead8(SCI_SCSSR1), 2);
+    SdError = SdDmaText;
+    SdDmaEnabled = 0;
+    SdDelay(1000);
+    SdSciClearErrors();
+    if (!Reading)
+        SdSciSetMode(SCSCR_TE | SCSCR_RE);
+    return -1;
+}
+
+/* Send Length bytes by DMA, the receiver off */
+static int SdDmaSend(const uint8_t *Out, unsigned Length)
+{
+    unsigned i;
+
+    for (i = 0; i < Length; i++)
+        SdDmaBuffer[i] = Out ? SdReversed[Out[i]] : 0xFF;
+    (void)SdDmaBuffer[Length - 1];      /* The writes have reached memory */
+
+    SdSciSetMode(SCSCR_TE);
+    SdDmaStart(SdDmaPhysical, SCI_SCTDR1_PHYSICAL, Length, CHCR_SM_INC | CHCR_RS_SCI_TXI);
+    if (SdDmaFinish(0) != 0)
+        return -1;
+    SdSciSetMode(SCSCR_TE | SCSCR_RE);
+    return 0;
+}
+
+/* Receive Length bytes by DMA while the CPU sends 0xFF */
+static int SdDmaReceive(uint8_t *In, unsigned Length)
+{
+    unsigned i, Wait;
+    uint8_t Status;
+
+    SdSciClearErrors();
+    SdDmaStart(SCI_SCRDR1_PHYSICAL, SdDmaPhysical, Length, CHCR_DM_INC | CHCR_RS_SCI_RXI);
+
+    for (i = 0; i < Length; i++)
+    {
+        for (Wait = 0; !((Status = SciRead8(SCI_SCSSR1)) & SCSSR_TDRE); Wait++)
+        {
+            if (Wait > SD_WAIT_LOOPS)
+                return SdDmaFinish(1);
+        }
+        SciWrite8(SCI_SCTDR1, 0xFF);
+        SciWrite8(SCI_SCSSR1, Status & ~SCSSR_TDRE);
+    }
+
+    if (SdDmaFinish(1) != 0)
+        return -1;
+
+    if (In)
+    {
+        for (i = 0; i < Length; i++)
+            In[i] = SdReversed[SdDmaBuffer[i]];
+    }
+    return 0;
+}
+
+/* Exchange a run of bytes: Out NULL sends 0xFF, In NULL drops what comes
+   back. 0 on success. */
+static int SdTransfer(const uint8_t *Out, uint8_t *In, unsigned Length)
+{
+    unsigned i, Chunk;
+    uint8_t Value;
+
+    while (SdDmaEnabled && Length >= 16)
+    {
+        Chunk = (Length > SD_DMA_BLOCK) ? SD_DMA_BLOCK : Length;
+        if ((Out ? SdDmaSend(Out, Chunk) : SdDmaReceive(In, Chunk)) != 0)
+            return -1;
+        if (Out)
+            Out += Chunk;
+        if (In)
+            In += Chunk;
+        Length -= Chunk;
+    }
+
+    for (i = 0; i < Length; i++)
+    {
+        Value = SdExchange(Out ? Out[i] : 0xFF);
+        if (In)
+            In[i] = Value;
+    }
+    return 0;
 }
 
 /* CRC7 of a command (x^7 + x^3 + 1), returned with the end bit */
@@ -377,6 +642,18 @@ static void SdDeselect(void)
     SdExchange(0xFF);   /* The card releases MISO on the next clock */
 }
 
+/* After a failed transfer the card may be in the middle of a block: clock
+   it to the end (a write ends with a CRC error), then wait until it is
+   idle. The card is selected. */
+static void SdDrain(void)
+{
+    unsigned i;
+
+    for (i = 0; i < 520; i++)
+        SdExchange(0xFF);
+    SdWaitReady();
+}
+
 static int SdFail(const char *Message)
 {
     SdDeselect();
@@ -418,7 +695,7 @@ int DcSdInit(void)
     int Version2 = 0;
 
     SdReady = 0;
-    SdRetries = 0;
+    SdBuildReverseTable();
     SdPortSetup(0);
 
     /* At least 74 clocks with the card deselected */
@@ -495,7 +772,7 @@ int DcSdInit(void)
 /* Receive a data block that follows a command: start token, data, CRC */
 static int SdReceiveData(uint8_t *Data, unsigned Length)
 {
-    uint8_t Token = 0xFF;
+    uint8_t Token = 0xFF, CrcBytes[2];
     uint16_t Crc;
     unsigned i;
 
@@ -511,22 +788,37 @@ static int SdReceiveData(uint8_t *Data, unsigned Length)
         return -1;
     }
 
-    for (i = 0; i < Length; i++)
-        Data[i] = SdExchange(0xFF);
+    if (SdTransfer(NULL, Data, Length) != 0 || SdTransfer(NULL, CrcBytes, 2) != 0)
+        return -1;
 
-    Crc = (uint16_t)(SdExchange(0xFF) << 8);
-    Crc |= SdExchange(0xFF);
+    Crc = (uint16_t)((CrcBytes[0] << 8) | CrcBytes[1]);
     if (SdCrcEnabled && (Crc != SdCrc16(Data, Length)))
     {
-        SdError = "data CRC error";
+        /* Should DMA ever bring data in damaged, stay with programmed I/O */
+        if (SdDmaEnabled && Length >= 16)
+        {
+            SdDmaEnabled = 0;
+            SdError = "data CRC error by DMA, DMA turned off";
+        }
+        else
+        {
+            SdError = "data CRC error";
+        }
         return -1;
     }
     return 0;
 }
 
+static uint8_t SdCsd[16];
+
+int DcSdCsdWriteProtection(void)
+{
+    return (SdCsd[14] >> 4) & 3;
+}
+
 int DcSdReadCapacity(uint32_t *SectorCount)
 {
-    uint8_t Csd[16];
+    uint8_t *Csd = SdCsd;
     uint32_t Size, Multiplier, BlockLength;
     unsigned Attempt;
 
@@ -538,7 +830,7 @@ int DcSdReadCapacity(uint32_t *SectorCount)
         SdSetSelect(1);
         if (SdCommand(SD_CMD9_SEND_CSD, 0) != 0)
             SdError = "CSD command failed (CMD9)";
-        else if (SdReceiveData(Csd, sizeof(Csd)) == 0)
+        else if (SdReceiveData(Csd, sizeof(SdCsd)) == 0)
             break;
 
         SdDeselect();
@@ -593,6 +885,7 @@ int DcSdReadBlock(uint32_t Block, void *Buffer)
             SdDeselect();
             return 0;
         }
+        SdDrain();
         SdDeselect();
     }
     return -1;
@@ -600,18 +893,19 @@ int DcSdReadBlock(uint32_t Block, void *Buffer)
 
 /* Send a data block after a write command: start token, data, CRC, then
    the card's data response and its busy time */
-static int SdSendData(const uint8_t *Data, unsigned Length)
+static int SdSendData(uint8_t Token, const uint8_t *Data, unsigned Length)
 {
     uint16_t Crc = SdCrc16(Data, Length);
-    uint8_t Response = 0xFF;
+    uint8_t Response = 0xFF, CrcBytes[2];
     unsigned i;
 
+    CrcBytes[0] = (uint8_t)(Crc >> 8);
+    CrcBytes[1] = (uint8_t)Crc;
+
     SdExchange(0xFF);   /* At least one byte between response and token */
-    SdExchange(SD_TOKEN_START_BLOCK);
-    for (i = 0; i < Length; i++)
-        SdExchange(Data[i]);
-    SdExchange((uint8_t)(Crc >> 8));
-    SdExchange((uint8_t)Crc);
+    SdExchange(Token);
+    if (SdTransfer(Data, NULL, Length) != 0 || SdTransfer(CrcBytes, NULL, 2) != 0)
+        return -1;
 
     /* The data response follows the CRC (xxx0sss1) */
     for (i = 0; i < 8; i++)
@@ -625,7 +919,15 @@ static int SdSendData(const uint8_t *Data, unsigned Length)
         case SD_DATA_ACCEPTED:
             break;
         case SD_DATA_CRC_ERROR:
-            SdError = "write data CRC error";
+            if (SdDmaEnabled && Length >= 16)
+            {
+                SdDmaEnabled = 0;
+                SdError = "write data CRC error by DMA, DMA turned off";
+            }
+            else
+            {
+                SdError = "write data CRC error";
+            }
             return -1;
         case SD_DATA_WRITE_ERROR:
             SdError = "write error";
@@ -645,10 +947,11 @@ static int SdSendData(const uint8_t *Data, unsigned Length)
     return -1;
 }
 
+static int SdCheckWriteStatus(void);
+
 int DcSdWriteBlock(uint32_t Block, const void *Buffer)
 {
     unsigned Attempt;
-    uint8_t Status;
 
     if (!SdReady)
         return -1;
@@ -664,28 +967,179 @@ int DcSdWriteBlock(uint32_t Block, const void *Buffer)
         {
             SdError = "write command failed (CMD24)";
         }
-        else if (SdSendData(Buffer, 512) == 0)
+        else if (SdSendData(SD_TOKEN_START_BLOCK, Buffer, 512) == 0 && SdCheckWriteStatus() == 0)
         {
-            /* The programming status: R2 = R1 and a second status byte */
-            static const char Hex[] = "0123456789abcdef";
-            uint8_t R2;
-
-            Status = SdCommand(SD_CMD13_SEND_STATUS, 0);
-            R2 = SdExchange(0xFF);
-            if ((Status | R2) == 0)
-            {
-                SdDeselect();
-                return 0;
-            }
-            SdStatusText[29] = Hex[Status >> 4];
-            SdStatusText[30] = Hex[Status & 15];
-            SdStatusText[35] = Hex[R2 >> 4];
-            SdStatusText[36] = Hex[R2 & 15];
-            SdError = SdStatusText;
+            SdDeselect();
+            return 0;
         }
+        SdDrain();
         SdDeselect();
     }
     return -1;
+}
+
+/* The end of a CMD18 read: CMD12, a stuff byte, R1, then the busy time */
+static void SdStopTransmission(void)
+{
+    uint8_t Frame[6];
+    unsigned i;
+
+    Frame[0] = 0x40 | SD_CMD12_STOP_TRANSMISSION;
+    Frame[1] = Frame[2] = Frame[3] = Frame[4] = 0;
+    Frame[5] = SdCrc7(Frame, 5);
+    for (i = 0; i < sizeof(Frame); i++)
+        SdExchange(Frame[i]);
+
+    SdExchange(0xFF);
+    for (i = 0; i < 10; i++)
+    {
+        if (!(SdExchange(0xFF) & 0x80))
+            break;
+    }
+    SdWaitReady();
+}
+
+/* Blocks a CMD18 read delivered intact before an error (Count: all of them) */
+static unsigned SdReadMultiple(uint32_t Block, unsigned Count, uint8_t *Buffer)
+{
+    unsigned Done;
+
+    SdSetSelect(1);
+    if (SdCommand(SD_CMD18_READ_MULTIPLE, SdBlockAddressing ? Block : Block * 512) != 0)
+    {
+        SdError = "read command failed (CMD18)";
+        SdDeselect();
+        return 0;
+    }
+
+    for (Done = 0; Done < Count; Done++)
+    {
+        if (SdReceiveData(Buffer + Done * 512, 512) != 0)
+            break;
+    }
+
+    SdStopTransmission();
+    SdDeselect();
+    return Done;
+}
+
+int DcSdReadBlocks(uint32_t Block, unsigned Count, void *Buffer)
+{
+    uint8_t *Data = Buffer;
+    unsigned Done;
+
+    if (!SdReady)
+        return -1;
+    if (Count == 1)
+        return DcSdReadBlock(Block, Buffer);
+
+    /* After an error the rest goes one block at a time, with retries */
+    Done = SdReadMultiple(Block, Count, Data);
+    if (Done != Count)
+        SdRetries++;
+    for (; Done < Count; Done++)
+    {
+        if (DcSdReadBlock(Block + Done, Data + Done * 512) != 0)
+            return -1;
+    }
+    return 0;
+}
+
+/* 0 if the card has stored everything written (CMD13); the card is
+   selected */
+static int SdCheckWriteStatus(void)
+{
+    static const char Hex[] = "0123456789abcdef";
+    uint8_t Status, R2;
+
+    Status = SdCommand(SD_CMD13_SEND_STATUS, 0);
+    R2 = SdExchange(0xFF);
+    if ((Status | R2) == 0)
+        return 0;
+
+    SdStatusText[29] = Hex[Status >> 4];
+    SdStatusText[30] = Hex[Status & 15];
+    SdStatusText[35] = Hex[R2 >> 4];
+    SdStatusText[36] = Hex[R2 & 15];
+    SdError = SdStatusText;
+    return -1;
+}
+
+/* Write Count blocks with CMD25; 0 when the card took and stored them all */
+static int SdWriteMultiple(uint32_t Block, unsigned Count, DC_SD_BLOCK_SOURCE Source,
+                           void *Context)
+{
+    unsigned Done, i;
+    int Result = 0;
+
+    SdSetSelect(1);
+    if (SdCommand(SD_CMD25_WRITE_MULTIPLE, SdBlockAddressing ? Block : Block * 512) != 0)
+    {
+        SdError = "write command failed (CMD25)";
+        SdDeselect();
+        return -1;
+    }
+
+    for (Done = 0; Done < Count; Done++)
+    {
+        if (SdSendData(SD_TOKEN_START_MULTIPLE, Source(Context, Done), 512) != 0)
+        {
+            Result = -1;
+            SdDrain();
+            break;
+        }
+    }
+
+    /* The stop token, a byte, then the card is busy until it is done */
+    SdExchange(SD_TOKEN_STOP_MULTIPLE);
+    SdExchange(0xFF);
+    for (i = 0; i < SD_BUSY_LOOPS; i++)
+    {
+        if (SdExchange(0xFF) == 0xFF)
+            break;
+    }
+    if (i == SD_BUSY_LOOPS && Result == 0)
+    {
+        SdError = "card busy after write";
+        Result = -1;
+    }
+
+    if (SdCheckWriteStatus() != 0)
+        Result = -1;
+    SdDeselect();
+    return Result;
+}
+
+static const uint8_t *SdContiguousSource(void *Context, unsigned Index)
+{
+    return (const uint8_t *)Context + Index * 512;
+}
+
+int DcSdWriteBlocksFrom(uint32_t Block, unsigned Count, DC_SD_BLOCK_SOURCE Source, void *Context)
+{
+    unsigned i;
+
+    if (!SdReady)
+        return -1;
+    if (Count == 1)
+        return DcSdWriteBlock(Block, Source(Context, 0));
+
+    if (SdWriteMultiple(Block, Count, Source, Context) == 0)
+        return 0;
+
+    /* Rewriting blocks is harmless: all of them again, one at a time */
+    SdRetries++;
+    for (i = 0; i < Count; i++)
+    {
+        if (DcSdWriteBlock(Block + i, Source(Context, i)) != 0)
+            return -1;
+    }
+    return 0;
+}
+
+int DcSdWriteBlocks(uint32_t Block, unsigned Count, const void *Buffer)
+{
+    return DcSdWriteBlocksFrom(Block, Count, SdContiguousSource, (void *)Buffer);
 }
 
 unsigned DcSdRetryCount(void)

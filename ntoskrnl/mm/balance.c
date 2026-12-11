@@ -356,12 +356,21 @@ CcRosTrimCache(
     _In_ ULONG Target,
     _Out_ PULONG NrFreed);
 
+#if defined(_M_SH)
+/* mm/ARM3/sh4/census.c */
+VOID NTAPI MiSh4PrintMemoryCensus(VOID);
+extern ULONG MiSh4CensusInterval;
+#endif
+
 VOID
 NTAPI
 MiBalancerThread(PVOID Unused)
 {
     PVOID WaitObjects[2];
     NTSTATUS Status;
+#if defined(_M_SH)
+    ULONG CensusTicks = 0;
+#endif
 
     WaitObjects[0] = &MiBalancerEvent;
     WaitObjects[1] = &MiBalancerTimer;
@@ -377,6 +386,16 @@ MiBalancerThread(PVOID Unused)
                                           FALSE,
                                           NULL,
                                           NULL);
+#if defined(_M_SH)
+        /* What the memory holds, every MiSh4CensusInterval timer ticks (2
+           seconds each) when it is set */
+        if ((Status == STATUS_WAIT_1) && MiSh4CensusInterval &&
+            (++CensusTicks >= MiSh4CensusInterval))
+        {
+            CensusTicks = 0;
+            MiSh4PrintMemoryCensus();
+        }
+#endif
 
         if (Status == STATUS_WAIT_0 || Status == STATUS_WAIT_1)
         {

@@ -420,6 +420,7 @@ elseif(ARCH STREQUAL "sh4")
         ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/thrdini.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/trapc.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/ke/sh4/usercall.c
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/mm/ARM3/sh4/census.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/mm/ARM3/sh4/init.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/mm/i386/page.c
         ${REACTOS_SOURCE_DIR}/ntoskrnl/mm/sh4/procsup.c
