@@ -353,8 +353,15 @@ function(sh4_pe_module NAME)
     endif()
 
     set(_libgcc ${SH4_USER_LIBGCC})
+    set(_version_options)
     if(M_KERNEL)
         set(_libgcc ${SH4_KERNEL_LIBGCC_PE})
+        # NT 5.0 images: the loader write-protects the read-only sections of
+        # a driver (MiWriteProtectSystemImage skips NT 4 ones), which lets
+        # the trimmer take them (mm/ARM3/sh4/trim.c)
+        set(_version_options
+            --major-os-version 5 --minor-os-version 0
+            --major-subsystem-version 5 --minor-subsystem-version 0)
     endif()
 
     set(_ldscript ${SH4_PE_LDSCRIPT})
@@ -370,6 +377,7 @@ function(sh4_pe_module NAME)
             -T ${_ldscript}
             ${_dll_option}
             --subsystem ${M_SUBSYSTEM}
+            ${_version_options}
             --image-base ${M_BASE}
             --section-alignment 0x1000 --file-alignment 0x200
             --entry ${M_ENTRY}

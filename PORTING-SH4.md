@@ -410,6 +410,18 @@ each area borrows from the closest existing design:
   frees transition and paging file PTEs. Only the registry is trimmed: it
   touches its hives at PASSIVE_LEVEL only. In a cmd session the paged pool
   went from 1.6 MB to about 0.5 MB.
+* **Pageable driver code.** Kernel-mode PE images are linked as NT 5.0, so
+  the loader write-protects their read-only sections (it skipped "NT 4
+  drivers"). The trimmer takes the read-only pages of win32k.sys and
+  ftfd.dll (code, constants, exports, relocations), which run at
+  PASSIVE_LEVEL/APC_LEVEL only. The kernel ABI's atomic sequences mask the
+  interrupts (soft-imask), and a fault inside one would let them in again:
+  `MiSh4ScanTrimImage` finds them when the image is first seen and keeps
+  the pages a sequence touches beyond the page it starts on (151 sequences,
+  1 page kept in win32k). A kernel fault that brings a page back
+  invalidates the instruction cache. The dirty bit, set in every kernel PTE,
+  is ignored for these pages: once in the paging file they go straight to
+  the standby list. System PTEs in a cmd session: 2 MB -> 0.8-1 MB.
 * **GUI thread conversion and the kernel stack switch.** The first win32k
   system call converts the thread (`PsConvertToGuiThread`), which moves it
   to a 48 KB stack (`KeSwitchKernelStack` copies the stack and moves r15

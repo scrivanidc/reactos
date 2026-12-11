@@ -2157,6 +2157,14 @@ RetryKernel:
                                  TrapInformation,
                                  NULL);
 
+#if defined(_M_SH)
+        /* A trimmed page of driver code may have come back (sh4/trim.c),
+           in a page frame whose earlier contents the instruction cache
+           can still hold (it is not coherent with memory) */
+        if (NT_SUCCESS(Status))
+            KiSh4InvalidateIcache();
+#endif
+
         /* Release the working set */
         ASSERT(KeAreAllApcsDisabled() == TRUE);
         MiUnlockWorkingSet(CurrentThread, WorkingSet);
