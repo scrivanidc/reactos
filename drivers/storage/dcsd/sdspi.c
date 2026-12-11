@@ -218,6 +218,69 @@ static uint8_t SdScifExchange(uint8_t Value)
     return Received;
 }
 
+/*
+ * Runs of bytes at full speed on the SCIF, as KallistiOS does them: sending
+ * never reads the pin, receiving holds the data line high (0xFF), and every
+ * byte is unrolled. Two port register writes per bit sent, two writes and a
+ * read per bit received.
+ */
+#define SD_SCIF_SEND_BIT(Port, Low, Byte, Bit)                              \
+    do {                                                                    \
+        uint16_t Level_ = (uint16_t)((Low) | (((Byte) >> (Bit)) & 1));      \
+        *(Port) = Level_;                                                   \
+        *(Port) = (uint16_t)(Level_ | SCSPTR2_CTSDT);                       \
+    } while (0)
+
+#define SD_SCIF_RECEIVE_BIT(Port, High, Value)                              \
+    do {                                                                    \
+        *(Port) = (High);                                                   \
+        *(Port) = (uint16_t)((High) | SCSPTR2_CTSDT);                       \
+        (Value) = (uint8_t)(((Value) << 1) | (*(Port) & SCSPTR2_SPB2DT));   \
+    } while (0)
+
+static void SdScifSend(const uint8_t *Data, unsigned Length)
+{
+    volatile uint16_t *Port = (volatile uint16_t *)SCIF_SCSPTR2;
+    uint16_t Low = SdScifPort;
+    uint8_t Byte;
+
+    while (Length--)
+    {
+        Byte = *Data++;
+        SD_SCIF_SEND_BIT(Port, Low, Byte, 7);
+        SD_SCIF_SEND_BIT(Port, Low, Byte, 6);
+        SD_SCIF_SEND_BIT(Port, Low, Byte, 5);
+        SD_SCIF_SEND_BIT(Port, Low, Byte, 4);
+        SD_SCIF_SEND_BIT(Port, Low, Byte, 3);
+        SD_SCIF_SEND_BIT(Port, Low, Byte, 2);
+        SD_SCIF_SEND_BIT(Port, Low, Byte, 1);
+        SD_SCIF_SEND_BIT(Port, Low, Byte, 0);
+    }
+    *Port = Low;
+}
+
+static void SdScifReceive(uint8_t *Data, unsigned Length)
+{
+    volatile uint16_t *Port = (volatile uint16_t *)SCIF_SCSPTR2;
+    uint16_t High = (uint16_t)(SdScifPort | SCSPTR2_SPB2DT);
+    uint8_t Value = 0;
+
+    while (Length--)
+    {
+        SD_SCIF_RECEIVE_BIT(Port, High, Value);
+        SD_SCIF_RECEIVE_BIT(Port, High, Value);
+        SD_SCIF_RECEIVE_BIT(Port, High, Value);
+        SD_SCIF_RECEIVE_BIT(Port, High, Value);
+        SD_SCIF_RECEIVE_BIT(Port, High, Value);
+        SD_SCIF_RECEIVE_BIT(Port, High, Value);
+        SD_SCIF_RECEIVE_BIT(Port, High, Value);
+        SD_SCIF_RECEIVE_BIT(Port, High, Value);
+        if (Data)
+            *Data++ = Value;
+    }
+    *Port = SdScifPort;
+}
+
 static void SdSetSelect(int Selected)
 {
     uint16_t Data;
@@ -538,6 +601,15 @@ static int SdTransfer(const uint8_t *Out, uint8_t *In, unsigned Length)
         if (In)
             In += Chunk;
         Length -= Chunk;
+    }
+
+    if (SdPort == DC_SD_PORT_SCIF && !SdScifSlow && !(Out && In))
+    {
+        if (Out)
+            SdScifSend(Out, Length);
+        else
+            SdScifReceive(In, Length);
+        return 0;
     }
 
     for (i = 0; i < Length; i++)

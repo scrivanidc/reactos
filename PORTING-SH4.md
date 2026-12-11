@@ -325,7 +325,12 @@ each area borrows from the closest existing design:
   protection bits and the console power-cycled before; after an error that
   retries do not cure, `dcsd.c` now starts the card over (CMD0 and the whole
   initialization, as KallistiOS does) and retries once. The boot stub keeps
-  byte-by-byte transfers.
+  byte-by-byte transfers on the SCI. On the SCIF, runs of bytes use
+  unrolled routines (KallistiOS style: sending never reads the pin,
+  receiving holds the data line high): 477 KB/s reading in the stub. The
+  stub's hardware report shows the read speed of the card's port (64 KB, 8
+  sectors per command), the only measure when the card takes the serial
+  port.
 * **Paging file.** smss creates `C:\pagefile.sys` (16 to 32 MB) even in
   MININT boots on SH, with a 16 MB free-space reserve instead of 256 MB.
   Only the legacy memory manager pages out (copy-on-write pages of mapped

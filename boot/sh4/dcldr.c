@@ -105,6 +105,46 @@ static void DcLabel(const char *Label)
     DcConSetColors(COLOR_VALUE, COLOR_BACK);
 }
 
+/*
+ * How fast the card reads on its port with the stub's transfers (no DMA):
+ * 64 KB from sector 0, 8 sectors per command, timed with TMU2 at Pphi/4
+ * (12.5 MHz; the HAL owns TMU0 and TMU1, TMU2 is stopped again after).
+ * On screen, since a card on the SCIF leaves no serial output.
+ */
+static void DcReportSdSpeed(void)
+{
+    static uint8_t Buffer[8 * 512] __attribute__((aligned(4)));
+    volatile uint8_t *Tstr = (volatile uint8_t *)SH4_REG_TMU_TSTR;
+    uint32_t Ticks, Microseconds;
+    unsigned Sector, Failures = 0;
+
+    *Tstr &= (uint8_t)~0x04;
+    *(volatile uint16_t *)SH4_REG_TMU_TCR2 = 0;     /* Pphi/4, no interrupt */
+    *(volatile uint32_t *)SH4_REG_TMU_TCOR2 = 0xFFFFFFFF;
+    *(volatile uint32_t *)SH4_REG_TMU_TCNT2 = 0xFFFFFFFF;
+    *Tstr |= 0x04;
+
+    for (Sector = 0; Sector < 128; Sector += 8)
+    {
+        if (DcSdReadBlocks(Sector, 8, Buffer) != 0)
+            Failures++;
+    }
+
+    Ticks = 0xFFFFFFFF - DcRead32(SH4_REG_TMU_TCNT2);
+    *Tstr &= (uint8_t)~0x04;
+
+    Microseconds = Ticks / 12 - Ticks / 300;        /* Ticks / 12.5 */
+    if (Microseconds == 0)
+        Microseconds = 1;
+
+    DcLabel("SD read speed");
+    DcPrintf("%u KB/s (64 KB in %u ms, 8 sectors per command",
+             (unsigned)((64u * 1000000u) / Microseconds), Microseconds / 1000);
+    if (Failures)
+        DcPrintf(", %u failed", Failures);
+    DcPrintf(")\n");
+}
+
 /* The SD card: on the serial port (SCIF) if a card answers there, else on
    the SCI (the order DOSBox DC uses). Report it and, if it holds an MBR
    partition table, make it the boot disk. A card on the SCIF takes the
@@ -156,6 +196,8 @@ static void DcReportSdCard(void)
         DcLabel("SD partition");
         DcPrintf("%u: type %02x, start %u, %u MB\n", i + 1, Entry[4], Start, Count / 2048);
     }
+
+    DcReportSdSpeed();
 
     if (Mbr[510] == 0x55 && Mbr[511] == 0xAA)
         DcLdrSetBootDisk(Mbr);
