@@ -967,7 +967,14 @@ BOOLEAN
 MI_IS_MAPPED_PTE(PMMPTE PointerPte)
 {
     /// \todo Make this reasonable code, this is UGLY!
+#if defined(_M_SH)
+    /* Valid (8), Prototype (10), Transition (11), page file or frame
+       (31:12). Bits 4:0 hold the protection of a demand-zero PTE, which
+       is not mapped (on x86 they are Valid and the page file number). */
+    return ((PointerPte->u.Long & 0xFFFFFD00) != 0);
+#else
     return ((PointerPte->u.Long & 0xFFFFFC01) != 0);
+#endif
 }
 
 #endif

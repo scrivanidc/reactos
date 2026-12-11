@@ -2412,6 +2412,21 @@ MiProtectVirtualMemory(IN PEPROCESS Process,
                 ASSERT(PteContents.u.Soft.Prototype == 0);
                 //ASSERT(PteContents.u.Soft.Transition == 0);
 
+#if defined(_M_SH)
+                /* A trimmed page keeps the protection in its PFN too, as a
+                   valid one does: the next trim (mm/ARM3/sh4/trim.c) takes
+                   it from there */
+                if (PteContents.u.Soft.Transition &&
+                    !(NewAccessProtection & PAGE_NOACCESS) &&
+                    !(NewAccessProtection & PAGE_GUARD))
+                {
+                    KIRQL OldIrql = MiAcquirePfnLock();
+                    Pfn1 = MiGetPfnEntry(PteContents.u.Trans.PageFrameNumber);
+                    Pfn1->OriginalPte.u.Soft.Protection = ProtectionMask;
+                    MiReleasePfnLock(OldIrql);
+                }
+#endif
+
                 /* The PTE is already demand-zero, just update the protection mask */
                 PteContents.u.Soft.Protection = ProtectionMask;
                 MI_WRITE_INVALID_PTE(PointerPte, PteContents);
@@ -2688,6 +2703,19 @@ MiDecommitPages(IN PVOID StartingAddress,
                     }
                     ValidPteList[PteCount++] = PointerPte;
                 }
+#if defined(_M_SH)
+                else if (PteContents.u.Soft.Transition)
+                {
+                    //
+                    // A trimmed page (mm/ARM3/sh4/trim.c): free it and make
+                    // the page decommitted
+                    //
+                    KIRQL OldIrql = MiAcquirePfnLock();
+                    MiDeletePte(PointerPte, StartingAddress, Process, NULL);
+                    MiReleasePfnLock(OldIrql);
+                    MI_WRITE_INVALID_PTE(PointerPte, MmDecommittedPte);
+                }
+#endif
                 else
                 {
                     //

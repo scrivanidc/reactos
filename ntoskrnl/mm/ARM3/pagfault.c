@@ -1051,11 +1051,17 @@ MiResolveTransitionFault(IN BOOLEAN StoreInstruction,
     }
 
     /* Windows checks there's some free pages and this isn't an in-page error */
+#if !defined(_M_SH)
     ASSERT(MmAvailablePages > 0);
+#endif
     ASSERT(Pfn1->u4.InPageError == 0);
 
+#if !defined(_M_SH)
     /* ReactOS checks for this */
     ASSERT(MmAvailablePages > 32);
+#endif
+    /* SH-4: the working set trimmer (mm/ARM3/sh4/trim.c) brings pages here
+       when memory is short, and taking one back needs no free page */
 
     /* Was this a transition page in the valid list, or free/zero list? */
     if (Pfn1->u3.e1.PageLocation == ActiveAndValid)

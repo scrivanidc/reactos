@@ -337,6 +337,20 @@ each area borrows from the closest existing design:
   files and image sections); ARM3 private memory, pagefile-backed sections
   and pools never leave RAM in ReactOS, so the paging file helps the GUI
   little. Paging out ARM3 memory is a separate, large project.
+* **ARM3 working set trimming (paging stage 1).** ARM3 fills no working
+  set lists, so `mm/ARM3/sh4/trim.c` walks the user page tables of each
+  process from the balancer thread (every 2 s), with the Accessed bit (set
+  by the TLB-miss handler) as the age of a page. When memory runs low,
+  plain private pages left untouched since the last pass become transition
+  PTEs and go to the modified list; a fault takes them back
+  (`MiResolveTransitionFault`), freeing the address frees them. Until the
+  modified page writer exists this gives no memory back: in a test (trim on
+  every pass) about 4 MB of the 5.5 MB of private memory of a cmd session
+  went cold on the modified list. ARM3 fixes it needed: `MiDecommitPages`
+  frees transition pages, the transition fault no longer asserts on low
+  memory, a protection change of a transition page reaches its PFN, and
+  `MI_IS_MAPPED_PTE` uses the SH-4 software PTE layout (a demand-zero PTE
+  with an odd protection was taken for a mapped one).
 * **Drivers loaded from disk.** `sh4_pe_module(... KERNEL ...)` links
   kernel-mode PE images against import libraries generated from
   `ntoskrnl.spec` and `hal.spec` (`sh4` added to the entries the kernel

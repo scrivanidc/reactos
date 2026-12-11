@@ -360,6 +360,9 @@ CcRosTrimCache(
 /* mm/ARM3/sh4/census.c */
 VOID NTAPI MiSh4PrintMemoryCensus(VOID);
 extern ULONG MiSh4CensusInterval;
+
+/* mm/ARM3/sh4/trim.c */
+VOID NTAPI MiSh4TrimWorkingSets(_In_ ULONG MinimumAvailablePages);
 #endif
 
 VOID
@@ -395,6 +398,10 @@ MiBalancerThread(PVOID Unused)
             CensusTicks = 0;
             MiSh4PrintMemoryCensus();
         }
+
+        /* Age and trim the private pages of the processes */
+        if (Status == STATUS_WAIT_1)
+            MiSh4TrimWorkingSets(MiMinimumAvailablePages);
 #endif
 
         if (Status == STATUS_WAIT_0 || Status == STATUS_WAIT_1)
