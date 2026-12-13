@@ -119,13 +119,18 @@ function(sh4_pe_assemble OBJECT SOURCE)
 endfunction()
 
 #
-# sh4_sources_from(<variable> <CMakeLists.txt> [EXCLUDE <files...>])
-# The C files of every "list(APPEND SOURCE ...)" of a ReactOS CMakeLists.txt,
+# sh4_sources_from(<variable> <CMakeLists.txt> [CXX] [LIST <name>] [EXCLUDE <files...>])
+# The C files (and C++ files with CXX) of every "list(APPEND SOURCE ...)"
+# (or LIST) of a ReactOS CMakeLists.txt,
 # as full paths (relative to its directory), minus the excluded ones (the
 # architecture-specific files of other architectures).
 #
 function(sh4_sources_from VARIABLE CMAKEFILE)
-    cmake_parse_arguments(S "" "LIST;BASEDIR" "EXCLUDE" ${ARGN})
+    cmake_parse_arguments(S "CXX" "LIST;BASEDIR" "EXCLUDE" ${ARGN})
+    set(_pattern "\\.c$")
+    if(S_CXX)
+        set(_pattern "\\.(c|cpp)$")
+    endif()
     if(NOT S_LIST)
         set(S_LIST SOURCE)
     endif()
@@ -143,7 +148,7 @@ function(sh4_sources_from VARIABLE CMAKEFILE)
         string(REGEX REPLACE "\\)$" "" _list "${_list}")
         string(REGEX REPLACE "[ \t\r\n]+" ";" _list "${_list}")
         foreach(_file ${_list})
-            if(_file MATCHES "\\.c$" AND NOT _file MATCHES "^\\$")
+            if(_file MATCHES "${_pattern}" AND NOT _file MATCHES "^\\$")
                 list(FIND S_EXCLUDE ${_file} _excluded)
                 if(_excluded EQUAL -1)
                     if(IS_ABSOLUTE ${_file})
@@ -411,6 +416,17 @@ function(sh4_pe_module NAME)
         set(_ldscript ${M_LDSCRIPT})
     endif()
 
+    # GCC writes the pure virtual entries of the vtables as weak references,
+    # which do not pull an archive member: ask for __cxa_pure_virtual
+    set(_undefined)
+    if("sh4_um_cpprt" IN_LIST M_LIBRARIES)
+        list(APPEND _undefined --undefined=___cxa_pure_virtual)
+    endif()
+    # The entry point may come from the archive (sh4_um_crtinit)
+    if(M_ENTRY AND NOT M_ENTRY STREQUAL "0")
+        list(APPEND _undefined --undefined=${M_ENTRY})
+    endif()
+
     set(_pe ${_bin}/${M_FILE})
     set(_stripped ${_bin}/stripped/${M_FILE})
     add_custom_command(
@@ -424,6 +440,7 @@ function(sh4_pe_module NAME)
             --section-alignment 0x1000 --file-alignment 0x200
             --entry ${M_ENTRY}
             --dynamicbase
+            ${_undefined}
             -Map ${_bin}/${NAME}.map
             -o ${_pe}
             ${_first_inputs}

@@ -292,7 +292,10 @@ ClientThreadSetupHelper(BOOL IsCallback)
         /* Allocate an index for user32 thread local data */
         User32TlsIndex = TlsAlloc();
         if (User32TlsIndex == TLS_OUT_OF_INDEXES)
+        {
+            ERR("TlsAlloc failed\n");
             return FALSE;
+        }
 
         // HAAAAAAAAAACK!!!!!!
         // ASSERT(gpsi);
@@ -311,7 +314,12 @@ ClientThreadSetupHelper(BOOL IsCallback)
                 LoadAppInitDlls();
                 return TRUE;
             }
+            ERR("MenuInit failed\n");
             MessageCleanup();
+        }
+        else
+        {
+            ERR("MessageInit failed\n");
         }
 
         TlsFree(User32TlsIndex);
@@ -410,7 +418,11 @@ Init(PUSERCONNECT UserCon /*PUSERSRV_API_CONNECTINFO*/)
             Status = NtUserProcessConnect(NtCurrentProcess(),
                                           UserCon,
                                           sizeof(*UserCon));
-            if (!NT_SUCCESS(Status)) return FALSE;
+            if (!NT_SUCCESS(Status))
+            {
+                ERR("NtUserProcessConnect failed, status 0x%lx\n", Status);
+                return FALSE;
+            }
         }
 
         //
@@ -542,7 +554,10 @@ DllMain(
                 }
 
                 if (!IMM_FN(ImmRegisterClient)(&gSharedInfo, hImm32))
+                {
+                    ERR("ImmRegisterClient failed\n");
                     return FALSE;
+                }
             }
             break;
         }

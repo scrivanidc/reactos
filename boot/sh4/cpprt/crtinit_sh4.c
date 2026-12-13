@@ -14,8 +14,9 @@
  * module's __dso_handle, and run in reverse order when the module
  * terminates.
  *
- * _DllMainCRTStartup is the entry point of a C++ DLL: it runs the
- * constructors before DllMain and the destructors after it.
+ * The entry points that run them are in dllcrt_sh4.c (a DLL) and
+ * wwinmaincrt_sh4.c (a Unicode GUI program), apart from these, so that a
+ * module pulls only its own from the archive.
  */
 
 #include <windef.h>
@@ -93,30 +94,4 @@ Sh4CrtTerminate(VOID)
             HeapFree(GetProcessHeap(), 0, Entry);
         }
     }
-}
-
-BOOL WINAPI DllMain(HINSTANCE Instance, DWORD Reason, LPVOID Reserved);
-
-BOOL
-WINAPI
-_DllMainCRTStartup(
-    HINSTANCE Instance,
-    DWORD Reason,
-    LPVOID Reserved)
-{
-    BOOL Result;
-
-    if (Reason == DLL_PROCESS_ATTACH)
-    {
-        Sh4CrtInitialize();
-        Result = DllMain(Instance, Reason, Reserved);
-        if (!Result)
-            Sh4CrtTerminate();
-        return Result;
-    }
-
-    Result = DllMain(Instance, Reason, Reserved);
-    if (Reason == DLL_PROCESS_DETACH)
-        Sh4CrtTerminate();
-    return Result;
 }

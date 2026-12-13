@@ -27,12 +27,25 @@
 // Keep track of active asserts
 static long _CrtInAssert = -1;
 // State per type
+#ifdef _M_SH
+// SH-4 (Dreamcast) port: errors and asserts go to the debugger output and
+// the program goes on, instead of a modal message box that stops the
+// thread and needs memory the system may not have (a break would end the
+// program: there is no debugger to take it)
+static int _CrtModeOutputFormat[_CRT_ERRCNT] =
+{
+    _CRTDBG_MODE_DEBUG,
+    _CRTDBG_MODE_DEBUG,
+    _CRTDBG_MODE_DEBUG,
+};
+#else
 static int _CrtModeOutputFormat[_CRT_ERRCNT] =
 {
     _CRTDBG_MODE_DEBUG,
     _CRTDBG_MODE_WNDW,
     _CRTDBG_MODE_WNDW,
 };
+#endif
 // Caption per type
 static const wchar_t* _CrtModeMessages[_CRT_ERRCNT] =
 {

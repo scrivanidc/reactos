@@ -11,6 +11,11 @@
 # one more page per image when mapped. This writes the default script with
 # them merged into .rdata.
 #
+# C++ adds .data.<name> and .bss.<name> sections (the local statics of
+# inline functions, each in a COMDAT group) and the ATL$__a/m/z sections of
+# ATL's object map: they are merged into .data and .bss, the ATL ones in
+# the order of their names, as the PE grouped sections would be.
+#
 # With --kbdlayout, the read-only data goes into .data instead, as with
 # dll/keyboard/kbdlayout.lds: win32k reads a keyboard layout's tables, and
 # the key names they point to, from the .data section of the file only.
@@ -28,6 +33,12 @@ ADDED = """
     *(.rodata.*)
     KEEP(*(.eh_frame*))"""
 DATA_ANCHOR = "*(SORT(.data$*))"
+CXX_DATA_ADDED = """
+    *(.data.*)
+    KEEP(*(SORT(ATL$*)))"""
+BSS_ANCHOR = "*(.bss)"
+CXX_BSS_ADDED = """
+    *(.bss.*)"""
 DATA_ADDED = """
     *(.rdata)
     *(SORT(.rdata$*))
@@ -50,6 +61,12 @@ def main():
     if script.count(ANCHOR) != 1 or script.find(ANCHOR) > script.find(".eh_frame"):
         sys.exit("gen-ldscript: unexpected default script layout")
     script = script.replace(ANCHOR, ANCHOR + ADDED, 1)
+
+    # C++ data and bss
+    if script.count(DATA_ANCHOR) != 1 or script.count(BSS_ANCHOR) != 1:
+        sys.exit("gen-ldscript: unexpected .data or .bss section in the default script")
+    script = script.replace(DATA_ANCHOR, DATA_ANCHOR + CXX_DATA_ADDED, 1)
+    script = script.replace(BSS_ANCHOR, BSS_ANCHOR + CXX_BSS_ADDED, 1)
 
     # Keyboard layouts: the .data rule comes first and takes them
     if kbdlayout:

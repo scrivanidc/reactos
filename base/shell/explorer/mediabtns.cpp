@@ -51,6 +51,12 @@ CMultimediaBackend::~CMultimediaBackend()
 void
 CMultimediaBackend::Initialize()
 {
+    if (!m_hWinMM)
+    {
+        WARN("CMultimediaBackend::Initialize: WinMM functions unavailable\n");
+        return;
+    }
+
     if (m_hMixer)
         mixerClose(m_hMixer);
     m_hMixer = NULL;

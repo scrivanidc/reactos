@@ -4,6 +4,9 @@
 
 #include <precomp.h>
 
+#define NDEBUG
+#include <debug.h>
+
 static BOOL gbInitialized = FALSE;
 extern HGDIOBJ stock_objects[];
 BOOL SetStockObjects = FALSE;
@@ -91,7 +94,11 @@ GdiDllInitialize(
             // DisableThreadLibraryCalls(hDll);
 
             /* Initialize the kernel part of GDI first */
-            if (!NtGdiInit()) return FALSE;
+            if (!NtGdiInit())
+            {
+                DPRINT1("NtGdiInit failed\n");
+                return FALSE;
+            }
 
             /* Now initialize ourselves */
             GdiProcessSetup();

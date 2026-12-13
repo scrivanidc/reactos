@@ -1763,6 +1763,19 @@ public:
                     rect.m_lpRect->top, rect.m_lpRect->right - rect.m_lpRect->left, rect.m_lpRect->bottom - rect.m_lpRect->top,
                     hWndParent, MenuOrID.m_hMenu, _AtlBaseModule.GetModuleInstance(), lpCreateParam);
 
+#if defined(_M_SH) && defined(_DEBUG)
+        /* SH-4 port bring-up: what the window that does not match is */
+        if (m_hWnd != hWnd)
+        {
+            CHAR szDebug[160];
+            wsprintfA(szDebug, "ATL Create: atom %04x, hWnd %p, m_hWnd %p, error %lu, class atom %04x, wndproc %p, StartWindowProc %p\n",
+                      atom, hWnd, m_hWnd, ::GetLastError(),
+                      hWnd ? (UINT)::GetClassWord(hWnd, GCW_ATOM) : 0,
+                      hWnd ? (PVOID)::GetWindowLongPtr(hWnd, GWLP_WNDPROC) : NULL,
+                      (PVOID)StartWindowProc);
+            OutputDebugStringA(szDebug);
+        }
+#endif
         ATLASSERT(m_hWnd == hWnd);
 
         return hWnd;

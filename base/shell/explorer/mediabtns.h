@@ -51,7 +51,7 @@ private:
     pwoGetNumDevs waveOutGetNumDevs;
     pwoMessage waveOutMessage;
 
-    HMODULE m_hWinMM;
+    HMODULE m_hWinMM = NULL;
     HMIXER m_hMixer = NULL;
     DWORD m_dwMasterMuteControlID;
     DWORD m_dwMasterVolumeID;

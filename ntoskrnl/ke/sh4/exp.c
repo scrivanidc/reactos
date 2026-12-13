@@ -219,7 +219,9 @@ KiSh4ReportUserFault(
                 Raw[RawCount++] = Value;
             if (Value & 1)
                 continue;
+            /* The programs (0x00400000 and explorer's 0x01000000) and the DLLs */
             if (((Value >= 0x00400000) && (Value < 0x00500000)) ||
+                ((Value >= 0x01000000) && (Value < 0x01100000)) ||
                 ((Value >= 0x10000000) && (Value < 0x7FFE0000)))
             {
                 Values[Found++] = Value;
@@ -668,7 +670,10 @@ KiDispatchException(IN PEXCEPTION_RECORD ExceptionRecord,
         {
             if ((ExceptionRecord->ExceptionCode == STATUS_ACCESS_VIOLATION) ||
                 (ExceptionRecord->ExceptionCode == STATUS_DATATYPE_MISALIGNMENT) ||
-                (ExceptionRecord->ExceptionCode == STATUS_ILLEGAL_INSTRUCTION))
+                (ExceptionRecord->ExceptionCode == STATUS_ILLEGAL_INSTRUCTION) ||
+                ((ExceptionRecord->ExceptionCode == STATUS_BREAKPOINT) &&
+                 (!ExceptionRecord->NumberParameters ||
+                  (ExceptionRecord->ExceptionInformation[0] == BREAKPOINT_BREAK))))
             {
                 KiSh4ReportUserFault(ExceptionRecord, &Context);
             }

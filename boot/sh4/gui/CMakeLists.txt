@@ -24,7 +24,7 @@ sh4_pe_declare_import(user32 user32.dll ${W32SS_DIR}/user/user32/user32.spec)
 # the SID routines imm32 uses and the security descriptor, impersonation
 # and service manager routines rpcrt4 and combase use
 set(ADVAPI32_DIR ${REACTOS_SOURCE_DIR}/dll/win32/advapi32)
-file(STRINGS ${ADVAPI32_DIR}/advapi32.spec _advapi32_lines REGEX "^@ stdcall (-[^ ]+ )*(Reg|SystemFunction036|AllocateAndInitializeSid|FreeSid|CheckTokenMembership|InitializeSecurityDescriptor\\(|InitializeAcl\\(|AddAccessAllowedAce\\(|SetSecurityDescriptor(Dacl|Owner|Group)\\(|MakeSelfRelativeSD\\(|RevertToSelf\\(|ImpersonateNamedPipeClient\\(|OpenSCManagerW\\(|OpenServiceW\\(|StartServiceW\\(|QueryServiceStatusEx\\(|CloseServiceHandle\\()")
+file(STRINGS ${ADVAPI32_DIR}/advapi32.spec _advapi32_lines REGEX "^@ stdcall (-[^ ]+ )*(Reg|SystemFunction036|AllocateAndInitializeSid|FreeSid|CheckTokenMembership|InitializeSecurityDescriptor\\(|InitializeAcl\\(|AddAccessAllowedAce(Ex)?\\(|AddAccessDeniedAce(Ex)?\\(|GetLengthSid\\(|OpenProcessToken\\(|GetTokenInformation\\(|GetCurrentHwProfileA\\(|OpenThreadToken\\(|AdjustTokenPrivileges\\(|LookupPrivilegeValueW\\(|GetUserNameW\\(|ConvertSidToStringSidW\\(|ChangeServiceConfigW\\(|ControlService\\(|CreateProcessWithLogonW\\(|CommandLineFromMsiDescriptor\\(|SetSecurityDescriptor(Dacl|Owner|Group)\\(|MakeSelfRelativeSD\\(|RevertToSelf\\(|ImpersonateNamedPipeClient\\(|OpenSCManagerW\\(|OpenServiceW\\(|StartServiceW\\(|QueryServiceStatusEx\\(|CloseServiceHandle\\(|IsTextUnicode\\()")
 set(ADVAPI32_SH4_SPEC ${CMAKE_CURRENT_BINARY_DIR}/advapi32_sh4.spec)
 set(_advapi32_spec "")
 foreach(_line ${_advapi32_lines})

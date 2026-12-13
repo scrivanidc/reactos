@@ -25,7 +25,47 @@ paging file. The G1 ATA driver will use DMA only.
 
 ## Toolchain
 
-* Compiler: `sh-elf-gcc` (the KallistiOS toolchain, GCC 15).
+The port takes four things from outside this tree; nothing else is needed
+besides the usual host tools (CMake, Ninja, Python 3, mkisofs):
+
+| Tool | Version | Where it comes from | Changed for the port |
+|---|---|---|---|
+| `sh-elf-gcc`, `sh-elf-g++`, `libgcc` (`SH4_GCC_ROOT`, default `/opt/toolchains/dc/sh-elf`) | GCC 15.2.0 | KallistiOS `utils/dc-chain` | no |
+| sh-pe binutils (`SH4_PE_ROOT`, default `~/sh4pe-tools`) | GNU binutils 2.45.1 | `sdk/tools/sh4/build-sh4pe-binutils.sh` | two patches in `sdk/tools/sh4` |
+| `scramble`, `makeip` (`SCRAMBLE`, `MAKEIP`, default `~/bin`) | any | KallistiOS `utils` | no |
+| `cdi4dc` (`CDI4DC`) | any | BootDreams (third-party binary) | no |
+
+* **KallistiOS: only the compiler.** No KallistiOS code is linked or
+  compiled into the port: everything is built with `-nostdlib` against
+  `libgcc` alone, newlib is not used, and the `libsupc++` of the toolchain
+  (built for newlib and KallistiOS threads) is replaced by
+  `boot/sh4/cpprt`. Any KallistiOS tree can therefore share the compiler
+  (another project's KallistiOS fork and its changes do not reach the
+  port). `boot/sh4/startup.S` and `video.c` only follow KallistiOS's cache
+  setting and video timing values, in comments. What the port does depend
+  on is the code generation of GCC 15.2 for `-m4-single` (the calling
+  convention converted by hand in rpcrt4 and oleaut32, see "COM", and the
+  structure layouts): check them again before moving to another GCC.
+  `scramble` and `makeip` only package the CDI (`boot/sh4/mkcdi.sh`,
+  `mkgdi.sh`).
+* **Binutils: patches, not a fork.** The patches are small, so the port
+  keeps them next to the script that applies them, as ReactOS keeps its
+  build environment, rather than a fork of the binutils-gdb repository.
+  `build-sh4pe-binutils.sh [prefix] [work dir]` downloads binutils 2.45.1
+  from ftp.gnu.org, applies `sdk/tools/sh4/binutils-*.patch`, configures
+  `--target=sh-pe --enable-targets=sh-elf`, and installs ld, gas and the
+  binutils (objcopy, windres, windmc...) into the prefix:
+  * `binutils-sh-rva.patch`: gas aborted on `.rva` (image-relative)
+    relocations in `md_apply_fix`; they are applied as 32-bit fields
+    (R_SH_IMAGEBASE), for the PE import and export tables.
+  * `binutils-shl-arch.patch`: windres and windmc could not derive the
+    architecture from the `pe-shl` target name; `bfd/targets.c` retries
+    without the `l` (little endian) suffix.
+
+  The rest of the PE support is the port's own scripts in `boot/sh4/pe`
+  (`gen-edata.py`, `gen-idata.py`, `gen-ldscript.py`, `mk-archive.py`,
+  `sh4pe.cmake`) and `boot/sh4/ntos` for the kernel.
+* Compiler: `sh-elf-gcc` (above).
 * PE linking: binutils built with `--target=sh-pe --enable-targets=sh-elf`.
   Its `ld` links the ELF objects from `sh-elf-gcc` into valid `pei-shl` images
   with base relocations. Input archives are ELF: pass `-b elf32-shl` before
@@ -47,10 +87,7 @@ paging file. The G1 ATA driver will use DMA only.
   * No stack probing: GCC has no `_chkstk` for SH, so a stack frame larger
     than a page skips the guard page. The kernel grows the stack instead
     (see "User stacks").
-* `windres`/`windmc` could not derive the architecture from the `pe-shl`
-  target name; `sdk/tools/sh4/binutils-shl-arch.patch` fixes that and
-  `sdk/tools/sh4/build-sh4pe-binutils.sh` rebuilds the tools reproducibly.
-  `sh-pe-windres` compiles the `.rc` files, with `sh-elf-gcc` (and
+* `sh-pe-windres` compiles the `.rc` files, with `sh-elf-gcc` (and
   `sh4gcc.h`) as its preprocessor.
 * Mandatory flags: `-ml -m4-single -matomic-model=soft-gusa -fshort-wchar`
   plus `-include sdk/include/reactos/sh4/sh4gcc.h`, which supplies what MinGW
@@ -119,6 +156,15 @@ each area borrows from the closest existing design:
   NT on MIPS; `mm/ARM3/procsup.c`). Large (GUI) stacks are committed in full;
   there is no guard page. `KeSwitchKernelStack` copies the stack for GUI
   threads; the system service dispatcher reloads its trap frame afterwards.
+  A large stack is 12 contiguous pages, which a busy system often does not
+  have (the image pages of the old memory manager sit between the free
+  ones). Then `PsConvertToGuiThread` fails with STATUS_NO_MEMORY, and every
+  win32k call of the thread returns that status as its value (explorer's
+  desktop window got the HWND 0xC0000017 and no icons). So: the first
+  request puts two stacks aside, the large stacks of ended threads are kept
+  (up to three), and when no run is free a system worker thread pages out
+  the section pages of a run (`MmPageOutPhysicalAddress`, which must run in
+  the system process) and takes it (`MiSh4EvictForStack`).
 * **IRQL.** `SR.IMASK` is the hardware IRQL: IRQL 3-15 map 1:1 to IMASK, and
   PASSIVE/APC/DISPATCH run with IMASK 0 and pending software interrupts kept in
   the PCR. Values follow ARM: CLOCK 13, IPI 14, PROFILE/HIGH 15. `SR.BL` is
@@ -608,6 +654,34 @@ each area borrows from the closest existing design:
   2-byte alignment is shared, bytes only at the edges), which are also
   much faster. Anything else that writes video memory must use 16- or
   32-bit stores.
+* **Shell and Desktop** (`boot/sh4/shell`). kernelbase_ros, shcore,
+  shlwapi, shell32, shdocvw, browseui and explorer are built from upstream,
+  plus small userenv (profile directories from the ProfileList key,
+  environment blocks), setupapi (the two docking calls explorer makes) and
+  psapi. The Unicode GUI entry point is `wWinMainCRTStartup`
+  (`cpprt/wwinmaincrt_sh4.c`). dcwin32 starts the shell: it sets the
+  profile variables (USERPROFILE, APPDATA...) of the Default profile, runs
+  itself as `dcwin32.exe register`, which calls `DllRegisterServer` of
+  shell32, shdocvw and browseui (the hives are volatile, so every boot,
+  about 24 s), then starts explorer. Points found on the way:
+  * GCC writes the pure virtual entries of vtables as weak references to
+    `__cxa_pure_virtual`, which do not pull the archive member;
+    `sh4_pe_module` passes `--undefined` when the C++ runtime is linked.
+  * Bitfields: GCC packs `UINT a:1` in one byte when the next member is
+    byte aligned (shlobj.h packs FOLDERSETTINGS to 1), where MSVC takes a
+    4-byte unit. `DEFFOLDERSETTINGS` (`shlobj_undoc.h`) adds a `UINT : 0`
+    for SH-4; check any other bitfield structure that MSVC code casts.
+  * The CRT debug report (`_ASSERTE`, ATL asserts) goes to the debug port
+    and returns (`dbgrpt.cpp`): a message box needs memory the system may
+    not have, and a break kills the program, as there is no debugger.
+  * winmm is not built: explorer's multimedia keys check the module
+    handle (`mediabtns.cpp`).
+  * Not built, delay-loaded: comdlg32, powrprof, devmgr, winspool, winmm,
+    mpr, fmifs, netapi32, secur32, mlang, urlmon, windowscodecs. shdocvw's
+    registration of the Wine classes needs atl100 and fails
+    (E_NOINTERFACE); the shell works without them.
+  * Open: cmd.exe started from dcwin32 under memory pressure sometimes
+    fails or hangs at start; not investigated yet.
 
 ## Source layout
 
@@ -633,6 +707,7 @@ boot/sh4/dreamcast.inf                      registry settings of the Dreamcast b
 boot/sh4/drivers/                           drivers loaded from the card (null, dcvideo, dcmaple)
 boot/sh4/win32k/, gui/                      win32k.sys, ftfd.dll, framebuf.dll; gdi32, user32, advapi32 (registry), winsrv, kbdus
 boot/sh4/desktop/, cpprt/, com/             explorer's DLLs (comctl32...), C++ runtime, COM (rpcrt4, combase, coml2, ole32, oleaut32)
+boot/sh4/shell/                             shell DLLs (shlwapi, shell32, shdocvw, browseui, userenv...) and explorer.exe
 dll/win32/kernel32/client/sh4/              fiber stubs
 dll/ntdll/dispatch/sh4/                     ntdll user-mode dispatchers and system call stubs
 ntoskrnl/config/sh4/                        CentralProcessor registry keys

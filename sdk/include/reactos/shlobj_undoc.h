@@ -203,6 +203,9 @@ struct DEFFOLDERSETTINGS
 #endif
     UINT Statusbar : 1; // "StatusBarOther" is the new location for this
     UINT Toolbar : 1; // Not used when Explorer uses ReBar
+#if defined(__GNUC__) && defined(_M_SH)
+    UINT : 0; // FOLDERSETTINGS is byte-packed: without the MS bitfield layout the bits would take one byte
+#endif
     FOLDERSETTINGS FolderSettings;
     SHELLVIEWID vid;
     UINT Version;

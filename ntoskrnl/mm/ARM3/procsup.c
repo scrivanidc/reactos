@@ -245,7 +245,20 @@ MmDeleteTeb(IN PEPROCESS Process,
  * kernel stack with SR.BL set, where a TLB miss would reset the CPU (the
  * KSEG0 idea of NT on MIPS). Large (GUI) stacks are committed in full, so
  * they never grow. There is no guard page.
+ *
+ * A large stack is 12 contiguous pages, which a busy system often does not
+ * have: the standby pages of the images sit between the free ones, and the
+ * conversion of a thread to a GUI thread then fails with STATUS_NO_MEMORY
+ * (every win32k call of the thread returns that status). So the large
+ * stacks of the threads that end are kept for the next ones, and the first
+ * request, early in the boot, puts a reserve aside.
  */
+#define MI_SH4_GUI_STACK_RESERVE  2
+#define MI_SH4_GUI_STACK_CACHE    3
+
+static SLIST_HEADER MiSh4DeadGuiStackSListHead;
+static BOOLEAN MiSh4GuiStackReserved;
+
 FORCEINLINE
 PFN_COUNT
 MiSh4KernelStackPages(
@@ -275,6 +288,13 @@ MmDeleteKernelStack(IN PVOID StackBase,
             return;
         }
     }
+    /* And some large ones */
+    else if (ExQueryDepthSList(&MiSh4DeadGuiStackSListHead) < MI_SH4_GUI_STACK_CACHE)
+    {
+        SListEntry = ((PSLIST_ENTRY)StackBase) - 1;
+        InterlockedPushEntrySList(&MiSh4DeadGuiStackSListHead, SListEntry);
+        return;
+    }
 
     ASSERT(MI_IS_PHYSICAL_ADDRESS(StackBase));
     StackPages = MiSh4KernelStackPages(GuiStack);
@@ -291,6 +311,126 @@ MmDeleteKernelStack(IN PVOID StackBase,
         MiDecrementShareCount(Pfn1, PageFrameIndex + i);
     }
     MiReleasePfnLock(OldIrql);
+}
+
+/*
+ * When no run of free pages is long enough for a large stack: a run where
+ * every page is free, a reusable standby page, or a page of the old memory
+ * manager (the image and data sections, about half of the memory), whose
+ * pages the balancer pages out the same way. Those are paged out, then the
+ * run is taken. A few runs are tried; 0 when none could be made free.
+ */
+#define MI_SH4_STACK_EVICT_TRIES  4
+
+static
+PFN_NUMBER
+MiSh4EvictForStack(
+    _In_ PFN_COUNT StackPages)
+{
+    PFN_NUMBER Page, LastPage, Start, Evict;
+    PFN_COUNT Length, Tries = 0;
+    ULONG Run;
+    PMMPFN Pfn1;
+    KIRQL OldIrql;
+
+    for (Run = 0; Run < MmPhysicalMemoryBlock->NumberOfRuns; Run++)
+    {
+        Page = MmPhysicalMemoryBlock->Run[Run].BasePage;
+        LastPage = Page + MmPhysicalMemoryBlock->Run[Run].PageCount;
+        Length = 0;
+
+        while (Page < LastPage)
+        {
+            /* Whether this page can be part of the run */
+            OldIrql = MiAcquirePfnLock();
+            Pfn1 = MI_PFN_ELEMENT(Page);
+            if (!MiIsPfnInUse(Pfn1) ||
+                (MI_IS_ROS_PFN(Pfn1) && MmGetRmapListHeadPage(Page)))
+            {
+                Length++;
+            }
+            else
+            {
+                Length = 0;
+            }
+            MiReleasePfnLock(OldIrql);
+            Page++;
+
+            if (Length < StackPages)
+                continue;
+
+            /* A candidate: page out its section pages */
+            Start = Page - StackPages;
+            for (Evict = Start; Evict < Page; Evict++)
+            {
+                BOOLEAN Mapped;
+
+                OldIrql = MiAcquirePfnLock();
+                Pfn1 = MI_PFN_ELEMENT(Evict);
+                Mapped = MiIsPfnInUse(Pfn1) && MI_IS_ROS_PFN(Pfn1) &&
+                         (MmGetRmapListHeadPage(Evict) != NULL);
+                MiReleasePfnLock(OldIrql);
+                if (Mapped)
+                    MmPageOutPhysicalAddress(Evict);
+            }
+
+            Evict = MiFindContiguousPages(Start, Page - 1, 0, StackPages, MmCached);
+            if (Evict)
+                return Evict;
+
+            /* Something kept a page: try further on */
+            Length = 0;
+            if (++Tries == MI_SH4_STACK_EVICT_TRIES)
+                return 0;
+        }
+    }
+    return 0;
+}
+
+/*
+ * The paging out has to run in the system process (it attaches to the
+ * process of each page), while the stack is asked for by the thread that
+ * becomes a GUI thread: a system worker thread does it, and the thread
+ * waits.
+ */
+typedef struct _MI_SH4_EVICT_WORK
+{
+    WORK_QUEUE_ITEM WorkItem;
+    KEVENT Done;
+    PFN_COUNT StackPages;
+    PFN_NUMBER PageFrameIndex;
+} MI_SH4_EVICT_WORK, *PMI_SH4_EVICT_WORK;
+
+static
+VOID
+NTAPI
+MiSh4EvictForStackWorker(
+    _In_ PVOID Context)
+{
+    PMI_SH4_EVICT_WORK Work = Context;
+
+    Work->PageFrameIndex = MiSh4EvictForStack(Work->StackPages);
+    KeSetEvent(&Work->Done, IO_NO_INCREMENT, FALSE);
+}
+
+static
+PFN_NUMBER
+MiSh4EvictForStackInSystem(
+    _In_ PFN_COUNT StackPages)
+{
+    MI_SH4_EVICT_WORK Work;
+
+    if (PsGetCurrentProcess() == PsInitialSystemProcess)
+        return MiSh4EvictForStack(StackPages);
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    Work.StackPages = StackPages;
+    Work.PageFrameIndex = 0;
+    KeInitializeEvent(&Work.Done, NotificationEvent, FALSE);
+    ExInitializeWorkItem(&Work.WorkItem, MiSh4EvictForStackWorker, &Work);
+    ExQueueWorkItem(&Work.WorkItem, CriticalWorkQueue);
+    KeWaitForSingleObject(&Work.Done, Executive, KernelMode, FALSE, NULL);
+    return Work.PageFrameIndex;
 }
 
 PVOID
@@ -313,12 +453,48 @@ MmCreateKernelStack(IN BOOLEAN GuiStack,
     }
 
     StackPages = MiSh4KernelStackPages(GuiStack);
+    if (GuiStack)
+    {
+        /* A large stack of a thread that ended, or of the reserve */
+        SListEntry = InterlockedPopEntrySList(&MiSh4DeadGuiStackSListHead);
+        if (SListEntry != NULL)
+            return (SListEntry + 1);
+
+        /* The first request: put the reserve aside while memory is in one
+           piece */
+        if (!MiSh4GuiStackReserved)
+        {
+            ULONG Count;
+
+            MiSh4GuiStackReserved = TRUE;
+            for (Count = 0; Count < MI_SH4_GUI_STACK_RESERVE; Count++)
+            {
+                PageFrameIndex = MiFindContiguousPages(0,
+                                                       MmHighestPhysicalPage,
+                                                       0,
+                                                       StackPages,
+                                                       MmCached);
+                if (!PageFrameIndex)
+                    break;
+                SListEntry = (PSLIST_ENTRY)SH4_P1((PageFrameIndex + StackPages) << PAGE_SHIFT) - 1;
+                InterlockedPushEntrySList(&MiSh4DeadGuiStackSListHead, SListEntry);
+            }
+        }
+    }
+
     PageFrameIndex = MiFindContiguousPages(0,
                                            MmHighestPhysicalPage,
                                            0,
                                            StackPages,
                                            MmCached);
-    if (!PageFrameIndex) return NULL;
+    if (!PageFrameIndex && GuiStack)
+    {
+        PageFrameIndex = MiSh4EvictForStackInSystem(StackPages);
+        DPRINT1("GUI kernel stack: no %lu free contiguous pages, %s by paging out\n",
+                StackPages, PageFrameIndex ? "made" : "NOT made");
+    }
+    if (!PageFrameIndex)
+        return NULL;
 
     /* Return the top of the stack */
     return (PVOID)SH4_P1((PageFrameIndex + StackPages) << PAGE_SHIFT);

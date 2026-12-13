@@ -158,9 +158,11 @@ __cxa_guard_abort(
 
 /*
  * The vtable entries of pure and deleted virtual functions. GCC writes
- * them with the bare assembler names, without the "_" the C names get on
- * SH, so these are defined by those names; the pure one goes on to
- * __cxa_pure_virtual of sdk/lib/cpprt.
+ * them as weak references to the C names (___cxa_pure_virtual in the
+ * object), which do not pull an archive member: sh4_pe_module asks the
+ * linker for __cxa_pure_virtual (sdk/lib/cpprt) when it links this
+ * runtime. The linker messages show the names without the "_" of the C
+ * names; these bare-name aliases are kept for code that uses them.
  */
 extern "C" void __cxa_pure_virtual(void);
 extern "C" void Sh4CxxPureVirtual(void) __asm__("__cxa_pure_virtual");

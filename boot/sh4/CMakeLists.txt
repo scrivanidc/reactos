@@ -161,10 +161,14 @@ add_subdirectory(cpprt)
 add_subdirectory(desktop)
 # COM: rpcrt4, combase, coml2, ole32, oleaut32
 add_subdirectory(com)
+# Shell: kernelbase_ros, shcore, shlwapi
+add_subdirectory(shell)
 set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     advapi32 gdi32 user32 winsrv framebuf kbdus ntdll_vista kernel32_vista
     msvcrt cmd msimg32 version usp10 imm32 uxtheme comctl32 dcatl
-    advapi32_vista rpcrt4 combase coml2 ole32 oleaut32 dccom)
+    advapi32_vista rpcrt4 combase coml2 ole32 oleaut32 dccom
+    kernelbase_ros shcore shlwapi dcshell userenv setupapi psapi shell32 shdocvw
+    browseui explorer)
 set(DC_SDCARD_DRIVERS null dcvideo dcmaple)
 
 # Fonts (win32k loads what \SystemRoot\Fonts holds): the user interface

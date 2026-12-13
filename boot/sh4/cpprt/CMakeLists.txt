@@ -6,8 +6,10 @@
 #
 # sh4_um_cpprt stands in for sdk/lib/cpprt and the toolchain's libsupc++
 # (cpprt_sh4.cpp), sh4_um_crtinit for the CRT startup code that runs the
-# global constructors and destructors of a module (crtinit_sh4.c). A C++
-# DLL links both, with ENTRY __DllMainCRTStartup, and imports msvcrt.
+# global constructors and destructors of a module (crtinit_sh4.c) and the
+# entry points that run them (dllcrt_sh4.c, wwinmaincrt_sh4.c). A C++
+# DLL links both, with ENTRY __DllMainCRTStartup, and imports msvcrt; a
+# Unicode GUI program the same, with ENTRY _wWinMainCRTStartup.
 #
 
 set(CPPRT_INCLUDES
@@ -21,6 +23,6 @@ target_include_directories(sh4_um_cpprt PRIVATE ${CPPRT_INCLUDES})
 set_target_properties(sh4_um_cpprt PROPERTIES SH4_USER_MODE TRUE)
 add_dependencies(sh4_um_cpprt psdk xdk)
 
-add_library(sh4_um_crtinit OBJECT crtinit_sh4.c)
+add_library(sh4_um_crtinit OBJECT crtinit_sh4.c dllcrt_sh4.c wwinmaincrt_sh4.c)
 set_target_properties(sh4_um_crtinit PROPERTIES SH4_USER_MODE TRUE)
 add_dependencies(sh4_um_crtinit psdk xdk)

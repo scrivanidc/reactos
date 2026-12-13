@@ -15,6 +15,96 @@
 
 /* PRIVATE FUNCTIONS *********************************************************/
 
+#if DBG && defined(_M_SH)
+/* Whether an address lies in a loaded kernel-mode image */
+static
+BOOLEAN
+PspSh4IsKernelCode(
+    _In_ ULONG_PTR Address)
+{
+    PLIST_ENTRY Entry;
+    PLDR_DATA_TABLE_ENTRY Module;
+
+    for (Entry = PsLoadedModuleList.Flink; Entry != &PsLoadedModuleList; Entry = Entry->Flink)
+    {
+        Module = CONTAINING_RECORD(Entry, LDR_DATA_TABLE_ENTRY, InLoadOrderLinks);
+        if (Address - (ULONG_PTR)Module->DllBase < Module->SizeOfImage)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+/* P1 (0x80000000-0x9FFFFFFF, where the kernel stacks are) maps memory
+   directly, without page tables: MmIsAddressValid does not know it */
+static
+BOOLEAN
+PspSh4IsReadable(
+    _In_ PVOID Address)
+{
+    if ((ULONG_PTR)Address - 0x80000000UL < 0x20000000UL)
+        return TRUE;
+    return MmIsAddressValid(Address);
+}
+
+/*
+ * SH-4 has no frame pointer chain to walk: print what a waiting thread
+ * waits for, where its system call came from (the user trap frame: R0 is
+ * the service number, SPC the return into the ntdll stub, PR the return
+ * into its caller), and the words of its kernel stack that point into
+ * kernel images, from the switch frame up (return address candidates,
+ * for addr.sh).
+ */
+static
+VOID
+PspSh4DumpThreadStack(
+    _In_ PETHREAD Thread)
+{
+    PKTHREAD Tcb = &Thread->Tcb;
+    PKWAIT_BLOCK WaitBlock;
+    PKTRAP_FRAME TrapFrame = Tcb->TrapFrame;
+    PULONG Stack = (PULONG)Tcb->KernelStack;
+    PULONG StackEnd = (PULONG)Tcb->InitialStack;
+    ULONG Count = 0, Objects = 0;
+
+    DbgPrint("  wait reason %u, mode %u", Tcb->WaitReason, Tcb->WaitMode);
+    if ((Tcb->State == Waiting) && Tcb->WaitBlockList)
+    {
+        WaitBlock = Tcb->WaitBlockList;
+        do
+        {
+            DbgPrint(", object %p type %u", WaitBlock->Object,
+                     ((PDISPATCHER_HEADER)WaitBlock->Object)->Type);
+            WaitBlock = WaitBlock->NextWaitBlock;
+        } while (WaitBlock && (WaitBlock != Tcb->WaitBlockList) && (++Objects < 4));
+    }
+    DbgPrint("\n");
+
+    if (Tcb->Teb && TrapFrame && PspSh4IsReadable(TrapFrame))
+    {
+        DbgPrint("  user: service %lx, pc %08lx, pr %08lx, sp %08lx\n",
+                 TrapFrame->R0, TrapFrame->Spc, TrapFrame->PR, TrapFrame->R15);
+    }
+
+    DbgPrint("  kernel:");
+    while ((Stack < StackEnd) && (Count < 24))
+    {
+        /* One page at a time: the stack may not be resident */
+        if (!PspSh4IsReadable(Stack))
+        {
+            DbgPrint(" (%p not resident)", Stack);
+            break;
+        }
+        if (((*Stack & 1) == 0) && PspSh4IsKernelCode(*Stack))
+        {
+            DbgPrint(" %08lx", *Stack);
+            Count++;
+        }
+        Stack++;
+    }
+    DbgPrint("\n");
+}
+#endif
+
 #if DBG
 VOID
 NTAPI
@@ -93,6 +183,8 @@ PspDumpThreads(BOOLEAN IncludeSystem)
 
                     /* Print a new line if there's nothing */
                     if((i % 8) != 0) DbgPrint("\n");
+#elif defined(_M_SH)
+                    PspSh4DumpThreadStack(Thread);
 #else
                     DbgPrint("FIXME: Backtrace skipped on non-x86\n");
 #endif

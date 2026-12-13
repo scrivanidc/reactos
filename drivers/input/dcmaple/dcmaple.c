@@ -24,6 +24,10 @@
  * - controller: the analog stick moves the pointer, A and B are the left
  *   and right buttons, the triggers turn the wheel, the D-pad sends the
  *   arrow keys, Start Enter, X Escape and Y Tab.
+ *
+ * Ctrl+Alt+F12 on the keyboard prints the threads of the user processes to
+ * the debug port, with what each one waits for and its stack (ps/debug.c),
+ * to find where a hung program stands. The keys still reach win32k.
  */
 
 #include <ntddk.h>
@@ -133,6 +137,19 @@ static DCM_PORT DcmPorts[DCM_PORTS];
 static KTIMER DcmTimer;
 static KDPC DcmDpc;
 static volatile ULONG *DcmDma;  /* P2 alias of the DMA page */
+static WORK_QUEUE_ITEM DcmDumpItem;
+static LONG DcmDumpQueued;
+
+/* The kernel debugger's internal command that dumps the threads */
+#define DCM_KD_ROS_COMMAND      ' soR'
+#define DCM_KD_DUMP_USER_THREADS 0x22
+#define DCM_HID_F12             0x45
+#define DCM_MODIFIERS_CTRL      0x11
+#define DCM_MODIFIERS_ALT       0x44
+
+NTSTATUS NTAPI KdSystemDebugControl(ULONG Command, PVOID InputBuffer, ULONG InputBufferLength,
+    PVOID OutputBuffer, ULONG OutputBufferLength, PULONG ReturnLength,
+    KPROCESSOR_MODE PreviousMode);
 static ULONG DcmDmaPhysical;
 static BOOLEAN DcmTransferActive;
 
@@ -362,6 +379,20 @@ DcmButtonFlags(
 
 /* DEVICES *******************************************************************/
 
+/* Ctrl+Alt+F12: dump the threads, at passive level (system worker thread) */
+static
+VOID
+NTAPI
+DcmDumpThreads(
+    _In_ PVOID Context)
+{
+    DbgPrint("dcmaple: Ctrl+Alt+F12, threads of the user processes:\n");
+    KdSystemDebugControl(DCM_KD_ROS_COMMAND, (PVOID)DCM_KD_DUMP_USER_THREADS, 0,
+                         NULL, 0, NULL, KernelMode);
+    DbgPrint("dcmaple: end of the thread dump\n");
+    InterlockedExchange(&DcmDumpQueued, 0);
+}
+
 static
 VOID
 DcmKeyboardReport(
@@ -405,6 +436,13 @@ DcmKeyboardReport(
             ;
         if ((j == 6) && DcmHidToScanCode[Keys[i]])
             DcmRepeatingKey(DcmHidToScanCode[Keys[i]], TRUE);
+        if ((j == 6) && (Keys[i] == DCM_HID_F12) &&
+            (Modifiers & DCM_MODIFIERS_CTRL) && (Modifiers & DCM_MODIFIERS_ALT) &&
+            !InterlockedExchange(&DcmDumpQueued, 1))
+        {
+            ExInitializeWorkItem(&DcmDumpItem, DcmDumpThreads, NULL);
+            ExQueueWorkItem(&DcmDumpItem, DelayedWorkQueue);
+        }
     }
 
     Port->Modifiers = Modifiers;

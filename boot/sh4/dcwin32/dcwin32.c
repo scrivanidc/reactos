@@ -805,7 +805,7 @@ DcTestCommonControls(
 
     List = CreateWindowExW(WS_EX_CLIENTEDGE, WC_LISTVIEWW, NULL,
                            WS_CHILD | WS_VISIBLE | LVS_REPORT,
-                           16, Top + 30, Client.right - 32, Bottom - Top - 36,
+                           16, Top + 30, Client.right / 2 - 24, Bottom - Top - 36,
                            Window, (HMENU)4, Instance, NULL);
     if (List)
     {
@@ -911,6 +911,48 @@ DcTestCom(
     DcPrint("dcwin32: dccom done, %lu KB free\r\n", DcFreeKb());
 }
 
+/*
+ * The shell (dcshell.dll: shlwapi, shcore, kernelbase_ros): DcShellTest
+ * shows its results in a list box beside the list view of the common
+ * controls, the summary first
+ */
+static
+VOID
+DcTestShell(
+    _In_ HWND Window)
+{
+    PDC_ATL_TEST DcShellTest;
+    HMODULE Shell;
+    HWND List;
+    RECT Client, ListRect;
+
+    DcPrint("dcwin32: %lu KB free before dcshell (shlwapi)\r\n", DcFreeKb());
+    Shell = LoadLibraryW(L"dcshell.dll");
+    if (!Shell)
+    {
+        DcPrint("dcwin32: cannot load dcshell.dll, error %lu\r\n", GetLastError());
+        return;
+    }
+    DcPrint("dcwin32: dcshell.dll and the shell DLLs loaded, %lu KB free\r\n", DcFreeKb());
+    DcShellTest = (PDC_ATL_TEST)GetProcAddress(Shell, "DcShellTest");
+    if (!DcShellTest)
+    {
+        DcPrint("dcwin32: dcshell.dll has no DcShellTest\r\n");
+        return;
+    }
+
+    /* Beside the list view of DcTestCommonControls (control 4) */
+    GetClientRect(Window, &Client);
+    ListRect.top = Client.bottom * 3 / 6 + 36;
+    ListRect.bottom = Client.bottom - 36;
+    List = GetDlgItem(Window, 4);
+    if (List && GetWindowRect(List, &ListRect))
+        MapWindowPoints(NULL, Window, (LPPOINT)&ListRect, 2);
+    if (!DcShellTest(Window, Client.right / 2 + 8, ListRect.top, Client.right - 16, ListRect.bottom))
+        DcPrint("dcwin32: DcShellTest reported failures\r\n");
+    DcPrint("dcwin32: dcshell done, %lu KB free\r\n", DcFreeKb());
+}
+
 /* Start the command processor in a console of its own (consrv), in the
    root of the system drive (dccon.exe, the console test program, is still
    on the card) */
@@ -942,6 +984,164 @@ DcStartConsole(VOID)
     CloseHandle(ProcessInfo.hProcess);
 }
 
+/*
+ * The shell. dcwin32 stands in for winlogon and userinit: there is no
+ * logon and no profile service, so the user is LocalSystem with the
+ * Default profile, as on the LiveCD (the ProfileList values of
+ * livecd.inf; userenv_sh4.c answers from the same values).
+ */
+static
+VOID
+DcSetProfileEnvironment(VOID)
+{
+    static const struct
+    {
+        PCWSTR Name;
+        PCWSTR Value;
+    } Variables[] =
+    {
+        { L"USERPROFILE",     L"%SystemDrive%\\Users\\Default" },
+        { L"ALLUSERSPROFILE", L"%SystemDrive%\\ProgramData" },
+        { L"ProgramData",     L"%SystemDrive%\\ProgramData" },
+        { L"PUBLIC",          L"%SystemDrive%\\Users\\Public" },
+        { L"APPDATA",         L"%SystemDrive%\\Users\\Default\\AppData\\Roaming" },
+        { L"LOCALAPPDATA",    L"%SystemDrive%\\Users\\Default\\AppData\\Local" },
+        { L"HOMEDRIVE",       L"%SystemDrive%" },
+        { L"HOMEPATH",        L"\\Users\\Default" },
+        { L"USERNAME",        L"SYSTEM" },
+        { L"USERDOMAIN",      L"NT AUTHORITY" },
+    };
+    WCHAR Drive[MAX_PATH];
+    WCHAR Value[MAX_PATH];
+    ULONG Index;
+
+    /* The drive of the system directory (smss sets no SystemDrive) */
+    if (!GetEnvironmentVariableW(L"SystemDrive", Drive, ARRAYSIZE(Drive)))
+    {
+        if (GetWindowsDirectoryW(Drive, ARRAYSIZE(Drive)) < 2)
+            lstrcpyW(Drive, L"C:\\");
+        Drive[2] = L'\0';
+        SetEnvironmentVariableW(L"SystemDrive", Drive);
+    }
+
+    for (Index = 0; Index < ARRAYSIZE(Variables); Index++)
+    {
+        if (ExpandEnvironmentStringsW(Variables[Index].Value, Value, ARRAYSIZE(Value)))
+            SetEnvironmentVariableW(Variables[Index].Name, Value);
+    }
+    if (GetEnvironmentVariableW(L"USERPROFILE", Value, ARRAYSIZE(Value)))
+        DcPrint("dcwin32: profile %S\r\n", Value);
+}
+
+typedef HRESULT (WINAPI *PDC_CO_INITIALIZE)(LPVOID);
+typedef HRESULT (WINAPI *PDC_DLL_REGISTER_SERVER)(VOID);
+
+/*
+ * The "register" child: the COM classes of the shell DLLs, which the
+ * LiveCD registers on its first boot (syssetup, RegisterDlls). The hives
+ * are volatile here (MININT), so this runs on every boot; in a process of
+ * its own, which gives back what loading the DLLs takes.
+ */
+static
+VOID
+DcRegisterServers(VOID)
+{
+    static const PCWSTR Dlls[] = { L"shell32.dll", L"shdocvw.dll", L"browseui.dll" };
+    PDC_CO_INITIALIZE CoInitializeProc = NULL;
+    PDC_DLL_REGISTER_SERVER Register;
+    HMODULE Ole32, Module;
+    DWORD Start;
+    HRESULT Result;
+    ULONG Index;
+
+    Ole32 = LoadLibraryW(L"ole32.dll");
+    if (Ole32)
+        CoInitializeProc = (PDC_CO_INITIALIZE)GetProcAddress(Ole32, "CoInitialize");
+    if (CoInitializeProc)
+        CoInitializeProc(NULL);
+
+    for (Index = 0; Index < ARRAYSIZE(Dlls); Index++)
+    {
+        Start = GetTickCount();
+        Module = LoadLibraryW(Dlls[Index]);
+        if (!Module)
+        {
+            DcPrint("dcwin32: cannot load %S, error %lu\r\n", Dlls[Index], GetLastError());
+            continue;
+        }
+        Register = (PDC_DLL_REGISTER_SERVER)GetProcAddress(Module, "DllRegisterServer");
+        Result = Register ? Register() : E_NOTIMPL;
+        DcPrint("dcwin32: %S DllRegisterServer 0x%08lx, %lu ms, %lu KB free\r\n",
+                Dlls[Index], (ULONG)Result, GetTickCount() - Start, DcFreeKb());
+    }
+}
+
+/* Start a program on the interactive desktop; wait for it when Wait is
+   not 0 (milliseconds), and return its exit code then */
+static
+BOOL
+DcRun(
+    _In_ PCWSTR CommandLine,
+    _In_ DWORD Wait,
+    _Out_opt_ PDWORD ExitCode)
+{
+    WCHAR Line[MAX_PATH + 32];
+    WCHAR Desktop[] = L"WinSta0\\Default";
+    STARTUPINFOW StartupInfo;
+    PROCESS_INFORMATION ProcessInfo;
+    BOOL Result = TRUE;
+
+    lstrcpynW(Line, CommandLine, ARRAYSIZE(Line));
+    ZeroMemory(&StartupInfo, sizeof(StartupInfo));
+    StartupInfo.cb = sizeof(StartupInfo);
+    StartupInfo.lpDesktop = Desktop;
+    if (!CreateProcessW(NULL, Line, NULL, NULL, FALSE, 0, NULL, NULL,
+                        &StartupInfo, &ProcessInfo))
+    {
+        DcPrint("dcwin32: cannot start \"%S\", error %lu\r\n", CommandLine, GetLastError());
+        return FALSE;
+    }
+    DcPrint("dcwin32: started \"%S\", process %lu\r\n", CommandLine, ProcessInfo.dwProcessId);
+    if (Wait)
+    {
+        if (WaitForSingleObject(ProcessInfo.hProcess, Wait) != WAIT_OBJECT_0)
+        {
+            DcPrint("dcwin32: \"%S\" still running after %lu ms\r\n", CommandLine, Wait);
+            Result = FALSE;
+        }
+        else if (ExitCode)
+        {
+            GetExitCodeProcess(ProcessInfo.hProcess, ExitCode);
+        }
+    }
+    CloseHandle(ProcessInfo.hThread);
+    CloseHandle(ProcessInfo.hProcess);
+    return Result;
+}
+
+static
+BOOL
+DcStartShell(VOID)
+{
+    WCHAR Line[MAX_PATH + 16];
+    DWORD Start;
+
+    DcSetProfileEnvironment();
+
+    /* Not GetModuleFileName: smss starts dcwin32 with an NT path (\??\C:\...),
+       which CreateProcess does not take */
+    Start = GetTickCount();
+    if (GetSystemDirectoryW(Line, MAX_PATH))
+    {
+        lstrcatW(Line, L"\\dcwin32.exe register");
+        DcRun(Line, 300000, NULL);
+    }
+    DcPrint("dcwin32: shell registration took %lu ms, %lu KB free\r\n",
+            GetTickCount() - Start, DcFreeKb());
+
+    return DcRun(L"C:\\ReactOS\\System32\\explorer.exe", 0, NULL);
+}
+
 DWORD
 WINAPI
 DcWin32Startup(VOID)
@@ -960,6 +1160,14 @@ DcWin32Startup(VOID)
         ExitProcess(42);
     }
 
+    /* The child that DcStartShell starts */
+    if (strstr(CommandLine, " register"))
+    {
+        DcPrint("dcwin32: registering the shell, process %lu\r\n", GetCurrentProcessId());
+        DcRegisterServers();
+        ExitProcess(0);
+    }
+
     DcPrint("\r\ndcwin32: Win32 (kernel32) on the Dreamcast (SH-4), process %lu\r\n",
             GetCurrentProcessId());
     DcCensus("at dcwin32 start");
@@ -975,10 +1183,19 @@ DcWin32Startup(VOID)
     Window = DcTestWindow();
     if (Window)
     {
-        DcTestCommonControls(Window);
-        DcTestAtl(Window);
-        DcTestCom(Window);
-        DcStartConsole();
+        /* The DLL tests passed on the console (comctl32 to shlwapi); the
+           shell needs the memory they take */
+        (void)DcTestCommonControls;
+        (void)DcTestAtl;
+        (void)DcTestCom;
+        (void)DcTestShell;
+        /* The console no longer starts with the tests: cmd.exe fails or
+           hangs during its startup, depending on free memory (open) */
+        (void)DcStartConsole;
+
+        /* The desktop and the taskbar; this window goes to the taskbar */
+        if (DcStartShell())
+            ShowWindow(Window, SW_MINIMIZE);
     }
     DcPrint("dcwin32: tests done\r\n");
 
