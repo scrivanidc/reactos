@@ -36,6 +36,18 @@
    objects; ELF has no COMDAT selection, weak definitions behave the same */
 #define selectany weak
 
+/* COM interfaces keep the alignment of their vtable pointer. shlobj.h
+   declares shobjidl.h's interfaces under pack(1), which in GCC makes them
+   classes of alignment 1: as base classes of an object they landed at odd
+   offsets (IInputObject 41 bytes into CInternetToolbar), and the
+   interface pointers given out were odd. x86 runs that, SH-4 faults on
+   the first call through them. DECLSPEC_NOVTABLE is in every interface
+   declaration (MIDL_INTERFACE, DECLARE_INTERFACE*) and only there; data
+   structures keep the packing of their headers. */
+#ifdef __cplusplus
+#define DECLSPEC_NOVTABLE __attribute__((aligned(4)))
+#endif
+
 /* __int8 ... __int64 come from _mingw.h (with 8-byte aligned __int64) */
 
 #endif /* !__ASSEMBLER__ */
