@@ -246,15 +246,17 @@ MmDeleteTeb(IN PEPROCESS Process,
  * KSEG0 idea of NT on MIPS). Large (GUI) stacks are committed in full, so
  * they never grow. There is no guard page.
  *
- * A large stack is 12 contiguous pages, which a busy system often does not
- * have: the standby pages of the images sit between the free ones, and the
- * conversion of a thread to a GUI thread then fails with STATUS_NO_MEMORY
- * (every win32k call of the thread returns that status). So the large
- * stacks of the threads that end are kept for the next ones, and the first
- * request, early in the boot, puts a reserve aside.
+ * A large stack (4 pages; the user-mode callbacks that need more run on
+ * further ones, ke/sh4/usercall.c) still needs contiguous pages, which a
+ * busy system may not have: the image pages sit between the free ones, and
+ * the conversion of a thread to a GUI thread then fails with
+ * STATUS_NO_MEMORY (every win32k call of the thread returns that status).
+ * So the large stacks that are freed are kept for the next requests (the
+ * callbacks take and free them all the time), and the first request,
+ * early in the boot, puts a reserve aside.
  */
-#define MI_SH4_GUI_STACK_RESERVE  2
-#define MI_SH4_GUI_STACK_CACHE    3
+#define MI_SH4_GUI_STACK_RESERVE  4
+#define MI_SH4_GUI_STACK_CACHE    8
 
 static SLIST_HEADER MiSh4DeadGuiStackSListHead;
 static BOOLEAN MiSh4GuiStackReserved;
@@ -314,7 +316,7 @@ MmDeleteKernelStack(IN PVOID StackBase,
 }
 
 /*
- * When no run of free pages is long enough for a large stack: a run where
+ * When no run of free pages is long enough for a stack: a run where
  * every page is free, a reusable standby page, or a page of the old memory
  * manager (the image and data sections, about half of the memory), whose
  * pages the balancer pages out the same way. Those are paged out, then the
@@ -487,11 +489,14 @@ MmCreateKernelStack(IN BOOLEAN GuiStack,
                                            0,
                                            StackPages,
                                            MmCached);
-    if (!PageFrameIndex && GuiStack)
+    /* Small stacks too: a new thread fails the same way (the console
+       window thread of csrss, for one). At passive level only: the paging
+       out waits for a system worker thread. */
+    if (!PageFrameIndex && (KeGetCurrentIrql() == PASSIVE_LEVEL))
     {
         PageFrameIndex = MiSh4EvictForStackInSystem(StackPages);
-        DPRINT1("GUI kernel stack: no %lu free contiguous pages, %s by paging out\n",
-                StackPages, PageFrameIndex ? "made" : "NOT made");
+        DPRINT1("%s kernel stack: no %lu free contiguous pages, %s by paging out\n",
+                GuiStack ? "GUI" : "Thread", StackPages, PageFrameIndex ? "made" : "NOT made");
     }
     if (!PageFrameIndex)
         return NULL;

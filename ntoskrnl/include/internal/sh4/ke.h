@@ -205,6 +205,13 @@ KiSh4UserStackPointer(
     return KiSh4InGusaSequence(TrapFrame) ? TrapFrame->R1 : TrapFrame->R15;
 }
 
+/* Frees the stacks of the user-mode callbacks an ended thread was in
+   (ke/sh4/usercall.c), before its own stack is deleted */
+VOID
+NTAPI
+KiSh4FreeCallbackStacks(
+    _Inout_ PKTHREAD Thread);
+
 /*
  * No cycle counter is readable on the SH7091: derive the cycle count of the
  * 200 MHz CPU from the interrupt time (100 ns units, 20 cycles each)

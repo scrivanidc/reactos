@@ -185,6 +185,10 @@ PspReapRoutine(IN PVOID Context)
             Thread = CONTAINING_RECORD(NextEntry, ETHREAD, ReaperLink);
 
             /* Delete this entry's kernel stack */
+#ifdef _M_SH
+            /* SH-4: and the stacks of callbacks it ended in */
+            KiSh4FreeCallbackStacks(&Thread->Tcb);
+#endif
             MmDeleteKernelStack((PVOID)Thread->Tcb.StackBase,
                                 Thread->Tcb.LargeStack);
             Thread->Tcb.InitialStack = NULL;
@@ -412,6 +416,9 @@ PspDeleteThread(IN PVOID ObjectBody)
     if (Thread->Tcb.InitialStack)
     {
         /* Release it */
+#ifdef _M_SH
+        KiSh4FreeCallbackStacks(&Thread->Tcb);
+#endif
         MmDeleteKernelStack((PVOID)Thread->Tcb.StackBase,
                             Thread->Tcb.LargeStack);
     }

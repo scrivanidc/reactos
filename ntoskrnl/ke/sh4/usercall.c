@@ -12,6 +12,15 @@
  * KSH4_CALLOUT_FRAME in ki_sh4.h. The callback enters ntdll's
  * KiUserCallbackDispatcher with R4 = routine index, R5 = argument (copied
  * to the user stack), R6 = argument length, R15 = below the argument.
+ *
+ * Kernel stacks are physically contiguous (procsup.c), so they cannot grow
+ * where x86 grows them, before a callback. When less than
+ * KERNEL_LARGE_STACK_COMMIT is left, the callback runs on a new stack
+ * (one more GUI stack, 4 pages, which memory has far more often than the
+ * 12 pages a 48 KB stack took): the callout frame stays on the caller's
+ * stack, the thread's stack fields describe the new one until
+ * NtCallbackReturn, and KeUserModeCallback frees it afterwards. A thread
+ * that ends inside callbacks leaves them to KiSh4FreeCallbackStacks.
  */
 
 #include <ntoskrnl.h>
@@ -19,6 +28,9 @@
 
 #define NDEBUG
 #include <debug.h>
+
+/* Size of a large (GUI) stack, also of the stacks callbacks switch to */
+extern ULONG MmLargeStackSize;
 
 /* FUNCTIONS *****************************************************************/
 
@@ -122,8 +134,11 @@ KeRaiseUserException(IN NTSTATUS ExceptionCode)
     return (NTSTATUS)OldPc;
 }
 
-/* Room a callback needs on the kernel stack: its own system calls run there */
-#define KI_SH4_CALLBACK_STACK_RESERVE   (8 * 1024)
+/* Room a callback needs on the kernel stack, for its own system calls:
+   below that it gets a new stack. Without one (no memory), the callback
+   still runs on what is left down to the minimum. */
+#define KI_SH4_CALLBACK_STACK_RESERVE   KERNEL_LARGE_STACK_COMMIT
+#define KI_SH4_CALLBACK_STACK_MINIMUM   (8 * 1024)
 
 NTSTATUS
 NTAPI
@@ -136,7 +151,8 @@ KeUserModeCallback(IN ULONG RoutineIndex,
     PKTHREAD Thread = KeGetCurrentThread();
     PKTRAP_FRAME TrapFrame = Thread->TrapFrame;
     KSH4_CALLBACK_INFO Info;
-    ULONG_PTR UserStack;
+    ULONG_PTR UserStack, StackLeft;
+    PVOID NewStack = NULL;
     ULONG GdiBatchCount;
     NTSTATUS Status;
 
@@ -147,11 +163,18 @@ KeUserModeCallback(IN ULONG RoutineIndex,
     *Result = NULL;
     *ResultLength = 0;
 
-    /* The callback's system calls use what is left of this stack */
-    if (((ULONG_PTR)&Info - (ULONG_PTR)Thread->StackLimit) < KI_SH4_CALLBACK_STACK_RESERVE)
+    /* The callback's system calls use what is left of this stack, or a
+       new one */
+    StackLeft = (ULONG_PTR)&Info - (ULONG_PTR)Thread->StackLimit;
+    if (StackLeft < KI_SH4_CALLBACK_STACK_RESERVE)
     {
-        DPRINT1("KeUserModeCallback: kernel stack exhausted\n");
-        return STATUS_STACK_OVERFLOW;
+        ASSERT(Thread->LargeStack);
+        NewStack = MmCreateKernelStack(TRUE, 0);
+        if (!NewStack && (StackLeft < KI_SH4_CALLBACK_STACK_MINIMUM))
+        {
+            DPRINT1("KeUserModeCallback: kernel stack exhausted, no new stack\n");
+            return STATUS_NO_MEMORY;
+        }
     }
 
     /* Copy the argument to the user stack, below the interrupted code */
@@ -173,7 +196,12 @@ KeUserModeCallback(IN ULONG RoutineIndex,
     Info.UserStack = UserStack;
     Info.Result = Result;
     Info.ResultLength = ResultLength;
+    Info.NewStack = NewStack;
     Status = KiSh4CallUserMode(&Info);
+
+    /* Back on this stack (NtCallbackReturn restored the thread's fields) */
+    if (NewStack)
+        MmDeleteKernelStack(NewStack, TRUE);
 
     /* GDI calls made by the callback may still sit in the TEB batch (text
        drawn for the kernel through USER32_CALLBACK_LPK, for one): run them
@@ -235,9 +263,21 @@ KiSh4EnterCallback(
         Thread->NpxState = 0;
     }
 
-    /* The user-mode FPU save area moves with the initial stack */
+    /* The user-mode FPU save area moves with the initial stack: below the
+       frame, or to the top of the new stack */
     KiSh4FlushFpuState(Thread);
-    Thread->InitialStack = (PVOID)((ULONG_PTR)Frame & ~(ULONG_PTR)7);
+    if (Info->NewStack)
+    {
+        Frame->StackBase = (ULONG_PTR)Thread->StackBase;
+        Thread->StackBase = Info->NewStack;
+        Thread->StackLimit = (ULONG_PTR)Info->NewStack - MmLargeStackSize;
+        Thread->InitialStack = Info->NewStack;
+    }
+    else
+    {
+        Frame->StackBase = 0;
+        Thread->InitialStack = (PVOID)((ULONG_PTR)Frame & ~(ULONG_PTR)7);
+    }
     RtlCopyMemory(KeGetFpuState(Thread), OldFpuState, sizeof(KSH4_FPU_STATE));
 
     /* The callback's user context: the interrupted one, entering the
@@ -297,6 +337,12 @@ NtCallbackReturn(
     KiSh4FlushFpuState(Thread);
     CallbackFpuState = KeGetFpuState(Thread);
     Thread->InitialStack = (PVOID)Frame->InitialStack;
+    if (Frame->StackBase)
+    {
+        /* Back to the caller's stack; KeUserModeCallback frees this one */
+        Thread->StackBase = (PVOID)Frame->StackBase;
+        Thread->StackLimit = Frame->StackBase - MmLargeStackSize;
+    }
     RtlCopyMemory(KeGetFpuState(Thread), CallbackFpuState, sizeof(KSH4_FPU_STATE));
     if (KeGetCurrentPrcb()->FpuThread != Thread)
         Frame->TrapFrame->Ssr |= SH4_SR_FD;
@@ -317,6 +363,32 @@ NtCallbackReturn(
 
     _enable();
     KiSh4CallbackResume(Frame, CallbackStatus);
+}
+
+/*
+ * A thread that ended inside callbacks: free the stacks they ran on,
+ * innermost first, and leave the thread's own stack in its fields for
+ * MmDeleteKernelStack. Each callout frame lies on the stack before the one
+ * it switched to, so it is read before that stack is freed.
+ */
+VOID
+NTAPI
+KiSh4FreeCallbackStacks(
+    _Inout_ PKTHREAD Thread)
+{
+    PKSH4_CALLOUT_FRAME Frame;
+    PVOID Stack;
+
+    for (Frame = Thread->CallbackStack; Frame; Frame = Frame->CallbackStack)
+    {
+        if (!Frame->StackBase)
+            continue;
+        Stack = Thread->StackBase;
+        Thread->StackBase = (PVOID)Frame->StackBase;
+        Thread->StackLimit = Frame->StackBase - MmLargeStackSize;
+        MmDeleteKernelStack(Stack, TRUE);
+    }
+    Thread->CallbackStack = NULL;
 }
 
 /* EOF */

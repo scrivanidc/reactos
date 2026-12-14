@@ -67,7 +67,8 @@ typedef struct _KSH4_CALLOUT_FRAME
     KPROCESSOR_MODE PreviousMode;
     BOOLEAN KernelFpuActive;
     USHORT Reserved0;
-    ULONG Reserved1;
+    ULONG_PTR StackBase;            /* The caller's stack, when the callback
+                                       runs on a new one; else 0 */
     KSH4_FPU_STATE KernelFpu;       /* FPU registers of the kernel caller */
 } KSH4_CALLOUT_FRAME, *PKSH4_CALLOUT_FRAME;
 
@@ -87,6 +88,7 @@ typedef struct _KSH4_CALLBACK_INFO
     ULONG_PTR UserStack;
     PVOID *Result;
     PULONG ResultLength;
+    PVOID NewStack;                 /* Stack base to run the callback on */
 } KSH4_CALLBACK_INFO, *PKSH4_CALLBACK_INFO;
 
 NTSTATUS NTAPI KiSh4CallUserMode(_In_ PKSH4_CALLBACK_INFO Info);

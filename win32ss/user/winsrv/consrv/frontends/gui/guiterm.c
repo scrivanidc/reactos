@@ -432,7 +432,7 @@ GuiInit(IN PCONSOLE_INIT_INFO ConsoleInitInfo,
         /* Close the startup event and bail out */
         NtClose(GuiInitInfo->GuiThreadStartupEvent);
 
-        DPRINT1("CONSRV: Failed to create graphics console thread.\n");
+        DPRINT1("CONSRV: Failed to create graphics console thread, Status 0x%08lx\n", Status);
         Success = FALSE;
         goto Quit;
     }
