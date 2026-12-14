@@ -254,6 +254,13 @@ static DWORD WINAPI dialog_thread(LPVOID lpParameter)
                               params->hwndParent,
                               dialog_proc,
                              (LPARAM)params);
+    if (!hwnd)
+    {
+        /* No WM_INITDIALOG: release StartProgressDialog, which waits for it */
+        ERR("Cannot create the progress dialog, error %lu\n", GetLastError());
+        SetEvent(params->hEvent);
+        return 0;
+    }
 
     while (GetMessageW(&msg, NULL, 0, 0) > 0)
     {

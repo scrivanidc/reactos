@@ -549,6 +549,7 @@ DcCreateDesktop(VOID)
     HWINSTA WindowStation;
     HDESK Desktop;
     HKL Layout;
+    HDC Dc;
 
     DcPrint("dcwin32: %lu KB free before the window station\r\n", DcFreeKb());
     DcCensus("before the window station");
@@ -579,6 +580,19 @@ DcCreateDesktop(VOID)
     Layout = LoadKeyboardLayoutW(L"00000409", KLF_ACTIVATE);
     DcPrint("dcwin32: keyboard layout %p%s\r\n", Layout,
             Layout ? "" : " NOT LOADED");
+
+    /* win32k starts the display (driver, system cursors) for the first
+       process that takes a DC or creates a window, and stops it when no
+       such process is left. winlogon does that on a PC, before the shell:
+       classes registered earlier get no cursor (SYSTEMCUR(ARROW) == NULL),
+       which left the busy cursor over explorer's desktop; and the display
+       went down whenever explorer exited. */
+    Dc = GetDC(NULL);
+    if (Dc)
+        ReleaseDC(NULL, Dc);
+    else
+        DcPrint("dcwin32: no display DC, error %lu\r\n", GetLastError());
+    DcPrint("dcwin32: display started, %lu KB free\r\n", DcFreeKb());
     return TRUE;
 }
 

@@ -50,6 +50,7 @@ struct ShellPropSheetDialog
         CLSID ClsidDefault;
         const CLSID *pClsidDefault;
         IStream *pObjStream;
+        IDataObject *pLocalDO;
         HANDLE hEvent;
     };
 
@@ -82,13 +83,21 @@ struct ShellPropSheetDialog
 
         HRESULT hr = S_OK;
         if (pDO)
+        {
             hr = CoMarshalInterThreadInterfaceInStream(IID_IDataObject, pDO, &pData->pObjStream);
+            // Without marshaling (no COM transport, as on the SH-4 port),
+            // hand the thread a copy of the data object made here
+            if (FAILED(hr) && SUCCEEDED(SHELL_CloneDataObject(pDO, &pData->pLocalDO)))
+                hr = S_OK;
+        }
 
         const UINT flags = CTF_COINIT | CTF_PROCESS_REF | CTF_INSIST;
         if (SUCCEEDED(hr) && !SHCreateThread(ShowPropertiesThread, pData, flags, NULL))
         {
             if (pData->pObjStream)
                 pData->pObjStream->Release();
+            if (pData->pLocalDO)
+                pData->pLocalDO->Release();
             hr = E_FAIL;
         }
 
@@ -116,6 +125,8 @@ struct ShellPropSheetDialog
         CComPtr<IDataObject> pDO, pLocalDO;
         if (pData->pObjStream)
             CoGetInterfaceAndReleaseStream(pData->pObjStream, IID_PPV_ARG(IDataObject, &pDO));
+        else if (pData->pLocalDO)
+            pDO.Attach(pData->pLocalDO);
         if (pDO && SUCCEEDED(SHELL_CloneDataObject(pDO, &pLocalDO)))
             pDO = pLocalDO;
         if (pData->hEvent)

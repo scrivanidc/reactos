@@ -86,8 +86,8 @@ class CRecyclerDropTarget :
             if (SUCCEEDED(hr))
             {
                 _DoDeleteDataObject(pDataObject, data->fMask);
+                pDataObject->Release();
             }
-            pDataObject->Release();
             CoUninitialize();
             HeapFree(GetProcessHeap(), 0, data);
             return 0;
@@ -96,9 +96,21 @@ class CRecyclerDropTarget :
         static void _DoDeleteAsync(IDataObject *pda, DWORD fMask)
         {
             DeleteThreadData *data = static_cast<DeleteThreadData*>(HeapAlloc(GetProcessHeap(), 0, sizeof(DeleteThreadData)));
-            data->fMask = fMask;
-            CoMarshalInterThreadInterfaceInStream(IID_IDataObject, pda, &data->s);
-            SHCreateThread(_DoDeleteThreadProc, data, NULL, NULL);
+            if (data)
+            {
+                data->fMask = fMask;
+                if (SUCCEEDED(CoMarshalInterThreadInterfaceInStream(IID_IDataObject, pda, &data->s)))
+                {
+                    if (SHCreateThread(_DoDeleteThreadProc, data, NULL, NULL))
+                        return;
+                    CoReleaseMarshalData(data->s);
+                    data->s->Release();
+                }
+                HeapFree(GetProcessHeap(), 0, data);
+            }
+            /* The data object cannot go to another thread (no marshaling
+               without a COM transport, as on the SH-4 port): delete here */
+            _DoDeleteDataObject(pda, fMask);
         }
 
     public:

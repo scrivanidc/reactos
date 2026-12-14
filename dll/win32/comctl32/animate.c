@@ -704,6 +704,15 @@ static BOOL ANIMATE_OpenW(ANIMATE_INFO *infoPtr, HINSTANCE hInstance, LPWSTR lps
 	return (infoPtr->hMMio != 0);
     }
 
+#ifdef _M_SH
+    /* No msvfw32, no winmm (mmio): no clip can be opened */
+    if (!fnIC.hModule)
+    {
+        WARN("msvfw32.dll is not available\n");
+        return FALSE;
+    }
+#endif
+
     if (!hInstance)
         hInstance = (HINSTANCE)GetWindowLongPtrW(infoPtr->hwndSelf, GWLP_HINSTANCE);
 
@@ -800,12 +809,23 @@ static BOOL ANIMATE_Create(HWND hWnd, const CREATESTRUCTW *lpcs)
     if (!fnIC.hModule)
     {
 	fnIC.hModule = LoadLibraryW(msvfw32W);
+#ifdef _M_SH
+	/* SH-4 port: msvfw32 (and winmm) are not built. The control is still
+	   created, as dialogs that hold one (the shell's file operation
+	   progress) fail as a whole otherwise; opening a clip fails. */
+	if (fnIC.hModule)
+	{
+#else
 	if (!fnIC.hModule) return FALSE;
+#endif
 
 	fnIC.fnICOpen        = (void*)GetProcAddress(fnIC.hModule, "ICOpen");
 	fnIC.fnICClose       = (void*)GetProcAddress(fnIC.hModule, "ICClose");
 	fnIC.fnICSendMessage = (void*)GetProcAddress(fnIC.hModule, "ICSendMessage");
 	fnIC.fnICDecompress  = (void*)GetProcAddress(fnIC.hModule, "ICDecompress");
+#ifdef _M_SH
+	}
+#endif
     }
 
     /* allocate memory for info structure */

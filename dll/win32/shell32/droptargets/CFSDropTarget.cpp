@@ -521,18 +521,26 @@ HRESULT WINAPI CFSDropTarget::Drop(IDataObject *pDataObject,
         if (SUCCEEDED(pAsyncOperation->GetAsyncMode(&fIsOpAsync)) && fIsOpAsync)
         {
             _DoDropData *data = static_cast<_DoDropData*>(HeapAlloc(GetProcessHeap(), 0, sizeof(_DoDropData)));
-            data->This = this;
-            // Need to maintain this class in case the window is closed or the class exists temporarily (when dropping onto a folder).
-            pDataObject->AddRef();
-            pAsyncOperation->StartOperation(NULL);
-            CoMarshalInterThreadInterfaceInStream(IID_IDataObject, pDataObject, &data->pStream);
-            this->AddRef();
-            data->dwKeyState = dwKeyState;
-            data->pt = pt;
-            // Need to dereference as pdweffect gets freed.
-            data->pdwEffect = *pdwEffect;
-            SHCreateThread(CFSDropTarget::_DoDropThreadProc, data, CTF_COINIT | CTF_PROCESS_REF, NULL);
-            return S_OK;
+            IStream *pStream = NULL;
+            // Without marshaling (no COM transport, as on the SH-4 port) the
+            // data object cannot go to another thread: drop synchronously.
+            if (data && SUCCEEDED(CoMarshalInterThreadInterfaceInStream(IID_IDataObject, pDataObject, &pStream)))
+            {
+                data->This = this;
+                // Need to maintain this class in case the window is closed or the class exists temporarily (when dropping onto a folder).
+                pDataObject->AddRef();
+                pAsyncOperation->StartOperation(NULL);
+                data->pStream = pStream;
+                this->AddRef();
+                data->dwKeyState = dwKeyState;
+                data->pt = pt;
+                // Need to dereference as pdweffect gets freed.
+                data->pdwEffect = *pdwEffect;
+                SHCreateThread(CFSDropTarget::_DoDropThreadProc, data, CTF_COINIT | CTF_PROCESS_REF, NULL);
+                return S_OK;
+            }
+            if (data)
+                HeapFree(GetProcessHeap(), 0, data);
         }
     }
     return this->_DoDrop(pDataObject, dwKeyState, pt, pdwEffect);
