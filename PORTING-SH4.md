@@ -565,7 +565,7 @@ each area borrows from the closest existing design:
   come from `kernel32_vista.dll` and `ntdll_vista.dll`, built as upstream
   does (`ntdll_vista_sh4.c`: `NtGetCurrentProcessorNumberEx`, which the
   kernel lacks, and empty NtUser PFN tables); `rand_s` uses
-  `SystemFunction036` of the reduced advapi32. Its "C" locale needs the
+  `SystemFunction036` of advapi32. Its "C" locale needs the
   ASCII code page, `c_20127.nls` on the SD card: without it the DLL
   initialization fails (STATUS_DLL_INIT_FAILED). Programs with `wmain`
   link `wmaincrt.c`, which splits the command line the Microsoft way and
@@ -586,8 +586,7 @@ each area borrows from the closest existing design:
   list of `sdk/lib/uuid`. ELF GCC makes `selectany` weak, and the PE
   linker does not take archive members for weak references, so
   `guiddef.h` leaves `DECLSPEC_SELECTANY` off the GUID declarations on
-  `__sh__`, and the uuid objects are built with it empty. The reduced
-  advapi32 gained the SID functions comctl32 and uxtheme import.
+  `__sh__`, and the uuid objects are built with it empty.
 * **C++ runtime** (`boot/sh4/cpprt`). The C++ modules are built as upstream
   builds them, without exceptions and RTTI. The toolchain's libsupc++ is
   built for newlib and KallistiOS threads, so `cpprt_sh4.cpp` has what
@@ -634,10 +633,10 @@ each area borrows from the closest existing design:
   and, where several uuid objects define the same GUID (strong, see
   above), keeps the first and localizes the others; `gen-idata.py` imports
   the exports a module forwards from another one (ole32's `GetConvertStg`
-  from coml2). advapi32 gained the security descriptor and ACL functions,
-  `RevertToSelf`, `ImpersonateNamedPipeClient` and service manager stubs
-  that fail with RPC_S_SERVER_UNAVAILABLE; `advapi32_vista.dll`
-  (`RegDeleteTreeW`...) is built from upstream. `dccom.dll` tests it from
+  from coml2). advapi32 and `advapi32_vista.dll` (`RegDeleteTreeW`...) are
+  built from upstream; the service manager, LSA and event log calls fail
+  with RPC_S_SERVER_UNAVAILABLE until those services run (ROADMAP-SH4.md
+  stage 4). `dccom.dll` tests it from
   dcwin32: OleInitialize, the task allocator, GUID strings, streams on
   HGLOBAL, a docfile on ILockBytes, BSTR/VARIANT/SAFEARRAY, and
   `DispCallFunc` into methods that check every argument. The five DLLs
@@ -679,11 +678,18 @@ each area borrows from the closest existing design:
   2-byte alignment is shared, bytes only at the edges), which are also
   much faster. Anything else that writes video memory must use 16- or
   32-bit stores.
+* **Control Panel and applets** (`boot/sh4/apps`, ROADMAP-SH4.md). rundll32,
+  control, comdlg32, winspool (no spooler: no printers), powrprof and
+  sysdm.cpl are built from upstream. The printing headers name the SH-4
+  environment "Windows NT SH4" (`prtprocenv.h`). The kernel sets the
+  System key's `Identifier` to "Sega Dreamcast" (`config/sh4/cmhardwr.c`),
+  which System Properties shows without SMBIOS. `dreamcast.inf` deletes
+  the `RunOnceEx\Finalize` entry of `hivesft.inf` (the last step of
+  setup, run through iernonce.dll, which needs C++ exceptions).
 * **Shell and Desktop** (`boot/sh4/shell`). kernelbase_ros, shcore,
   shlwapi, shell32, shdocvw, browseui and explorer are built from upstream,
-  plus small userenv (profile directories from the ProfileList key,
-  environment blocks), setupapi (the two docking calls explorer makes) and
-  psapi. The Unicode GUI entry point is `wWinMainCRTStartup`
+  plus a small userenv (profile directories from the ProfileList key,
+  environment blocks), setupapi and psapi. The Unicode GUI entry point is `wWinMainCRTStartup`
   (`cpprt/wwinmaincrt_sh4.c`). dcwin32 starts the shell: it sets the
   profile variables (USERPROFILE, APPDATA...) of the Default profile, runs
   itself as `dcwin32.exe register`, which calls `DllRegisterServer` of
@@ -747,12 +753,13 @@ boot/sh4/ntdll/, smss/, dchello/            user-mode image builds (ntdll.dll, s
 boot/sh4/csr/, kernel32/, dcwin32/          csrss.exe, csrsrv.dll, basesrv.dll, kernel32.dll, dcwin32.exe
 boot/sh4/dreamcast.inf                      registry settings of the Dreamcast boot
 boot/sh4/drivers/                           drivers loaded from the card (null, dcvideo, dcmaple)
-boot/sh4/win32k/, gui/                      win32k.sys, ftfd.dll, framebuf.dll; gdi32, user32, advapi32 (registry), winsrv, kbdus
+boot/sh4/win32k/, gui/                      win32k.sys, ftfd.dll, framebuf.dll; gdi32, user32, advapi32, winsrv, kbdus
 boot/sh4/desktop/, cpprt/, com/             explorer's DLLs (comctl32...), C++ runtime, COM (rpcrt4, combase, coml2, ole32, oleaut32)
 boot/sh4/shell/                             shell DLLs (shlwapi, shell32, shdocvw, browseui, userenv...) and explorer.exe
+boot/sh4/apps/                              Control Panel, applets and accessories (rundll32, control, comdlg32, sysdm...)
 dll/win32/kernel32/client/sh4/              fiber stubs
 dll/ntdll/dispatch/sh4/                     ntdll user-mode dispatchers and system call stubs
-ntoskrnl/config/sh4/                        CentralProcessor registry keys
+ntoskrnl/config/sh4/                        hardware description keys (machine, CentralProcessor)
 drivers/base/bootvid/framebuf/              reused unchanged (lfbbvid)
 drivers/storage/dcsd/                       SD card over SCI or SCIF: SPI core (stub + kernel) and disk driver
 drivers/video/dcvideo/                      video device of the PowerVR2 frame buffer

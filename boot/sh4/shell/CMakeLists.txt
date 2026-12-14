@@ -364,16 +364,19 @@ sh4_pe_module(browseui
     RESOURCES ${BROWSEUI_DIR}/browseui.rc)
 
 #
-# setupapi.dll: the docking routines explorer uses (setupapi_sh4.c)
+# setupapi.dll from upstream (device installation, INF files, the Plug and
+# Play manager client); its RPC calls to umpnpmgr fail until services run
 #
-file(STRINGS ${WIN32_DIR}/setupapi/setupapi.spec _setupapi_lines
-     REGEX "^@ stdcall (CM_Is_Dock_Station_Present|CM_Request_Eject_PC)\\(")
-set(SETUPAPI_SH4_SPEC ${CMAKE_CURRENT_BINARY_DIR}/setupapi_sh4.spec)
-string(REPLACE ";" "\n" _setupapi_spec "${_setupapi_lines}")
-file(WRITE ${SETUPAPI_SH4_SPEC} "${_setupapi_spec}\n")
-sh4_pe_declare_import(setupapi setupapi.dll ${SETUPAPI_SH4_SPEC})
-
-add_library(sh4_setupapi_objs OBJECT setupapi_sh4.c)
+set(SETUPAPI_DIR ${WIN32_DIR}/setupapi)
+set(IDL_DIR ${REACTOS_SOURCE_DIR}/sdk/include/reactos/idl)
+include_directories(${IDL_DIR})   # widl takes the directory's include paths
+add_rpc_files(client ${IDL_DIR}/pnp.idl)
+sh4_pe_declare_import(wintrust wintrust.dll ${WIN32_DIR}/wintrust/wintrust.spec)
+sh4_sources_from(SETUPAPI_SOURCE ${SETUPAPI_DIR}/CMakeLists.txt)
+add_library(sh4_setupapi_objs OBJECT ${SETUPAPI_SOURCE} ${CMAKE_CURRENT_BINARY_DIR}/pnp_c.c)
+target_compile_definitions(sh4_setupapi_objs PRIVATE _SETUPAPI_ _CFGMGR32_ UNICODE _UNICODE)
+target_include_directories(sh4_setupapi_objs PRIVATE ${SETUPAPI_DIR} ${WINE_INCLUDE} ${IDL_DIR}
+    ${CMAKE_CURRENT_BINARY_DIR} ${PSEH_INCLUDE})
 set_target_properties(sh4_setupapi_objs PROPERTIES SH4_USER_MODE TRUE)
 add_dependencies(sh4_setupapi_objs psdk xdk)
 
@@ -383,9 +386,13 @@ sh4_pe_module(setupapi
     BASE 0x7a8b0000
     ENTRY _DllMain
     SUBSYSTEM console
-    SPEC ${SETUPAPI_SH4_SPEC}
+    SPEC ${SETUPAPI_DIR}/setupapi.spec
     OBJECTS sh4_setupapi_objs
-    IMPORTS kernel32 ntdll)
+    LIBRARIES sh4_um_wine sh4_um_uuid sh4_um_pseh
+    IMPORTS gdi32 comctl32 advapi32 user32 rpcrt4 version msvcrt kernel32 ntdll
+    OLDNAMES
+    DELAY_IMPORTS comdlg32 shell32 winspool wintrust
+    RESOURCES ${SETUPAPI_DIR}/setupapi.rc)
 
 #
 # psapi.dll

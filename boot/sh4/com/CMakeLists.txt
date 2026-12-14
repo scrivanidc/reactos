@@ -72,7 +72,7 @@ endfunction()
 sh4_pe_declare_import(ws2_32 ws2_32.dll ${WIN32_DIR}/ws2_32/ws2_32.spec)
 sh4_pe_declare_import(iphlpapi iphlpapi.dll ${WIN32_DIR}/iphlpapi/iphlpapi.spec)
 sh4_pe_declare_import(wininet wininet.dll ${WIN32_DIR}/wininet/wininet.spec)
-sh4_pe_declare_import(secur32 secur32.dll ${WIN32_DIR}/secur32/secur32.spec)
+# secur32: declared with advapi32 (boot/sh4/gui), which delay-loads it too
 sh4_pe_declare_import(urlmon urlmon.dll ${WIN32_DIR}/urlmon/urlmon.spec)
 sh4_pe_declare_import(windowscodecs windowscodecs.dll ${WIN32_DIR}/windowscodecs/windowscodecs.spec)
 

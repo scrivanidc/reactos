@@ -15,6 +15,8 @@ const WCHAR wszCurrentEnvironment[] =
     L"Windows x64";
 #elif defined(_ARM_)
     L"Windows ARM";
+#elif defined(_M_SH)
+    L"Windows NT SH4";
 #else
     #error Unsupported architecture
 #endif

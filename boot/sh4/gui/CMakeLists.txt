@@ -19,21 +19,14 @@ set(GUI_INCLUDES
 # Modules importing from each other, or not built here yet
 sh4_pe_declare_import(gdi32 gdi32.dll ${W32SS_DIR}/gdi/gdi32/gdi32.spec)
 sh4_pe_declare_import(user32 user32.dll ${W32SS_DIR}/user/user32/user32.spec)
-# advapi32: the registry API only (advapi32_sh4.c); its exports are the Reg*
-# entries of advapi32.spec, SystemFunction036 (RtlGenRandom, for msvcrt),
-# the SID routines imm32 uses and the security descriptor, impersonation
-# and service manager routines rpcrt4 and combase use
+# advapi32 from upstream; it imports from advapi32_vista and rpcrt4, which
+# import from it (rpcrt4 is built in boot/sh4/com)
 set(ADVAPI32_DIR ${REACTOS_SOURCE_DIR}/dll/win32/advapi32)
-file(STRINGS ${ADVAPI32_DIR}/advapi32.spec _advapi32_lines REGEX "^@ stdcall (-[^ ]+ )*(Reg|SystemFunction036|AllocateAndInitializeSid|FreeSid|CheckTokenMembership|InitializeSecurityDescriptor\\(|InitializeAcl\\(|AddAccessAllowedAce(Ex)?\\(|AddAccessDeniedAce(Ex)?\\(|GetLengthSid\\(|OpenProcessToken\\(|GetTokenInformation\\(|GetCurrentHwProfileA\\(|OpenThreadToken\\(|AdjustTokenPrivileges\\(|LookupPrivilegeValueW\\(|GetUserNameW\\(|ConvertSidToStringSidW\\(|ChangeServiceConfigW\\(|ControlService\\(|CreateProcessWithLogonW\\(|CommandLineFromMsiDescriptor\\(|SetSecurityDescriptor(Dacl|Owner|Group)\\(|MakeSelfRelativeSD\\(|RevertToSelf\\(|ImpersonateNamedPipeClient\\(|OpenSCManagerW\\(|OpenServiceW\\(|StartServiceW\\(|QueryServiceStatusEx\\(|CloseServiceHandle\\(|IsTextUnicode\\()")
-set(ADVAPI32_SH4_SPEC ${CMAKE_CURRENT_BINARY_DIR}/advapi32_sh4.spec)
-set(_advapi32_spec "")
-foreach(_line ${_advapi32_lines})
-    if(NOT _line MATCHES "Register")
-        string(APPEND _advapi32_spec "${_line}\n")
-    endif()
-endforeach()
-file(WRITE ${ADVAPI32_SH4_SPEC} "${_advapi32_spec}")
-sh4_pe_declare_import(advapi32 advapi32.dll ${ADVAPI32_SH4_SPEC})
+sh4_pe_declare_import(advapi32 advapi32.dll ${ADVAPI32_DIR}/advapi32.spec)
+sh4_pe_declare_import(advapi32_vista advapi32_vista.dll
+    ${REACTOS_SOURCE_DIR}/dll/win32/advapi32_vista/advapi32_vista.spec)
+sh4_pe_declare_import(rpcrt4 rpcrt4.dll ${REACTOS_SOURCE_DIR}/dll/win32/rpcrt4/rpcrt4.spec)
+sh4_pe_declare_import(secur32 secur32.dll ${REACTOS_SOURCE_DIR}/dll/win32/secur32/secur32.spec)
 
 # win32k system call stubs
 add_library(sh4_win32ksys_objs OBJECT win32ksys.S)
@@ -164,24 +157,46 @@ sh4_pe_module(kbdus
     OBJECTS sh4_kbdus_objs
     LDSCRIPT ${SH4_PE_LDSCRIPT_KBDLAYOUT})
 
-# advapi32.h includes the RPC client headers (only the headers are used)
+# advapi32.dll: the registry, security, service manager, event log and
+# LSA clients (their RPC calls fail until services run), cryptography
 set(IDL_DIR ${REACTOS_SOURCE_DIR}/sdk/include/reactos/idl)
 include_directories(${IDL_DIR})   # widl takes the directory's include paths
-add_rpc_files(client ${IDL_DIR}/seclogon.idl ${IDL_DIR}/svcctl.idl ${IDL_DIR}/winreg.idl)
+add_rpc_files(client ${IDL_DIR}/eventlogrpc.idl ${IDL_DIR}/lsa.idl ${IDL_DIR}/seclogon.idl
+    ${IDL_DIR}/svcctl.idl ${IDL_DIR}/winreg.idl)
 add_custom_target(sh4_advapi32_rpc_headers DEPENDS
+    ${CMAKE_CURRENT_BINARY_DIR}/eventlogrpc_c.h
+    ${CMAKE_CURRENT_BINARY_DIR}/lsa_c.h
     ${CMAKE_CURRENT_BINARY_DIR}/seclogon_c.h
     ${CMAKE_CURRENT_BINARY_DIR}/svcctl_c.h
     ${CMAKE_CURRENT_BINARY_DIR}/winreg_c.h)
 
-add_library(sh4_advapi32_objs OBJECT
-    advapi32_sh4.c
-    ${ADVAPI32_DIR}/reg/reg.c
-    ${ADVAPI32_DIR}/reg/hkcr.c)
-target_compile_definitions(sh4_advapi32_objs PRIVATE _KERNEL32_ UNICODE _UNICODE)
+set(CRYPTLIB_DIR ${REACTOS_SOURCE_DIR}/sdk/lib/cryptlib)
+sh4_sources_from(CRYPTLIB_SOURCE ${CRYPTLIB_DIR}/CMakeLists.txt)
+add_library(sh4_um_cryptlib OBJECT ${CRYPTLIB_SOURCE})
+set_target_properties(sh4_um_cryptlib PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_um_cryptlib psdk xdk)
+
+sh4_sources_from(ADVAPI32_SOURCE ${ADVAPI32_DIR}/CMakeLists.txt)
+add_library(sh4_advapi32_objs OBJECT ${ADVAPI32_SOURCE}
+    ${CMAKE_CURRENT_BINARY_DIR}/eventlogrpc_c.c
+    ${CMAKE_CURRENT_BINARY_DIR}/lsa_c.c
+    ${CMAKE_CURRENT_BINARY_DIR}/seclogon_c.c
+    ${CMAKE_CURRENT_BINARY_DIR}/svcctl_c.c
+    ${CMAKE_CURRENT_BINARY_DIR}/winreg_c.c)
+target_compile_definitions(sh4_advapi32_objs PRIVATE _ADVAPI32_ UNICODE _UNICODE)
 target_include_directories(sh4_advapi32_objs PRIVATE
-    ${ADVAPI32_DIR} ${IDL_DIR} ${CMAKE_CURRENT_BINARY_DIR} ${GUI_INCLUDES})
+    ${ADVAPI32_DIR} ${IDL_DIR} ${REACTOS_SOURCE_DIR}/sdk/include/reactos/drivers/ksecdd
+    ${CRYPTLIB_DIR} ${CMAKE_CURRENT_BINARY_DIR} ${GUI_INCLUDES})
 set_target_properties(sh4_advapi32_objs PROPERTIES SH4_USER_MODE TRUE)
 add_dependencies(sh4_advapi32_objs psdk xdk sh4_advapi32_rpc_headers)
+
+# The registry (win32_registry upstream: also linked into kernel32)
+add_library(sh4_advapi32_registry OBJECT ${ADVAPI32_DIR}/reg/reg.c ${ADVAPI32_DIR}/reg/hkcr.c)
+target_compile_definitions(sh4_advapi32_registry PRIVATE _KERNEL32_ UNICODE _UNICODE)
+target_include_directories(sh4_advapi32_registry PRIVATE
+    ${ADVAPI32_DIR} ${IDL_DIR} ${CMAKE_CURRENT_BINARY_DIR} ${GUI_INCLUDES})
+set_target_properties(sh4_advapi32_registry PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_advapi32_registry psdk xdk sh4_advapi32_rpc_headers)
 
 sh4_pe_module(advapi32
     DLL
@@ -189,10 +204,12 @@ sh4_pe_module(advapi32
     BASE 0x77DD0000
     ENTRY _DllMain
     SUBSYSTEM console
-    SPEC ${ADVAPI32_SH4_SPEC}
-    OBJECTS sh4_advapi32_objs
-    LIBRARIES sh4_um_wine sh4_um_pseh
-    IMPORTS kernel32 ntdll)
+    SPEC ${ADVAPI32_DIR}/advapi32.spec
+    OBJECTS sh4_advapi32_objs sh4_advapi32_registry
+    LIBRARIES sh4_um_cryptlib sh4_um_wine sh4_um_pseh
+    IMPORTS advapi32_vista rpcrt4 kernel32 ntdll
+    DELAY_IMPORTS secur32
+    RESOURCES ${ADVAPI32_DIR}/advapi32.rc)
 
 # advapi32_vista.dll: the NT 6 registry routines of reg/reg.c (rpcrt4 uses
 # RegDeleteTreeW), as upstream builds it

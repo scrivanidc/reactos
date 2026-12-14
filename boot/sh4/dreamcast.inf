@@ -46,3 +46,12 @@ HKLM,"SYSTEM\CurrentControlSet\Services\dcmaple","Start",0x00010001,1
 HKLM,"SYSTEM\CurrentControlSet\Services\dcmaple","ErrorControl",0x00010001,0
 HKLM,"SYSTEM\CurrentControlSet\Services\dcmaple","Group",0x00000000,"Keyboard Class"
 HKLM,"SYSTEM\CurrentControlSet\Services\dcmaple","ImagePath",0x00020000,"system32\drivers\dcmaple.sys"
+
+[DelReg]
+
+; RunOnceEx\Finalize (hivesft.inf) is the last step of ReactOS setup
+; (syssetup.inf); the Dreamcast is not installed by setup, and explorer
+; would run it through iernonce.dll at every start. The value, then the key:
+; explorer runs RunOnceEx when it has any subkey.
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnceEx\Finalize","1"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnceEx\Finalize"

@@ -17,6 +17,7 @@
 #define CMP_SH4_IDENTIFIER          "SH-4 SH7091"
 #define CMP_SH4_FPU_IDENTIFIER      "SH-4 FPU"
 #define CMP_SH4_VENDOR_IDENTIFIER   L"Hitachi"
+#define CMP_SH4_SYSTEM_IDENTIFIER   L"Sega Dreamcast"
 #define CMP_SH4_MHZ                 200
 
 static
@@ -58,6 +59,7 @@ CmpInitializeMachineDependentConfiguration(IN PLOADER_PARAMETER_BLOCK LoaderBloc
     static CHAR CpuIdentifier[] = CMP_SH4_IDENTIFIER;
     static CHAR FpuIdentifier[] = CMP_SH4_FPU_IDENTIFIER;
     static WCHAR VendorIdentifier[] = CMP_SH4_VENDOR_IDENTIFIER;
+    static WCHAR SystemIdentifier[] = CMP_SH4_SYSTEM_IDENTIFIER;
     ULONG Disposition, Mhz = CMP_SH4_MHZ, i;
     NTSTATUS Status;
 
@@ -78,6 +80,16 @@ CmpInitializeMachineDependentConfiguration(IN PLOADER_PARAMETER_BLOCK LoaderBloc
         DPRINT1("Cannot open %wZ: 0x%lx\n", &KeyName, Status);
         return STATUS_SUCCESS;
     }
+
+    /* The machine, as System Properties shows it when there is no SMBIOS
+       (a PC's "AT/AT COMPATIBLE") */
+    RtlInitUnicodeString(&ValueName, L"Identifier");
+    NtSetValueKey(SystemHandle,
+                  &ValueName,
+                  0,
+                  REG_SZ,
+                  SystemIdentifier,
+                  sizeof(SystemIdentifier));
 
     /* Create the CPU key, unless the loader already described the CPUs */
     RtlInitUnicodeString(&KeyName, L"CentralProcessor");
