@@ -319,11 +319,20 @@ each area borrows from the closest existing design:
   "Toolchain"): `KiSh4GrowUserStack` (`ke/sh4/trapc.c`) commits the stack
   down to the faulting page, puts a new guard page below it and updates
   `StackLimit`, which is what the probes would have led to.
-* **Boot from the SD card.** The kernel boots with `MININT` (the LiveCD and
-  WinPE mode): the registry hives (`System32\Config` on the card, built by
-  `mkhive`) are opened read-only and kept in memory, as the card driver
-  cannot write. There is no mount manager yet, so `HalpNextDriveLetter`
-  links `C:` to the boot partition itself. `config/sh4/cmhardwr.c` creates
+* **Boot from the SD card and the persistent registry.** The registry hives
+  are in `System32\Config` on the card (built by `mkhive`), and the kernel
+  writes them back there, as on a PC (lazy flush, `.LOG` files,
+  `SYSTEM.ALT`). The boot stub reads the SYSTEM hive from the card with a
+  small read-only FAT16/FAT32 reader (`boot/sh4/dcfat.c`): `SYSTEM`, or
+  `SYSTEM.ALT` when the header of `SYSTEM` shows a write that did not
+  complete (sequence numbers or checksum, as `HvpVerifyHiveHeader`); a hive
+  taken from `SYSTEM.ALT` is marked `HBOOT_BOOT_RECOVERED_BY_HIVE_LOG`, so
+  the kernel writes `SYSTEM` out in full. Without a card or a valid hive
+  there, the stub boots the SYSTEM hive it carries with `MININT` (the
+  LiveCD and WinPE mode): the hives are then opened read-only and kept in
+  memory, and nothing is saved. Copying `System32\Config` from the build to
+  the card resets the registry. There is no mount manager yet, so
+  `HalpNextDriveLetter` links `C:` to the boot partition itself. `config/sh4/cmhardwr.c` creates
   the `CentralProcessor` keys smss reads to build its environment.
 * **Boot configuration** (`boot/sh4/dreamcast.inf`, applied after the
   standard hive files). csrss runs the base server and winsrv's USER server
@@ -332,9 +341,14 @@ each area borrows from the closest existing design:
   command must never exit, as smss treats that as fatal. smss also runs the
   `Execute` entries as native programs first, so it reports `dcwin32.exe`
   as "not an NT image" once before starting it as the initial command; that
-  message is harmless. dcwin32 runs kernel32 tests, then stands in for
-  winlogon: `RegisterLogonProcess`, `WinSta0` and the `Default` desktop,
-  the US keyboard layout, and a window that shows the input it gets.
+  message is harmless. dcwin32 stands in for winlogon and userinit
+  (winlogon needs lsass, services and msgina): `RegisterLogonProcess`,
+  `WinSta0` and the `Default` desktop, the US keyboard layout, the user
+  environment, the shell (see "Shell and Desktop"), started again when it
+  exits (not after 3 exits in a row within a minute), and a report of the
+  free memory every 10 seconds. `dcwin32 tests`, from Start > Run, runs the
+  kernel32 and GUI tests of the bring-up and a window that shows the input
+  it gets.
 * **Win32 without win32k.** Two changes let csrss and kernel32 run alone:
   csrsrv's API threads treat a missing user32 as connected
   (`CsrConnectToUser`, `subsystems/csr/csrsrv/api.c`), and kernel32 does not
@@ -498,10 +512,21 @@ each area borrows from the closest existing design:
   the kernel stack and moves the thread's initial stack (FPU save area and
   user trap frame) below it; the callback's own system calls stack up
   under that. `NtCallbackReturn` restores the caller's state, including a
-  kernel FPU state, and resumes the callout frame. GUI threads get 48 KB
+  kernel FPU state, and resumes the callout frame. GUI threads get 16 KB
   physically contiguous stacks (`KERNEL_LARGE_STACK_SIZE`, committed in
-  full, no guard page): a system service whose trap frame lands within
-  2 KB of the stack limit stops the system with
+  full, no guard page). Where x86 grows the stack before a callback, a
+  callback that would start with less than 12 KB
+  (`KERNEL_LARGE_STACK_COMMIT`) left runs on a new large stack instead: the
+  callout frame keeps the caller's stack base (`KSH4_CALLOUT_FRAME.StackBase`),
+  `NtCallbackReturn` switches back, and `KeUserModeCallback` frees the new
+  stack; a thread that dies inside callbacks frees them
+  (`KiSh4FreeCallbackStacks`, `ps/kill.c`). Nesting therefore costs memory
+  only as deep as it goes, where a fixed 48 KB stack per GUI thread made
+  cmd.exe fail with a folder window open. When no contiguous pages are
+  free for a kernel stack (any size), `MmCreateKernelStack` pages out
+  enough at PASSIVE_LEVEL, in a system worker thread
+  (`MiSh4EvictForStack`, `mm/ARM3/procsup.c`). A system service whose trap
+  frame lands within 2 KB of the stack limit stops the system with
   `UNEXPECTED_KERNEL_MODE_TRAP` (8), the x86 code for a kernel stack
   overflow, instead of corrupting memory. When the callback returns with
   GDI calls left in the TEB batch, `KeUserModeCallback` runs them
@@ -662,8 +687,25 @@ each area borrows from the closest existing design:
   (`cpprt/wwinmaincrt_sh4.c`). dcwin32 starts the shell: it sets the
   profile variables (USERPROFILE, APPDATA...) of the Default profile, runs
   itself as `dcwin32.exe register`, which calls `DllRegisterServer` of
-  shell32, shdocvw and browseui (the hives are volatile, so every boot,
-  about 24 s), then starts explorer. Points found on the way:
+  shell32, shdocvw and browseui (about 24 s), then starts explorer. The
+  registration runs once: dcwin32 notes the size and time of the three
+  DLLs in `HKLM\SOFTWARE\ReactOS-DC` (`ShellRegistration`) and flushes the
+  registry; a new build of one of them is registered again (and so is
+  every boot with a volatile registry). Points found on the way:
+  * COM interfaces under `pack(1)`: shlobj.h includes shobjidl.h inside
+    `#include <pshpack1.h>`, so GCC gives the interface classes (one
+    vtable pointer each) alignment 1 and lays them out at odd offsets as
+    base classes of a multiply-inheriting class; MSVC aligns a pointer to
+    the packing only for data members. An unaligned `this` (seen as
+    `CInternetToolbar::fNavigationBar` = 0x00242281) faults on SH-4.
+    `sh4gcc.h` defines `DECLSPEC_NOVTABLE`, which every interface
+    declaration carries, as `aligned(4)` for C++. No adjustor thunk of a
+    built module has an odd offset (`__ZThn`/`__ZTvn` symbols).
+  * Import libraries leave out `-stub` exports (`spec2def`, SH-4 only):
+    the import table generator takes each name from the first DLL that
+    has it, and a stub (shcore's `IsNetDrive`) would shadow the real
+    export of a DLL later in the list (shell32's), ending in a
+    "Missing function" hard error at the call.
   * GCC writes the pure virtual entries of vtables as weak references to
     `__cxa_pure_virtual`, which do not pull the archive member;
     `sh4_pe_module` passes `--undefined` when the C++ runtime is linked.
@@ -680,14 +722,14 @@ each area borrows from the closest existing design:
     mpr, fmifs, netapi32, secur32, mlang, urlmon, windowscodecs. shdocvw's
     registration of the Wine classes needs atl100 and fails
     (E_NOINTERFACE); the shell works without them.
-  * Open: cmd.exe started from dcwin32 under memory pressure sometimes
-    fails or hangs at start; not investigated yet.
+  * Open: explorer exits on a CRT assert in `CDefView.cpp:1043` (Details
+    view columns, `SHGetLVColumnSubItem`); dcwin32 starts it again.
 
 ## Source layout
 
 ```
 toolchain-sh4.cmake                         CMake toolchain (sh-elf-gcc + sh-pe binutils)
-boot/sh4/                                   Dreamcast boot stub (1ST_READ.BIN) and CDI packaging
+boot/sh4/                                   Dreamcast boot stub (1ST_READ.BIN), its FAT reader, and CDI packaging
 sdk/include/reactos/sh4/dreamcast.h         SH7091 / Holly register definitions
 sdk/include/vcruntime/mingw32/intrin_sh4.h  MSVC intrinsics for SH-4
 sdk/include/reactos/sh4/sh4gcc.h            MinGW predefined macros for sh-elf GCC

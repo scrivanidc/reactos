@@ -1,15 +1,21 @@
 /*
  * PROJECT:     ReactOS SH-4 (Sega Dreamcast) port
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Win32 test program, started by smss as the initial command
+ * PURPOSE:     Initial command (winlogon and userinit stand-in) and Win32 tests
  * COPYRIGHT:   Copyright 2026 ReactOS SH-4 port contributors
  *
- * Exercises kernel32 without a console or a window (there is no console
- * server or win32k yet, so it is a GUI-subsystem image that opens none):
- * system information, files, a thread, and a child process created with
- * CreateProcess (the kernel32 -> csrss/basesrv path). The output goes to
- * the boot screen and, through OutputDebugString, to the serial port.
- * It never exits: smss treats the end of the initial command as fatal.
+ * Started by smss as the initial command, it does what winlogon and
+ * userinit do on a PC (winlogon is not ported: it needs lsass, services
+ * and msgina): the interactive window station and desktop, the keyboard
+ * layout, the user environment, the shell's COM registration when the
+ * registry lacks it, then explorer.exe, which it starts again when it
+ * exits. It never exits: smss treats the end of the initial command as
+ * fatal. The output goes to the boot screen and, through
+ * OutputDebugString, to the serial port.
+ *
+ * "dcwin32 tests" (from Start > Run) runs the tests that brought up the
+ * port: system information, files, a thread, a child process, the GUI
+ * DLLs and a test window that shows the input it gets.
  */
 
 #include <stdarg.h>
@@ -537,13 +543,11 @@ DcWindowProc(
 }
 
 static
-HWND
-DcTestWindow(VOID)
+BOOL
+DcCreateDesktop(VOID)
 {
-    WNDCLASSW Class;
     HWINSTA WindowStation;
     HDESK Desktop;
-    HWND Window;
     HKL Layout;
 
     DcPrint("dcwin32: %lu KB free before the window station\r\n", DcFreeKb());
@@ -557,13 +561,13 @@ DcTestWindow(VOID)
     if (!WindowStation || !SetProcessWindowStation(WindowStation))
     {
         DcPrint("dcwin32: no window station, error %lu\r\n", GetLastError());
-        return NULL;
+        return FALSE;
     }
     Desktop = CreateDesktopW(L"Default", NULL, NULL, 0, GENERIC_ALL, NULL);
     if (!Desktop || !SetThreadDesktop(Desktop))
     {
         DcPrint("dcwin32: no desktop, error %lu\r\n", GetLastError());
-        return NULL;
+        return FALSE;
     }
     SwitchDesktop(Desktop);
     DcPrint("dcwin32: desktop created, screen %dx%d, %lu KB free\r\n",
@@ -575,6 +579,16 @@ DcTestWindow(VOID)
     Layout = LoadKeyboardLayoutW(L"00000409", KLF_ACTIVATE);
     DcPrint("dcwin32: keyboard layout %p%s\r\n", Layout,
             Layout ? "" : " NOT LOADED");
+    return TRUE;
+}
+
+/* The test window, on the desktop of the caller */
+static
+HWND
+DcTestWindow(VOID)
+{
+    WNDCLASSW Class;
+    HWND Window;
 
     ZeroMemory(&Class, sizeof(Class));
     Class.lpfnWndProc = DcWindowProc;
@@ -1036,23 +1050,110 @@ DcSetProfileEnvironment(VOID)
 typedef HRESULT (WINAPI *PDC_CO_INITIALIZE)(LPVOID);
 typedef HRESULT (WINAPI *PDC_DLL_REGISTER_SERVER)(VOID);
 
-/*
- * The "register" child: the COM classes of the shell DLLs, which the
- * LiveCD registers on its first boot (syssetup, RegisterDlls). The hives
- * are volatile here (MININT), so this runs on every boot; in a process of
- * its own, which gives back what loading the DLLs takes.
- */
+/* The shell DLLs whose COM classes the shell needs registered */
+static const PCSTR DcShellDlls[] = { "shell32.dll", "shdocvw.dll" /* 1 */, "browseui.dll" };
+
+/* Where dcwin32 notes what the registration was made from */
+#define DC_PORT_KEY             "SOFTWARE\\ReactOS-DC"
+#define DC_SHELL_STAMP_VALUE    "ShellRegistration"
+
+/* The size and time of each shell DLL: a new build of one of them is
+   registered again */
 static
 VOID
+DcShellStamp(
+    _Out_writes_(Size) PCHAR Stamp,
+    _In_ ULONG Size)
+{
+    WIN32_FILE_ATTRIBUTE_DATA Data;
+    CHAR Path[MAX_PATH + 16];
+    ULONG Index, Length = 0;
+    UINT Directory;
+    int Written;
+
+    Stamp[0] = ANSI_NULL;
+    Directory = GetSystemDirectoryA(Path, MAX_PATH);
+    if (!Directory || Directory >= MAX_PATH)
+        return;
+    for (Index = 0; Index < ARRAYSIZE(DcShellDlls); Index++)
+    {
+        ZeroMemory(&Data, sizeof(Data));
+        _snprintf(Path + Directory, sizeof(Path) - Directory, "\\%s", DcShellDlls[Index]);
+        GetFileAttributesExA(Path, GetFileExInfoStandard, &Data);
+        Written = _snprintf(Stamp + Length, Size - Length, "%s %lu %08lx%08lx;",
+                            DcShellDlls[Index], Data.nFileSizeLow,
+                            Data.ftLastWriteTime.dwHighDateTime,
+                            Data.ftLastWriteTime.dwLowDateTime);
+        if (Written < 0 || (ULONG)Written >= Size - Length)
+        {
+            Stamp[Size - 1] = ANSI_NULL;
+            return;
+        }
+        Length += Written;
+    }
+}
+
+static
+BOOL
+DcShellRegistered(
+    _In_ PCSTR Stamp)
+{
+    CHAR Value[256];
+    DWORD Type, Size = sizeof(Value) - 1;
+    HKEY Key;
+    LONG Error;
+
+    if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, DC_PORT_KEY, 0, KEY_QUERY_VALUE, &Key) != ERROR_SUCCESS)
+        return FALSE;
+    Error = RegQueryValueExA(Key, DC_SHELL_STAMP_VALUE, NULL, &Type, (LPBYTE)Value, &Size);
+    RegCloseKey(Key);
+    if (Error != ERROR_SUCCESS || Type != REG_SZ)
+        return FALSE;
+    Value[Size] = ANSI_NULL;
+    return (lstrcmpA(Value, Stamp) == 0);
+}
+
+static
+VOID
+DcSaveShellStamp(
+    _In_ PCSTR Stamp)
+{
+    HKEY Key;
+    LONG Error;
+
+    Error = RegCreateKeyExA(HKEY_LOCAL_MACHINE, DC_PORT_KEY, 0, NULL, 0, KEY_SET_VALUE,
+                            NULL, &Key, NULL);
+    if (Error == ERROR_SUCCESS)
+    {
+        Error = RegSetValueExA(Key, DC_SHELL_STAMP_VALUE, 0, REG_SZ, (const BYTE *)Stamp,
+                               lstrlenA(Stamp) + 1);
+        RegCloseKey(Key);
+    }
+    if (Error != ERROR_SUCCESS)
+        DcPrint("dcwin32: cannot note the shell registration, error %ld\r\n", Error);
+
+    /* To the card now rather than at the next lazy flush (HKLM: all the
+       hives; nothing is written when the registry is volatile) */
+    Error = RegFlushKey(HKEY_LOCAL_MACHINE);
+    DcPrint("dcwin32: registry flushed, error %ld\r\n", Error);
+}
+
+/*
+ * The "register" child: the COM classes of the shell DLLs, which the
+ * LiveCD registers on its first boot (syssetup, RegisterDlls). In a
+ * process of its own, which gives back what loading the DLLs takes; its
+ * exit code is the number of DLLs that failed.
+ */
+static
+ULONG
 DcRegisterServers(VOID)
 {
-    static const PCWSTR Dlls[] = { L"shell32.dll", L"shdocvw.dll", L"browseui.dll" };
     PDC_CO_INITIALIZE CoInitializeProc = NULL;
     PDC_DLL_REGISTER_SERVER Register;
     HMODULE Ole32, Module;
     DWORD Start;
     HRESULT Result;
-    ULONG Index;
+    ULONG Index, Failed = 0;
 
     Ole32 = LoadLibraryW(L"ole32.dll");
     if (Ole32)
@@ -1060,30 +1161,41 @@ DcRegisterServers(VOID)
     if (CoInitializeProc)
         CoInitializeProc(NULL);
 
-    for (Index = 0; Index < ARRAYSIZE(Dlls); Index++)
+    for (Index = 0; Index < ARRAYSIZE(DcShellDlls); Index++)
     {
         Start = GetTickCount();
-        Module = LoadLibraryW(Dlls[Index]);
+        Module = LoadLibraryA(DcShellDlls[Index]);
         if (!Module)
         {
-            DcPrint("dcwin32: cannot load %S, error %lu\r\n", Dlls[Index], GetLastError());
+            DcPrint("dcwin32: cannot load %s, error %lu\r\n", DcShellDlls[Index], GetLastError());
+            Failed++;
             continue;
         }
         Register = (PDC_DLL_REGISTER_SERVER)GetProcAddress(Module, "DllRegisterServer");
         Result = Register ? Register() : E_NOTIMPL;
-        DcPrint("dcwin32: %S DllRegisterServer 0x%08lx, %lu ms, %lu KB free\r\n",
-                Dlls[Index], (ULONG)Result, GetTickCount() - Start, DcFreeKb());
+        DcPrint("dcwin32: %s DllRegisterServer 0x%08lx, %lu ms, %lu KB free\r\n",
+                DcShellDlls[Index], (ULONG)Result, GetTickCount() - Start, DcFreeKb());
+        /* shdocvw registers its own classes, then the Wine ones, which
+           need atl100 (not built): E_NOINTERFACE, the shell works */
+        if (FAILED(Result) &&
+            !(Index == 1 && Result == E_NOINTERFACE))
+        {
+            Failed++;
+        }
     }
+    return Failed;
 }
 
 /* Start a program on the interactive desktop; wait for it when Wait is
-   not 0 (milliseconds), and return its exit code then */
+   not 0 (milliseconds), and return its exit code then; or hand back the
+   process */
 static
 BOOL
 DcRun(
     _In_ PCWSTR CommandLine,
     _In_ DWORD Wait,
-    _Out_opt_ PDWORD ExitCode)
+    _Out_opt_ PDWORD ExitCode,
+    _Out_opt_ PHANDLE Process)
 {
     WCHAR Line[MAX_PATH + 32];
     WCHAR Desktop[] = L"WinSta0\\Default";
@@ -1115,18 +1227,29 @@ DcRun(
         }
     }
     CloseHandle(ProcessInfo.hThread);
-    CloseHandle(ProcessInfo.hProcess);
+    if (Process)
+        *Process = ProcessInfo.hProcess;
+    else
+        CloseHandle(ProcessInfo.hProcess);
     return Result;
 }
 
+/* The shell's COM classes: registered once, and again for new shell DLLs
+   (or on each boot, when the registry is volatile) */
 static
-BOOL
-DcStartShell(VOID)
+VOID
+DcRegisterShell(VOID)
 {
+    CHAR Stamp[256];
     WCHAR Line[MAX_PATH + 16];
-    DWORD Start;
+    DWORD Start, Failed = (DWORD)-1;
 
-    DcSetProfileEnvironment();
+    DcShellStamp(Stamp, sizeof(Stamp));
+    if (DcShellRegistered(Stamp))
+    {
+        DcPrint("dcwin32: shell already registered\r\n");
+        return;
+    }
 
     /* Not GetModuleFileName: smss starts dcwin32 with an NT path (\??\C:\...),
        which CreateProcess does not take */
@@ -1134,22 +1257,116 @@ DcStartShell(VOID)
     if (GetSystemDirectoryW(Line, MAX_PATH))
     {
         lstrcatW(Line, L"\\dcwin32.exe register");
-        DcRun(Line, 300000, NULL);
+        if (!DcRun(Line, 300000, &Failed, NULL))
+            Failed = (DWORD)-1;
     }
-    DcPrint("dcwin32: shell registration took %lu ms, %lu KB free\r\n",
-            GetTickCount() - Start, DcFreeKb());
+    DcPrint("dcwin32: shell registration took %lu ms, %lu KB free, %ld failed\r\n",
+            GetTickCount() - Start, DcFreeKb(), (LONG)Failed);
+    if (Failed == 0)
+        DcSaveShellStamp(Stamp);
+}
 
-    return DcRun(L"C:\\ReactOS\\System32\\explorer.exe", 0, NULL);
+#define DC_SHELL_PATH           L"C:\\ReactOS\\System32\\explorer.exe"
+#define DC_SHELL_QUICK_EXIT     60000   /* ms: an exit this early counts */
+#define DC_SHELL_QUICK_EXITS    3       /* in a row: not started again */
+#define DC_REPORT_PERIOD        10000   /* ms */
+
+/* The shell, started again when it exits (as userinit's shell would be by
+   winlogon); a report on the debug output every 10 seconds */
+static
+DECLSPEC_NORETURN
+VOID
+DcRunShell(VOID)
+{
+    HANDLE Shell = NULL;
+    DWORD Started = 0, Ran, ExitCode;
+    ULONG QuickExits = 0;
+
+    DcSetProfileEnvironment();
+    DcRegisterShell();
+
+    if (DcRun(DC_SHELL_PATH, 0, NULL, &Shell))
+        Started = GetTickCount();
+
+    for (;;)
+    {
+        if (!Shell)
+        {
+            Sleep(DC_REPORT_PERIOD);
+        }
+        else if (WaitForSingleObject(Shell, DC_REPORT_PERIOD) == WAIT_OBJECT_0)
+        {
+            ExitCode = 0;
+            GetExitCodeProcess(Shell, &ExitCode);
+            CloseHandle(Shell);
+            Shell = NULL;
+            Ran = GetTickCount() - Started;
+            DcPrint("dcwin32: explorer.exe exited, code 0x%08lx, after %lu s\r\n",
+                    ExitCode, Ran / 1000);
+
+            QuickExits = (Ran < DC_SHELL_QUICK_EXIT) ? QuickExits + 1 : 0;
+            if (QuickExits >= DC_SHELL_QUICK_EXITS)
+            {
+                DcPrint("dcwin32: explorer.exe exited %lu times in a row within %lu s, "
+                        "not started again\r\n", QuickExits, DC_SHELL_QUICK_EXIT / 1000);
+            }
+            else if (DcRun(DC_SHELL_PATH, 0, NULL, &Shell))
+            {
+                Started = GetTickCount();
+            }
+            continue;
+        }
+        DcPrint("dcwin32: up %lu s, %lu KB free\r\n", GetTickCount() / 1000, DcFreeKb());
+    }
+}
+
+/* "dcwin32 tests": the bring-up tests, and the test window until it is
+   closed */
+static
+VOID
+DcRunTests(VOID)
+{
+    HWND Window;
+    MSG Message;
+
+    DcPrint("dcwin32: tests, process %lu\r\n", GetCurrentProcessId());
+    DcCensus("at the start of the tests");
+    DcTestSystem();
+    DcTestFiles();
+    /* DcTestWrite (boot counter, 64 KB file) and the DLL tests (comctl32
+       to shlwapi) passed on the console */
+    (void)DcTestWrite;
+    (void)DcTestCommonControls;
+    (void)DcTestAtl;
+    (void)DcTestCom;
+    (void)DcTestShell;
+    (void)DcStartConsole;
+    DcTestResources();
+    DcTestThread();
+    DcTestProcess();
+    DcTestGuiDlls();
+    DcPrint("dcwin32: tests done\r\n");
+
+    /* Input: the window shows what is typed and clicked; a timer reports
+       every 10 seconds */
+    Window = DcTestWindow();
+    if (!Window)
+        return;
+    SetTimer(Window, 1, DC_REPORT_PERIOD, NULL);
+    DcPrint("dcwin32: waiting for input\r\n");
+    while (GetMessageW(&Message, NULL, 0, 0) > 0)
+    {
+        TranslateMessage(&Message);
+        DispatchMessageW(&Message);
+    }
+    DcPrint("dcwin32: test window closed\r\n");
 }
 
 DWORD
 WINAPI
 DcWin32Startup(VOID)
 {
-    MEMORYSTATUS Memory;
     PCSTR CommandLine = GetCommandLineA();
-    HWND Window;
-    MSG Message;
 
     /* The child that DcTestProcess starts */
     if (strstr(CommandLine, " child"))
@@ -1160,68 +1377,34 @@ DcWin32Startup(VOID)
         ExitProcess(42);
     }
 
-    /* The child that DcStartShell starts */
+    /* The child that DcRegisterShell starts */
     if (strstr(CommandLine, " register"))
     {
         DcPrint("dcwin32: registering the shell, process %lu\r\n", GetCurrentProcessId());
-        DcRegisterServers();
+        ExitProcess(DcRegisterServers());
+    }
+
+    /* Started by hand, on the desktop */
+    if (strstr(CommandLine, " tests"))
+    {
+        DcRunTests();
         ExitProcess(0);
     }
 
-    DcPrint("\r\ndcwin32: Win32 (kernel32) on the Dreamcast (SH-4), process %lu\r\n",
+    /* The initial command */
+    DcPrint("\r\ndcwin32: ReactOS on the Dreamcast (SH-4), initial command, process %lu\r\n",
             GetCurrentProcessId());
     DcCensus("at dcwin32 start");
-    DcTestSystem();
-    DcTestFiles();
-    /* DcTestWrite (boot counter, 64 KB file) passed on the console: no more
-       writes on each boot while the GUI work still crashes the system */
-    (void)DcTestWrite;
-    DcTestResources();
-    DcTestThread();
-    DcTestProcess();
-    DcTestGuiDlls();
-    Window = DcTestWindow();
-    if (Window)
+    if (!DcCreateDesktop())
     {
-        /* The DLL tests passed on the console (comctl32 to shlwapi); the
-           shell needs the memory they take */
-        (void)DcTestCommonControls;
-        (void)DcTestAtl;
-        (void)DcTestCom;
-        (void)DcTestShell;
-        /* The console no longer starts with the tests: cmd.exe fails or
-           hangs during its startup, depending on free memory (open) */
-        (void)DcStartConsole;
-
-        /* The desktop and the taskbar; this window goes to the taskbar */
-        if (DcStartShell())
-            ShowWindow(Window, SW_MINIMIZE);
-    }
-    DcPrint("dcwin32: tests done\r\n");
-
-    /* Input: the window shows what is typed and clicked; a timer reports
-       every 10 seconds */
-    if (Window)
-    {
-        SetTimer(Window, 1, 10000, NULL);
-        DcPrint("dcwin32: waiting for input\r\n");
-        while (GetMessageW(&Message, NULL, 0, 0) > 0)
+        /* Nothing to show; smss would stop the system if this returned */
+        for (;;)
         {
-            TranslateMessage(&Message);
-            DispatchMessageW(&Message);
+            DcPrint("dcwin32: no desktop, up %lu s\r\n", GetTickCount() / 1000);
+            Sleep(60000);
         }
-        DcPrint("dcwin32: message loop ended\r\n");
     }
-
-    /* Report every 10 seconds, forever */
-    for (;;)
-    {
-        Memory.dwLength = sizeof(Memory);
-        GlobalMemoryStatus(&Memory);
-        DcPrint("dcwin32: up %lu s, %lu KB free\r\n",
-                GetTickCount() / 1000, (ULONG)(Memory.dwAvailPhys / 1024));
-        Sleep(10000);
-    }
+    DcRunShell();
 }
 
 /* EOF */

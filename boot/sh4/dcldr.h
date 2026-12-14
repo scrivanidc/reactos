@@ -80,6 +80,7 @@ extern const unsigned char BitmapFont8x16[256 * DC_FONT_HEIGHT];
 void *memset(void *Destination, int Value, size_t Count);
 void *memcpy(void *Destination, const void *Source, size_t Count);
 void *memmove(void *Destination, const void *Source, size_t Count);
+int memcmp(const void *Buffer1, const void *Buffer2, size_t Count);
 size_t strlen(const char *String);
 
 /* loader.c: boot from the disk whose master boot record this is (its first

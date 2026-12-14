@@ -21,6 +21,12 @@
  *   ...         NLS tables (ANSI, OEM, case)       LoaderNlsData
  *   ...         SYSTEM hive                        LoaderRegistryData
  *   ...         free                               LoaderFree
+ *
+ * The SYSTEM hive comes from the card (\ReactOS\System32\Config\SYSTEM,
+ * or SYSTEM.ALT when the last write of SYSTEM did not complete), and the
+ * kernel then keeps every hive on the card up to date. Without a card or a
+ * valid hive there, the stub boots with the copy it carries, MININT: the
+ * hives stay in memory and every change is lost (the LiveCD way).
  */
 
 #include <ntifs.h>
@@ -28,6 +34,7 @@
 #include <arc/arc.h>
 #include <drivers/bootvid/framebuf.h>
 #include "dcldr.h"
+#include "dcfat.h"
 #include "sdspi.h"
 
 /* Kernel entry point: KiSystemStartup (ntoskrnl/ke/sh4/boot.S) */
@@ -102,13 +109,19 @@ static PCHAR DcArcBootDevice = DcArcCdromDevice;
 static ARC_DISK_SIGNATURE DcBootDiskSignature;
 static BOOLEAN DcHaveBootDisk;
 static CHAR DcNtBootPath[] = "\\ReactOS\\";
-/* Kernel debugger output on the screen and on the SCIF. MININT: the boot
-   disk is read-only (like the LiveCD), so the registry hives are opened
+/* Kernel debugger output on the screen and on the SCIF; with the SD card
+   on the SCIF, the serial port is not for debugging. MININT when the
+   SYSTEM hive is the carried one: the registry hives are then opened
    read-only and kept in memory. */
-static CHAR DcLoadOptions[] = "DEBUG DEBUGPORT=SCREEN DEBUGPORT=COM1 BAUDRATE=57600 SOS MININT";
-/* With the SD card on the SCIF, the serial port is not for debugging */
-static CHAR DcLoadOptionsNoSerial[] = "DEBUG DEBUGPORT=SCREEN SOS MININT";
+static CHAR DcLoadOptions[] = "DEBUG DEBUGPORT=SCREEN DEBUGPORT=COM1 BAUDRATE=57600 SOS";
+static CHAR DcLoadOptionsNoSerial[] = "DEBUG DEBUGPORT=SCREEN SOS";
+static CHAR DcLoadOptionsVolatile[] = "DEBUG DEBUGPORT=SCREEN DEBUGPORT=COM1 BAUDRATE=57600 SOS MININT";
+static CHAR DcLoadOptionsVolatileNoSerial[] = "DEBUG DEBUGPORT=SCREEN SOS MININT";
 static ULONG DcSdPort;
+/* First sector of the boot partition, 0 if none */
+static ULONG DcBootPartitionStart;
+/* The SYSTEM hive came from the card */
+static BOOLEAN DcHiveFromCard;
 
 static WCHAR DcKernelFullName[] = L"\\SystemRoot\\system32\\ntoskrnl.exe";
 static WCHAR DcKernelBaseName[] = L"ntoskrnl.exe";
@@ -294,6 +307,125 @@ DcCopyFile(
     return Destination + ROUND_TO_PAGES(Size);
 }
 
+/* Hive base block fields (sdk/lib/cmlib/hivedata.h, HBASE_BLOCK) */
+#define DC_HIVE_BLOCK_SIZE      0x1000
+#define DC_HIVE_SIGNATURE       0x66676572      /* "regf" */
+#define DC_HIVE_BOOT_RECOVER    0xFFC           /* HBASE_BLOCK.BootRecover */
+
+/* As HvpVerifyHiveHeader: a primary hive whose last write completed; the
+   size the hive takes, 0 if it is not one */
+static
+ULONG
+DcCheckHive(
+    _In_ PUCHAR Hive,
+    _In_ ULONG FileSize)
+{
+    PULONG Header = (PULONG)Hive;
+    ULONG Sum = 0, Length, i;
+
+    for (i = 0; i < 127; i++)
+        Sum ^= Header[i];
+    if (Sum == (ULONG)-1)
+        Sum = (ULONG)-2;
+    if (Sum == 0)
+        Sum = 1;
+
+    Length = Header[10];                        /* Length */
+    if (Header[0] != DC_HIVE_SIGNATURE ||
+        Header[1] != Header[2] ||               /* Sequence1, Sequence2 */
+        Header[5] != 1 || Header[6] < 3 ||      /* Major, Minor */
+        Header[7] != 0 ||                       /* Type: primary */
+        Header[8] != 1 ||                       /* Format: memory */
+        Header[11] != 1 ||                      /* Cluster */
+        Header[127] != Sum ||                   /* CheckSum */
+        !Length || (Length % DC_HIVE_BLOCK_SIZE) ||
+        Length > FileSize - DC_HIVE_BLOCK_SIZE)
+    {
+        return 0;
+    }
+    return DC_HIVE_BLOCK_SIZE + Length;
+}
+
+/* Read one hive file of the card to Destination; its size, 0 if it is
+   missing or not a complete primary hive */
+static
+ULONG
+DcReadCardHive(
+    _In_ PCSTR Path,
+    _In_ PUCHAR Destination,
+    _In_ PUCHAR Limit)
+{
+    DC_FAT_FILE File;
+    ULONG Size;
+
+    if (DcFatOpen(Path, &File) != 0)
+    {
+        DcPrintf("%s: %s\n", Path, DcFatError());
+        return 0;
+    }
+    if (File.Size < DC_HIVE_BLOCK_SIZE || File.Size > (ULONG)(Limit - Destination))
+    {
+        DcPrintf("%s: size %u\n", Path, File.Size);
+        return 0;
+    }
+    if (DcFatRead(&File, Destination, DC_HIVE_BLOCK_SIZE) != 0)
+    {
+        DcPrintf("%s: %s\n", Path, DcFatError());
+        return 0;
+    }
+    Size = DcCheckHive(Destination, File.Size);
+    if (!Size)
+    {
+        DcPrintf("%s: incomplete or not a hive\n", Path);
+        return 0;
+    }
+    if (DcFatRead(&File, Destination, Size) != 0)
+    {
+        DcPrintf("%s: %s\n", Path, DcFatError());
+        return 0;
+    }
+    return Size;
+}
+
+/*
+ * The SYSTEM hive of the card. The kernel writes SYSTEM, then SYSTEM.ALT
+ * (its copy), so when SYSTEM was left half written, SYSTEM.ALT holds the
+ * state before; the kernel is then told to write SYSTEM out in full (it
+ * does that for a hive the loader recovered).
+ */
+static
+ULONG
+DcLoadCardHive(
+    _In_ PUCHAR Destination,
+    _In_ PUCHAR Limit)
+{
+    ULONG Size;
+
+    if (!DcBootPartitionStart)
+        return 0;
+    if (DcFatMount(DcBootPartitionStart) != 0)
+    {
+        DcPrintf("Boot partition: %s\n", DcFatError());
+        return 0;
+    }
+
+    Size = DcReadCardHive("ReactOS\\System32\\Config\\SYSTEM", Destination, Limit);
+    if (Size)
+    {
+        *(PULONG)(Destination + DC_HIVE_BOOT_RECOVER) = 0;     /* HBOOT_NO_BOOT_RECOVER */
+        return Size;
+    }
+
+    Size = DcReadCardHive("ReactOS\\System32\\Config\\SYSTEM.ALT", Destination, Limit);
+    if (Size)
+    {
+        /* HBOOT_BOOT_RECOVERED_BY_HIVE_LOG: the value the kernel checks */
+        *(PULONG)(Destination + DC_HIVE_BOOT_RECOVER) = 1;
+        DcPrintf("SYSTEM hive taken from SYSTEM.ALT\n");
+    }
+    return Size;
+}
+
 /*
  * The NLS tables go right after the kernel image in one LoaderNlsData
  * block (as with NTLDR: ANSI, OEM and case tables, each page-aligned), the
@@ -312,14 +444,26 @@ DcLoadBootData(VOID)
     Next = DcCopyFile(Next, DcNlsCase, DcNlsCaseEnd, &DcNlsData.UnicodeCodePageData);
     DcNlsSize = (ULONG)(Next - DcNlsBase);
 
+    /* The card's hive, or the carried one; keep half of the memory free */
     DcHiveBase = Next;
-    DcHiveSize = (ULONG)(DcSystemHiveEnd - DcSystemHive);
-    Next = DcCopyFile(Next, DcSystemHive, DcSystemHiveEnd, &Hive);
+    DcHiveSize = DcLoadCardHive(Next, (PUCHAR)SH4_P1(DC_RAM_PHYS_BASE +
+                                                     DcLoaderBlock.u.Sh4.PhysicalMemorySize / 2));
+    DcHiveFromCard = (DcHiveSize != 0);
+    if (DcHiveFromCard)
+    {
+        Next += ROUND_TO_PAGES(DcHiveSize);
+    }
+    else
+    {
+        DcHiveSize = (ULONG)(DcSystemHiveEnd - DcSystemHive);
+        Next = DcCopyFile(Next, DcSystemHive, DcSystemHiveEnd, &Hive);
+    }
 
     if (Next > (PUCHAR)SH4_P1(DC_RAM_PHYS_BASE + DcLoaderBlock.u.Sh4.PhysicalMemorySize))
         DcFatal("not enough memory for the boot data");
 
-    DcPrintf("NLS tables: %u KB, SYSTEM hive: %u KB\n", DcNlsSize / 1024, DcHiveSize / 1024);
+    DcPrintf("NLS tables: %u KB, SYSTEM hive: %u KB, %s\n", DcNlsSize / 1024, DcHiveSize / 1024,
+             DcHiveFromCard ? "from the card (registry kept)" : "carried (MININT, registry not kept)");
 
     DcLoaderBlock.NlsData = &DcNlsData;
 
@@ -369,6 +513,8 @@ void DcLdrSetBootDisk(const uint8_t *MasterBootRecord)
         if (Entry[4] && Entry[4] != 0x05 && Entry[4] != 0x0F && Entry[4] != 0x85)
         {
             DcArcBootDevice = DcArcBootPartition;
+            DcBootPartitionStart = Entry[8] | (Entry[9] << 8) | (Entry[10] << 16) |
+                                   ((ULONG)Entry[11] << 24);
             break;
         }
     }
@@ -525,7 +671,11 @@ void DcLdrStartKernel(const DC_VIDEO_MODE *Mode, uint32_t MemorySize, uint32_t B
     LoaderBlock->ArcHalDeviceName = DcArcBootDevice;
     LoaderBlock->NtBootPathName = DcNtBootPath;
     LoaderBlock->NtHalPathName = DcNtBootPath;
-    LoaderBlock->LoadOptions = (DcSdPort == DC_SD_PORT_SCIF) ? DcLoadOptionsNoSerial : DcLoadOptions;
+    if (DcHiveFromCard)
+        LoaderBlock->LoadOptions = (DcSdPort == DC_SD_PORT_SCIF) ? DcLoadOptionsNoSerial : DcLoadOptions;
+    else
+        LoaderBlock->LoadOptions = (DcSdPort == DC_SD_PORT_SCIF) ? DcLoadOptionsVolatileNoSerial :
+                                                                   DcLoadOptionsVolatile;
 
     DcLoaderExtension.Size = sizeof(LOADER_PARAMETER_EXTENSION);
     DcLoaderExtension.MajorVersion = 5;

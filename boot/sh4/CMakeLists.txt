@@ -199,8 +199,10 @@ add_custom_command(
             ${REACTOS_SOURCE_DIR}/media/nls/src/c_437.txt
             ${REACTOS_SOURCE_DIR}/media/nls/src/c_20127.txt)
 
-# Registry hives, as for the LiveCD: the stub carries SYSTEM, the SD card
-# holds all of them in ReactOS/System32/Config (opened read-only: MININT)
+# Registry hives: the SD card holds them in ReactOS/System32/Config, which
+# the kernel keeps up to date; the stub loads SYSTEM from there. It also
+# carries a SYSTEM hive, for a boot without the card's (MININT, as the
+# LiveCD: nothing is kept). Copying Config to the card resets the registry.
 set(DC_HIVE_DIR ${CMAKE_CURRENT_BINARY_DIR}/hive)
 set(DC_HIVE_SYSTEM ${DC_HIVE_DIR}/system)
 set(DC_HIVE_NAMES SYSTEM SOFTWARE DEFAULT SAM SECURITY)
@@ -247,6 +249,7 @@ add_executable(dcldr
     fbcon.c
     rtl.c
     loader.c
+    dcfat.c
     ${REACTOS_SOURCE_DIR}/drivers/storage/dcsd/sdspi.c
     "${CMAKE_CURRENT_BINARY_DIR}/vgafont_data.c"
     "${CMAKE_CURRENT_BINARY_DIR}/payload.S")
@@ -259,7 +262,7 @@ target_include_directories(dcldr PRIVATE
     "${REACTOS_SOURCE_DIR}/drivers/storage/dcsd")
 
 # The stub needs no SEH and calls its own freestanding runtime
-set_source_files_properties(startup.S dcldr.c video.c fbcon.c rtl.c
+set_source_files_properties(startup.S dcldr.c video.c fbcon.c rtl.c dcfat.c
     ${REACTOS_SOURCE_DIR}/drivers/storage/dcsd/sdspi.c
     PROPERTIES COMPILE_OPTIONS "-ffreestanding;-fno-tree-loop-distribute-patterns")
 

@@ -55,6 +55,18 @@ void *memmove(void *Destination, const void *Source, size_t Count)
     return Destination;
 }
 
+int memcmp(const void *Buffer1, const void *Buffer2, size_t Count)
+{
+    const unsigned char *Left = Buffer1, *Right = Buffer2;
+
+    for (; Count; Count--, Left++, Right++)
+    {
+        if (*Left != *Right)
+            return *Left - *Right;
+    }
+    return 0;
+}
+
 size_t strlen(const char *String)
 {
     const char *End = String;
