@@ -755,6 +755,17 @@ OutputLine_def(FILE *fileDest, EXPORT *pexp)
         return 1;
     }
 
+    /* SH-4: the import libraries do not offer stubs. Its PE import
+       generator takes a name from the first DLL that has it, so a stub of
+       one DLL would hide the real function of another (shlwapi took
+       shcore's IsNetDrive stub instead of shell32's) */
+    if (gbImportLib && (giArch == ARCH_SH4) &&
+        ((pexp->uFlags & FL_STUB) || (pexp->nCallingConvention == CC_STUB)))
+    {
+        DbgPrint("OutputLine_def: skipping stub '%.*s'...\n", pexp->strName.len, pexp->strName.buf);
+        return 1;
+    }
+
     /* Handle import symbols */
     if (pexp->uFlags & FL_IMPSYM)
     {
