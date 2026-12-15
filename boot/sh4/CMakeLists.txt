@@ -173,7 +173,7 @@ set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     powrprof winspool comdlg32 rundll32 control sysdm
     console access intl input getuname
     notepad calc charmap winver regedit taskmgr write magnify fontview clipbrd
-    cards sol spider
+    cards sol spider riched20
     browseui explorer)
 set(DC_SDCARD_DRIVERS null dcvideo dcmaple)
 

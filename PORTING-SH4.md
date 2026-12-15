@@ -710,7 +710,17 @@ each area borrows from the closest existing design:
   Clipboard Viewer delay-loads it (only its Help menu fails), Calculator
   loads it by name. write.exe starts WordPad (stage 3). No Start menu
   shortcuts yet: there was no setup to create them; the programs run from
-  Start > Run.
+  Start > Run. riched20 (stage 3) is built for the Character Map, whose
+  dialog holds a RichEdit20W control. cardlib draws from one bitmap of the
+  68 card faces and backs, 2.1 MB at 32 bits per pixel, which GDI
+  allocates in one block of paged pool: the paged pool is 16 MB of
+  address space (`MI_MIN_INIT_PAGED_POOLSIZE`, page tables come as it
+  grows; 4 MB, one page directory entry, had room for the hives and
+  little more).
+* **Callbacks and the user-mode exception list.** As on x86,
+  `KeUserModeCallback` saves the TEB's exception list before the callback
+  and puts it back afterwards: frames a callback left registered would
+  point into its dead stack.
 * **Side-by-side common controls** (`\SystemRoot\winsxs`, the `sdcard`
   target in `boot/sh4/CMakeLists.txt`). Programs with a manifest
   (explorer: `explorer.exe.manifest` asks for Common-Controls 6.0) get the

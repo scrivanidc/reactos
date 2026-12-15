@@ -428,3 +428,33 @@ foreach(GAME sol spider)
     target_include_directories(sh4_${GAME}_objs PRIVATE ${CARDLIB_DIR})
 endforeach()
 
+#
+# riched20.dll (Rich Edit 2.0; ROADMAP-SH4.md stage 3, built early for the
+# Character Map, whose dialog holds a RichEdit20W control). Its type
+# library goes in the resources (sh4_typelib of boot/sh4/shell).
+#
+set(RICHED20_DIR ${WIN32_DIR}/riched20)
+set(RICHED20_GEN ${CMAKE_CURRENT_BINARY_DIR}/riched20_gen)
+sh4_typelib(sh4_riched20_tlb ${RICHED20_GEN}/riched_tom.tlb ${RICHED20_DIR}/riched_tom.idl)
+
+sh4_sources_from(RICHED20_SOURCE ${RICHED20_DIR}/CMakeLists.txt)
+add_library(sh4_riched20_objs OBJECT ${RICHED20_SOURCE})
+target_compile_definitions(sh4_riched20_objs PRIVATE _WINE __WINESRC__)
+target_include_directories(sh4_riched20_objs BEFORE PRIVATE ${WINE_INCLUDE} ${WINE_BINARY_INCLUDE})
+target_include_directories(sh4_riched20_objs PRIVATE ${RICHED20_DIR} ${RICHED20_GEN} ${PSEH_INCLUDE})
+set_target_properties(sh4_riched20_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_riched20_objs psdk xdk wineheaders sh4_riched20_tlb)
+
+sh4_pe_module(riched20
+    DLL
+    FILE riched20.dll
+    BASE 0x79ce0000
+    ENTRY _DllMain
+    SUBSYSTEM windows
+    SPEC ${RICHED20_DIR}/riched20.spec
+    OBJECTS sh4_riched20_objs
+    LIBRARIES sh4_um_wine sh4_um_uuid
+    IMPORTS ole32 oleaut32 usp10 imm32 user32 gdi32 msvcrt kernel32 ntdll
+    OLDNAMES
+    RESOURCES ${RICHED20_DIR}/version.rc
+    RC_DEPENDS ${RICHED20_GEN}/riched_tom.tlb)

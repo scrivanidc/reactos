@@ -60,7 +60,10 @@
 #define MI_MIN_PAGES_FOR_SYSPTE_TUNING          ((19 * _1MB) >> PAGE_SHIFT)
 #define MI_MIN_PAGES_FOR_SYSPTE_BOOST           ((32 * _1MB) >> PAGE_SHIFT)
 #define MI_MIN_PAGES_FOR_SYSPTE_BOOST_BOOST     ((256 * _1MB) >> PAGE_SHIFT)
-#define MI_MIN_INIT_PAGED_POOLSIZE              (4 * _1MB)
+/* Paged pool: address space only (page tables come as it grows), and the
+   hives (about 1.7 MB) live there; GDI puts each bitmap in one block
+   (the card games' 2.1 MB strip of cards did not fit in 4 MB) */
+#define MI_MIN_INIT_PAGED_POOLSIZE              (16 * _1MB)
 #define MI_MAX_INIT_NONPAGED_POOL_SIZE          (8 * _1MB)
 #define MI_MAX_NONPAGED_POOL_SIZE               (32 * _1MB)
 #define MI_SYSTEM_VIEW_SIZE                     (16 * _1MB)

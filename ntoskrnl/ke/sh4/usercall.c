@@ -150,11 +150,14 @@ KeUserModeCallback(IN ULONG RoutineIndex,
 {
     PKTHREAD Thread = KeGetCurrentThread();
     PKTRAP_FRAME TrapFrame = Thread->TrapFrame;
+    PTEB Teb = (PTEB)Thread->Teb;
     KSH4_CALLBACK_INFO Info;
     ULONG_PTR UserStack, StackLeft;
     PVOID NewStack = NULL;
+    PEXCEPTION_REGISTRATION_RECORD ExceptionList;
     ULONG GdiBatchCount;
     NTSTATUS Status;
+    static ULONG LeakReports;
 
     ASSERT(KeGetPreviousMode() == UserMode);
     ASSERT(TrapFrame && KiUserTrap(TrapFrame));
@@ -183,6 +186,9 @@ KeUserModeCallback(IN ULONG RoutineIndex,
     {
         ProbeForWrite((PVOID)UserStack, ArgumentLength + 8, sizeof(ULONG));
         RtlCopyMemory((PVOID)UserStack, Argument, ArgumentLength);
+
+        /* The user-mode exception list, restored after the callback */
+        ExceptionList = Teb->NtTib.ExceptionList;
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -206,10 +212,26 @@ KeUserModeCallback(IN ULONG RoutineIndex,
     /* GDI calls made by the callback may still sit in the TEB batch (text
        drawn for the kernel through USER32_CALLBACK_LPK, for one): run them
        now, while the DC is in the state the kernel set up. Keep the
-       callback's result on the user stack out of reach meanwhile. */
+       callback's result on the user stack out of reach meanwhile.
+
+       As on x86, the user-mode exception list is the one from before the
+       callback: a callback that returned with SEH frames still registered
+       (a try block left without unwinding it) would leave the TEB pointing
+       into the callback's dead stack, and the next frame the interrupted
+       code leaves would follow it (taskmgr: ExceptionList = 1). */
     _SEH2_TRY
     {
-        GdiBatchCount = ((PTEB)Thread->Teb)->GdiBatchCount;
+        if (Status != STATUS_CALLBACK_POP_STACK)
+        {
+            if ((Teb->NtTib.ExceptionList != ExceptionList) && (LeakReports < 16))
+            {
+                LeakReports++;
+                DPRINT1("KeUserModeCallback: callback %lu left the exception list at %p (was %p)\n",
+                        RoutineIndex, Teb->NtTib.ExceptionList, ExceptionList);
+            }
+            Teb->NtTib.ExceptionList = ExceptionList;
+        }
+        GdiBatchCount = Teb->GdiBatchCount;
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {

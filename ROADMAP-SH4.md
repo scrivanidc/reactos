@@ -40,11 +40,15 @@ PORTING-SH4.md, history in `git log`):
   saves and reopens a file on the card, Calculator computes, Registry
   Editor edits the persistent registry (kept across a reboot), winver,
   magnify, fontview and clipbrd run.
-* Next: the rest of stage 2. Task Manager stops on a misaligned read
-  (TEB exception list = 1 when user32 leaves the window procedure's SEH
-  frame); Character Map needs riched20 (its dialog holds a RichEdit20W
-  control); Solitaire and Spider get no card bitmap (one 2.1 MB GDI
-  bitmap, more than the 4 MB paged pool had free); Start menu shortcuts.
+* Paged pool of 16 MB (address space), riched20 built early (CDI
+  reactos20261215_0041): Solitaire and Spider play, fast (their 2.1 MB
+  strip of card bitmaps fits); Character Map selects and copies a
+  character. Spider's right columns do not fit 640x480, even maximized.
+* Next: the rest of stage 2. Task Manager stops on a misaligned read: the
+  TEB exception list is 1 when user32 leaves the SEH frame around the tab
+  control's window procedure (comctl32 `TAB_WindowProc`, while the main
+  dialog creates it); not a frame left by a callback (KeUserModeCallback
+  restores the list now, and saw no change). Start menu shortcuts.
 
 ## Stage 1: Control Panel and System Properties
 
