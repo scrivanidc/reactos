@@ -162,6 +162,23 @@ extern "C" {
   #define _wenviron  (*__p__wenviron())
   #define _pgmptr    (*__p__pgmptr())
   #define _wpgmptr   (*__p__wpgmptr())
+#elif defined(_M_SH) && !defined(_CRTBLD) && !defined(CRTDLL)
+  /* sh-elf-gcc ignores dllimport: read msvcrt's data through the import
+     address table slots (gen-idata.py labels them __imp_X) */
+  extern int *__imp___argc;
+  extern char ***__imp___argv;
+  extern wchar_t ***__imp___wargv;
+  extern char ***__imp__environ;
+  extern wchar_t ***__imp__wenviron;
+  extern char **__imp__pgmptr;
+  extern wchar_t **__imp__wpgmptr;
+  #define __argc     (*__imp___argc)
+  #define __argv     (*__imp___argv)
+  #define __wargv    (*__imp___wargv)
+  #define _environ   (*__imp__environ)
+  #define _wenviron  (*__imp__wenviron)
+  #define _pgmptr    (*__imp__pgmptr)
+  #define _wpgmptr   (*__imp__wpgmptr)
 #else /* !_M_CEE_PURE */
   _CRTIMP extern int __argc;
   _CRTIMP extern char **__argv;

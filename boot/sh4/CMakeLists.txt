@@ -171,6 +171,9 @@ set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     advapi32_vista rpcrt4 combase coml2 ole32 oleaut32 dccom
     kernelbase_ros shcore shlwapi dcshell userenv setupapi psapi shell32 shdocvw
     powrprof winspool comdlg32 rundll32 control sysdm
+    console access intl input getuname
+    notepad calc charmap winver regedit taskmgr write magnify fontview clipbrd
+    cards sol spider
     browseui explorer)
 set(DC_SDCARD_DRIVERS null dcvideo dcmaple)
 

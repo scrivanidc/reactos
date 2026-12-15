@@ -170,3 +170,261 @@ sh4_pe_module(sysdm
     IMPORTS advapi32 setupapi user32 gdi32 comctl32 comdlg32 msimg32 shell32 shlwapi ole32
             powrprof msvcrt kernel32 ntdll
     RESOURCES ${SYSDM_DIR}/sysdm.rc)
+
+#
+# console.dll (console window properties: options, font, layout,
+# colors), with the concfg settings library of consrv. It is listed under
+# the Control Panel's Cpls key, and a console window's Properties loads it
+# into the console program.
+#
+set(CONSOLE_DIR ${CPL_DIR}/console)
+set(CONCFG_DIR ${REACTOS_SOURCE_DIR}/win32ss/user/winsrv/concfg)
+sh4_sources_from(CONSOLE_SOURCE ${CONSOLE_DIR}/CMakeLists.txt)
+add_library(sh4_console_objs OBJECT ${CONSOLE_SOURCE} ${CONCFG_DIR}/font.c ${CONCFG_DIR}/settings.c)
+target_compile_definitions(sh4_console_objs PRIVATE UNICODE _UNICODE)
+target_include_directories(sh4_console_objs PRIVATE ${CONSOLE_DIR} ${CONCFG_DIR} ${PSEH_INCLUDE})
+set_target_properties(sh4_console_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_console_objs psdk xdk)
+
+sh4_pe_module(console
+    DLL
+    FILE console.dll
+    BASE 0x78900000
+    ENTRY _DllMain
+    SUBSYSTEM windows
+    SPEC ${CONSOLE_DIR}/console.spec
+    OBJECTS sh4_console_objs
+    LIBRARIES sh4_um_pseh
+    IMPORTS advapi32 user32 gdi32 comctl32 msvcrt kernel32 ntdll
+    RESOURCES ${CONSOLE_DIR}/console.rc)
+
+#
+# access.cpl (Accessibility Options)
+#
+set(ACCESS_DIR ${CPL_DIR}/access)
+sh4_sources_from(ACCESS_SOURCE ${ACCESS_DIR}/CMakeLists.txt)
+add_library(sh4_access_objs OBJECT ${ACCESS_SOURCE})
+target_compile_definitions(sh4_access_objs PRIVATE UNICODE _UNICODE)
+target_include_directories(sh4_access_objs PRIVATE ${ACCESS_DIR})
+set_target_properties(sh4_access_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_access_objs psdk xdk)
+
+sh4_pe_module(access
+    DLL
+    FILE access.cpl
+    BASE 0x79500000
+    ENTRY _DllMain
+    SUBSYSTEM windows
+    SPEC ${ACCESS_DIR}/access.spec
+    OBJECTS sh4_access_objs
+    IMPORTS user32 gdi32 advapi32 comctl32 msvcrt kernel32
+    RESOURCES ${ACCESS_DIR}/access.rc)
+
+#
+# intl.cpl (Regional and Language Options)
+#
+set(INTL_DIR ${CPL_DIR}/intl)
+sh4_sources_from(INTL_SOURCE ${INTL_DIR}/CMakeLists.txt)
+add_library(sh4_intl_objs OBJECT ${INTL_SOURCE})
+target_compile_definitions(sh4_intl_objs PRIVATE UNICODE _UNICODE)
+target_include_directories(sh4_intl_objs PRIVATE ${INTL_DIR} ${PSEH_INCLUDE})
+set_target_properties(sh4_intl_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_intl_objs psdk xdk)
+
+sh4_pe_module(intl
+    DLL
+    FILE intl.cpl
+    BASE 0x749d0000
+    ENTRY _DllMain
+    SUBSYSTEM windows
+    SPEC ${INTL_DIR}/intl.spec
+    OBJECTS sh4_intl_objs
+    IMPORTS user32 comctl32 advapi32 setupapi shlwapi shell32 msvcrt kernel32 ntdll
+    RESOURCES ${INTL_DIR}/intl.rc)
+
+#
+# input.dll (Text Services and Input Languages: keyboard layouts; the
+# Languages page of intl.cpl opens it)
+#
+set(INPUT_DIR ${CPL_DIR}/input)
+sh4_sources_from(INPUT_SOURCE ${INPUT_DIR}/CMakeLists.txt)
+add_library(sh4_input_objs OBJECT ${INPUT_SOURCE})
+target_compile_definitions(sh4_input_objs PRIVATE UNICODE _UNICODE)
+target_include_directories(sh4_input_objs PRIVATE ${INPUT_DIR} ${PSEH_INCLUDE})
+set_target_properties(sh4_input_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_input_objs psdk xdk)
+
+sh4_pe_module(input
+    DLL
+    FILE input.dll
+    BASE 0x74a90000
+    ENTRY _DllMain
+    SUBSYSTEM windows
+    SPEC ${INPUT_DIR}/input.spec
+    OBJECTS sh4_input_objs
+    IMPORTS advapi32 user32 comctl32 gdi32 msvcrt kernel32 setupapi
+    RESOURCES ${INPUT_DIR}/input.rc)
+
+#
+# getuname.dll (Unicode character names: Character Map)
+#
+set(GETUNAME_DIR ${WIN32_DIR}/getuname)
+add_library(sh4_getuname_objs OBJECT ${GETUNAME_DIR}/getuname.c)
+target_compile_definitions(sh4_getuname_objs PRIVATE UNICODE _UNICODE)
+set_target_properties(sh4_getuname_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_getuname_objs psdk xdk)
+
+sh4_pe_module(getuname
+    DLL
+    FILE getuname.dll
+    BASE 0x750b0000
+    ENTRY _DllMain
+    SUBSYSTEM windows
+    SPEC ${GETUNAME_DIR}/getuname.spec
+    OBJECTS sh4_getuname_objs
+    IMPORTS user32 msvcrt kernel32 ntdll
+    RESOURCES ${GETUNAME_DIR}/getuname.rc)
+
+#
+# Accessories (ROADMAP-SH4.md stage 2). Each program is an upstream
+# directory of base/applications built unchanged: sh4_accessory(<name>
+# <directory> <entry> [CXX] [SOURCES ...] [DEFINITIONS ...] [LIBRARIES ...]
+# IMPORTS ... [DELAY_IMPORTS ...] [RC <.rc file>]). SOURCES replaces the
+# source list of the upstream CMakeLists.txt, for one that names its files
+# in add_executable; RC defaults to rsrc.rc. The entry point is the GUI
+# startup of boot/sh4/cpprt (_wWinMainCRTStartup or _WinMainCRTStartup).
+#
+function(sh4_accessory NAME DIR ENTRY)
+    cmake_parse_arguments(ACC "CXX" "" "SOURCES;DEFINITIONS;LIBRARIES;IMPORTS;DELAY_IMPORTS;RC" ${ARGN})
+    if(ACC_SOURCES)
+        set(_source ${ACC_SOURCES})
+    elseif(ACC_CXX)
+        sh4_sources_from(_source ${DIR}/CMakeLists.txt CXX)
+    else()
+        sh4_sources_from(_source ${DIR}/CMakeLists.txt)
+    endif()
+    add_library(sh4_${NAME}_objs OBJECT ${_source})
+    target_compile_definitions(sh4_${NAME}_objs PRIVATE ${ACC_DEFINITIONS})
+    target_include_directories(sh4_${NAME}_objs PRIVATE ${DIR} ${PSEH_INCLUDE})
+    if(ACC_CXX)
+        target_include_directories(sh4_${NAME}_objs PRIVATE ${CPP_INCLUDE})
+    endif()
+    set_target_properties(sh4_${NAME}_objs PROPERTIES SH4_USER_MODE TRUE)
+    add_dependencies(sh4_${NAME}_objs psdk xdk)
+    if(NOT ACC_RC)
+        set(ACC_RC ${DIR}/rsrc.rc)
+    endif()
+    if(ACC_DELAY_IMPORTS)
+        set(_delay DELAY_IMPORTS ${ACC_DELAY_IMPORTS})
+    endif()
+    sh4_pe_module(${NAME}
+        FILE ${NAME}.exe
+        BASE 0x01000000
+        ENTRY ${ENTRY}
+        SUBSYSTEM windows
+        OBJECTS sh4_${NAME}_objs
+        LIBRARIES sh4_um_crtinit ${ACC_LIBRARIES}
+        IMPORTS ${ACC_IMPORTS}
+        ${_delay}
+        RESOURCES ${ACC_RC})
+endfunction()
+
+# hhctrl.ocx (HTML Help) is not built: the Clipboard Viewer delay-loads
+# it, so only its Help menu fails. Calculator loads it by name.
+sh4_pe_declare_import(hhctrl hhctrl.ocx ${WIN32_DIR}/hhctrl.ocx/hhctrl.ocx.spec)
+
+sh4_accessory(notepad ${APPS_DIR}/notepad _wWinMainCRTStartup
+    DEFINITIONS UNICODE _UNICODE _DEBUG=1
+    IMPORTS user32 gdi32 comctl32 comdlg32 advapi32 shell32 msvcrt kernel32)
+
+sh4_accessory(calc ${APPS_DIR}/calc _wWinMainCRTStartup
+    DEFINITIONS UNICODE _UNICODE
+    IMPORTS advapi32 comctl32 user32 shell32 gdi32 msvcrt kernel32
+    RC ${APPS_DIR}/calc/resource.rc)
+
+sh4_accessory(charmap ${APPS_DIR}/charmap _wWinMainCRTStartup
+    DEFINITIONS UNICODE _UNICODE
+    IMPORTS getuname advapi32 user32 gdi32 comctl32 msvcrt kernel32
+    RC ${APPS_DIR}/charmap/charmap.rc)
+
+sh4_accessory(winver ${APPS_DIR}/winver _wWinMainCRTStartup
+    DEFINITIONS UNICODE _UNICODE
+    IMPORTS advapi32 user32 shell32 comctl32 msvcrt kernel32
+    RC ${APPS_DIR}/winver/winver.rc)
+
+sh4_accessory(regedit ${APPS_DIR}/regedit _wWinMainCRTStartup
+    DEFINITIONS UNICODE _UNICODE _DEBUG=1 _CRT_NON_CONFORMING_SWPRINTFS
+    LIBRARIES sh4_um_uuid sh4_um_wine
+    IMPORTS user32 gdi32 advapi32 ole32 shell32 comctl32 comdlg32 shlwapi msvcrt kernel32 ntdll
+    RC ${APPS_DIR}/regedit/regedit.rc)
+
+sh4_accessory(taskmgr ${APPS_DIR}/taskmgr _wWinMainCRTStartup
+    DEFINITIONS UNICODE _UNICODE
+    IMPORTS advapi32 user32 gdi32 shell32 shlwapi comctl32 msvcrt kernel32 ntdll
+    RC ${APPS_DIR}/taskmgr/taskmgr.rc)
+
+# write.exe starts WordPad (stage 3)
+sh4_accessory(write ${APPS_DIR}/write _wWinMainCRTStartup
+    SOURCES ${APPS_DIR}/write/write.c
+    DEFINITIONS UNICODE _UNICODE
+    IMPORTS user32 gdi32 msvcrt kernel32)
+
+sh4_accessory(magnify ${APPS_DIR}/magnify _WinMainCRTStartup
+    LIBRARIES sh4_um_winmaincrt
+    IMPORTS user32 gdi32 comctl32 advapi32 shell32 msvcrt kernel32
+    RC ${APPS_DIR}/magnify/magnify.rc)
+
+sh4_accessory(fontview ${APPS_DIR}/fontview _wWinMainCRTStartup
+    DEFINITIONS UNICODE _UNICODE
+    IMPORTS comdlg32 gdi32 shell32 user32 msvcrt kernel32 advapi32
+    RC ${APPS_DIR}/fontview/fontview.rc)
+
+sh4_accessory(clipbrd ${APPS_DIR}/clipbrd _wWinMainCRTStartup
+    DEFINITIONS UNICODE _UNICODE
+    IMPORTS user32 gdi32 comdlg32 shell32 msvcrt kernel32
+    DELAY_IMPORTS hhctrl
+    RC ${APPS_DIR}/clipbrd/clipbrd.rc)
+
+#
+# cards.dll and cardlib (the card games' bitmaps and engine), Solitaire
+# and Spider
+#
+set(CARDS_DIR ${WIN32_DIR}/cards)
+add_library(sh4_cards_objs OBJECT ${CARDS_DIR}/cards.c)
+target_compile_definitions(sh4_cards_objs PRIVATE UNICODE _UNICODE CARDSTYLE_DEFAULT)
+set_target_properties(sh4_cards_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_cards_objs psdk xdk)
+
+sh4_pe_module(cards
+    DLL
+    FILE cards.dll
+    BASE 0x78b60000
+    ENTRY _DllMain
+    SUBSYSTEM windows
+    SPEC ${CARDS_DIR}/cards.spec
+    OBJECTS sh4_cards_objs
+    IMPORTS user32 gdi32 msvcrt kernel32
+    RESOURCES ${CARDS_DIR}/cards.rc)
+
+set(CARDLIB_DIR ${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/cardlib)
+sh4_sources_from(CARDLIB_SOURCE ${CARDLIB_DIR}/CMakeLists.txt CXX)
+add_library(sh4_cardlib OBJECT ${CARDLIB_SOURCE})
+target_compile_definitions(sh4_cardlib PRIVATE UNICODE _UNICODE)
+target_compile_options(sh4_cardlib PRIVATE -Wno-unused-but-set-variable)
+target_include_directories(sh4_cardlib PRIVATE ${CARDLIB_DIR} ${CPP_INCLUDE})
+set_target_properties(sh4_cardlib PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_cardlib psdk xdk)
+
+foreach(GAME sol spider)
+    if(GAME STREQUAL sol)
+        set(GAME_DIR ${APPS_DIR}/games/solitaire)
+    else()
+        set(GAME_DIR ${APPS_DIR}/games/spider)
+    endif()
+    sh4_accessory(${GAME} ${GAME_DIR} _wWinMainCRTStartup CXX
+        DEFINITIONS UNICODE _UNICODE
+        LIBRARIES sh4_cardlib sh4_um_cpprt
+        IMPORTS advapi32 comctl32 shell32 user32 gdi32 msvcrt kernel32)
+    target_include_directories(sh4_${GAME}_objs PRIVATE ${CARDLIB_DIR})
+endforeach()
+

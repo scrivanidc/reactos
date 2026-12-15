@@ -81,6 +81,10 @@ besides the usual host tools (CMake, Ninja, Python 3, mkisofs):
   * `sh-elf-gcc` ignores `__declspec(dllimport)`: a data import must be
     written as `*__imp_<name>` in the source, as `ndk/rtltypes.h` does for
     `NlsMbCodePageTag` on SH. Functions need nothing (thunks, see below).
+    The CRT headers do it for msvcrt's data on `_M_SH` (outside the CRT's
+    own build): `__argc`, `__argv`, `__wargv`, `_environ`, `_wenviron`,
+    `_pgmptr` and `_wpgmptr` read the import slots (`stdlib.h`), `_iob`
+    is `__iob_func()` (`stdio.h`, as for `_M_CEE_PURE`).
   * The PE machine field is `IMAGE_FILE_MACHINE_SH3` (0x1A2), not SH4
     (0x1A6): the loader accepts it, and kernel32 maps it to
     `PROCESSOR_ARCHITECTURE_SHX`.
@@ -309,6 +313,11 @@ each area borrows from the closest existing design:
   * Data imports (`DATA` in the `.def`) get an IAT slot labelled both
     `__imp_X` and `___imp_X` (the C name `__imp_X` with the sh-elf
     underscore), and no thunk.
+  * The imports come from the undefined symbols of every object and
+    archive member given, linked or not: a member that only some modules
+    use and that calls new functions (the ANSI `WinMainCRTStartup`) is a
+    library of its own (`sh4_um_winmaincrt`), or every module of the
+    library imports them.
   * Forwarded exports (`kernel32` to `ntdll`) put the address of their
     `"dll.Function"` string, inside the export directory, in the address
     table.
@@ -687,7 +696,21 @@ each area borrows from the closest existing design:
   the `RunOnceEx\Finalize` entry of `hivesft.inf` (the last step of
   setup, run through iernonce.dll, which needs C++ exceptions).
   advapi32 and setupapi are the full upstream modules (their RPC clients
-  generated with `add_rpc_files`, like rpcrt4's users).
+  generated with `add_rpc_files`, like rpcrt4's users). console.dll (with
+  consrv's concfg library: a console window's Properties loads it into the
+  console program), access.cpl, intl.cpl, input.dll (opened from intl's
+  Languages page through rundll32) and getuname.dll are upstream too.
+  intl.cpl enumerates every code page; the NLS files of the missing ones
+  only log "Invalid CP".
+* **Accessories** (`boot/sh4/apps`, `sh4_accessory()`): notepad, calc,
+  charmap, winver, regedit, taskmgr, write, magnify, fontview, clipbrd,
+  Solitaire and Spider (cardlib and cards.dll), each the upstream directory
+  unchanged, with the GUI entry points of `boot/sh4/cpprt` (magnify is the
+  ANSI one, `winmaincrt_sh4.c`). hhctrl.ocx (HTML Help) is not built: the
+  Clipboard Viewer delay-loads it (only its Help menu fails), Calculator
+  loads it by name. write.exe starts WordPad (stage 3). No Start menu
+  shortcuts yet: there was no setup to create them; the programs run from
+  Start > Run.
 * **Side-by-side common controls** (`\SystemRoot\winsxs`, the `sdcard`
   target in `boot/sh4/CMakeLists.txt`). Programs with a manifest
   (explorer: `explorer.exe.manifest` asks for Common-Controls 6.0) get the

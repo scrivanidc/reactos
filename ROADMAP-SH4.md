@@ -33,8 +33,18 @@ PORTING-SH4.md, history in `git log`):
   lists 6 objects.
 * Side-by-side comctl32 6.0 (winsxs on the card): the Start button shows
   the ReactOS logo; renaming and properties work with the v6 controls.
-* Next: the rest of stage 1 (console, access, intl and input CPLs;
-  getuname; check that each Control Panel item opens), then stage 2.
+* Stage 1 done, stage 2 mostly (CDI reactos20261214_2041): console.dll, access.cpl, intl.cpl, input.dll and
+  getuname.dll; the Control Panel lists System, Accessibility, Regional
+  and Language Options and Console, and each opens (intl's Languages >
+  Details opens input.dll); cmd's Properties opens console.dll. Notepad
+  saves and reopens a file on the card, Calculator computes, Registry
+  Editor edits the persistent registry (kept across a reboot), winver,
+  magnify, fontview and clipbrd run.
+* Next: the rest of stage 2. Task Manager stops on a misaligned read
+  (TEB exception list = 1 when user32 leaves the window procedure's SEH
+  frame); Character Map needs riched20 (its dialog holds a RichEdit20W
+  control); Solitaire and Spider get no card bitmap (one 2.1 MB GDI
+  bitmap, more than the 4 MB paged pool had free); Start menu shortcuts.
 
 ## Stage 1: Control Panel and System Properties
 

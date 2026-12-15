@@ -9,7 +9,10 @@
 # global constructors and destructors of a module (crtinit_sh4.c) and the
 # entry points that run them (dllcrt_sh4.c, wwinmaincrt_sh4.c). A C++
 # DLL links both, with ENTRY __DllMainCRTStartup, and imports msvcrt; a
-# Unicode GUI program the same, with ENTRY _wWinMainCRTStartup.
+# Unicode GUI program the same, with ENTRY _wWinMainCRTStartup. An ANSI
+# GUI program adds sh4_um_winmaincrt (ENTRY _WinMainCRTStartup): it is a
+# library of its own because gen-idata.py imports what every member of a
+# module's archives refers to, linked or not.
 #
 
 set(CPPRT_INCLUDES
@@ -26,3 +29,7 @@ add_dependencies(sh4_um_cpprt psdk xdk)
 add_library(sh4_um_crtinit OBJECT crtinit_sh4.c dllcrt_sh4.c wwinmaincrt_sh4.c)
 set_target_properties(sh4_um_crtinit PROPERTIES SH4_USER_MODE TRUE)
 add_dependencies(sh4_um_crtinit psdk xdk)
+
+add_library(sh4_um_winmaincrt OBJECT winmaincrt_sh4.c)
+set_target_properties(sh4_um_winmaincrt PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_um_winmaincrt psdk xdk)

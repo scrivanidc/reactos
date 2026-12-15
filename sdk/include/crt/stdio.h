@@ -88,7 +88,9 @@ extern "C" {
 #ifndef _STDIO_DEFINED
   _CRTIMP FILE *__cdecl __iob_func(void);
   _CRTDATA(extern FILE _iob[];)
-#ifdef _M_CEE_PURE
+#if defined(_M_CEE_PURE) || (defined(_M_SH) && !defined(_CRTBLD) && !defined(CRTDLL))
+/* SH: sh-elf-gcc ignores dllimport, so the array is reached by msvcrt's
+   function */
 #define _iob __iob_func()
 #endif
 #endif
