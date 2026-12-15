@@ -14,11 +14,27 @@ memory before and after. Order: what the user sees first, then what the
 later stages depend on.
 
 Built so far: kernel, HAL and drivers (SD card, video, Maple input,
-paging file), csrss/winsrv, win32k, gdi32, user32, comctl32, the COM DLLs
-(rpcrt4, combase, ole32, oleaut32), shell32, shlwapi, shdocvw, browseui,
-explorer, cmd.exe; a reduced advapi32 (registry, some security), userenv
-and setupapi; the persistent registry on the card. dcwin32.exe stands in
-for winlogon and userinit.
+paging file), csrss/winsrv, win32k, gdi32, user32, comctl32 (5.82 and,
+through winsxs, 6.0), the COM DLLs (rpcrt4, combase, ole32, oleaut32),
+shell32, shlwapi, shdocvw, browseui, explorer, cmd.exe; the full advapi32
+and setupapi, a small userenv; the persistent registry on the card.
+dcwin32.exe stands in for winlogon and userinit.
+
+Progress (update at every console-confirmed step; details in
+PORTING-SH4.md, history in `git log`):
+
+* 2026-12-14, before stage 1: persistent registry (62880511); shell file
+  operations without COM marshaling, display started before the shell
+  (db263f89).
+* Stage 1, first part done (f4711090, CDI reactos20261214_2041): rundll32,
+  control, comdlg32, winspool, powrprof, sysdm.cpl, full advapi32 and
+  setupapi. Console-confirmed: My Computer > Properties shows System
+  Properties (Sega Dreamcast, SH-4 SH7091 200 MHz, 15 MB); `control`
+  lists 6 objects.
+* Side-by-side comctl32 6.0 (winsxs on the card): the Start button shows
+  the ReactOS logo; renaming and properties work with the v6 controls.
+* Next: the rest of stage 1 (console, access, intl and input CPLs;
+  getuname; check that each Control Panel item opens), then stage 2.
 
 ## Stage 1: Control Panel and System Properties
 
@@ -130,7 +146,8 @@ the Date and Time applet syncs the clock.
 * winhlp32 (help files); HTML Help needs mshtml (Gecko): out of scope
 * screen savers, the remaining games and command-line utilities (xcopy,
   find, more, sort...), cmd's utilities
-* activation contexts (comctl32 v6 manifests), lpk.dll
+* lpk.dll; `systemcompatible.manifest` (the default activation context:
+  comctl32 5.82 and GdiPlus) once gdiplus is built
 
 Out of scope for now: Internet Explorer and HTML rendering (Gecko is too
 large for 16 MB), the MSI installer, Direct3D and OpenGL (the PowerVR2 is

@@ -686,6 +686,28 @@ each area borrows from the closest existing design:
   which System Properties shows without SMBIOS. `dreamcast.inf` deletes
   the `RunOnceEx\Finalize` entry of `hivesft.inf` (the last step of
   setup, run through iernonce.dll, which needs C++ exceptions).
+  advapi32 and setupapi are the full upstream modules (their RPC clients
+  generated with `add_rpc_files`, like rpcrt4's users).
+* **Side-by-side common controls** (`\SystemRoot\winsxs`, the `sdcard`
+  target in `boot/sh4/CMakeLists.txt`). Programs with a manifest
+  (explorer: `explorer.exe.manifest` asks for Common-Controls 6.0) get the
+  version 6 classes: the Button with image lists (the ReactOS logo of the
+  Start button, `BCM_SETIMAGELIST`), the v6 Edit, ListBox, ComboBox,
+  Static and toolbar, and the themed ScrollBar. ntdll's activation
+  context code turns the processor architecture `*` into `none` on SH-4,
+  so the card gets the x86 manifests of comctl32 rewritten with
+  `processorArchitecture="none"` and a copy of comctl32.dll in each
+  assembly directory (`none_microsoft.windows.common-controls_..._5.82...`
+  and `..._6.0...`), the x86 layout. Both manifests are needed: comctl32
+  registers its classes once in the 5.82 context (unversioned names) and
+  once in the 6.0 one. With only the 6.0 manifest the first pass ran in
+  explorer's own 6.0 context, the theming code's lookup of the system
+  ScrollBar asked user32 for "6.0.2600.2982!ScrollBar", user32 called
+  comctl32's `RegisterClassNameW`, which ran the registration again: an
+  endless recursion that used up the paged pool (GDI bitmaps) and left a
+  black screen. `systemcompatible.manifest` (the default context of
+  programs without a manifest) is not installed: it also names GdiPlus
+  (stage 3).
 * **Shell and Desktop** (`boot/sh4/shell`). kernelbase_ros, shcore,
   shlwapi, shell32, shdocvw, browseui and explorer are built from upstream,
   plus a small userenv (profile directories from the ProfileList key,
@@ -728,6 +750,21 @@ each area borrows from the closest existing design:
     mpr, fmifs, netapi32, secur32, mlang, urlmon, windowscodecs. shdocvw's
     registration of the Wine classes needs atl100 and fails
     (E_NOINTERFACE); the shell works without them.
+  * No cross-apartment COM (no npfs/rpcss, ROADMAP-SH4.md stage 4):
+    shell32 falls back where marshaling an interface to a worker thread
+    fails. `CRecyclerDropTarget` deletes on the calling thread,
+    `CFSDropTarget` drops synchronously, the properties dialog thread gets
+    a clone of the data object (`item_prop.cpp`, `SHELL_CloneDataObject`).
+    Deleting a file used to crash explorer (Release of a NULL stream).
+  * msvfw32 is not built: comctl32's animate control (`animate.c`,
+    `_M_SH`) is created without it and fails only to open a clip, so the
+    file operation progress dialog appears (with a still bar);
+    `CProgressDialog` (browseui) releases `StartProgressDialog`'s wait if
+    its dialog cannot be created, which had frozen explorer's desktop
+    thread.
+  * dcwin32 calls `GetDC(NULL)` before it starts explorer: win32k loads
+    the system cursors at the first display DC, and classes registered
+    before that kept a NULL cursor (an hourglass over the desktop).
   * Open: explorer exits on a CRT assert in `CDefView.cpp:1043` (Details
     view columns, `SHGetLVColumnSubItem`); dcwin32 starts it again.
 

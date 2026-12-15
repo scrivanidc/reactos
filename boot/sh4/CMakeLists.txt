@@ -309,6 +309,31 @@ foreach(MODULE ${DC_SDCARD_DRIVERS})
          COMMAND ${CMAKE_COMMAND} -E copy ${MODULE_PE} ${DC_SDCARD_SYSTEM32}/drivers/)
     list(APPEND DC_SDCARD_MODULE_TARGETS ${MODULE}_pe)
 endforeach()
+# Side-by-side common controls (\SystemRoot\winsxs): applications with a
+# manifest (explorer, the shell) get the 6.0 classes (Button with image
+# lists, themed controls). comctl32 registers its classes once in the 5.82
+# context (unversioned names) and once in the 6.0 context: without the 5.82
+# manifest the first pass runs in the caller's 6.0 context, the system
+# ScrollBar lookup of the theming code finds no class and calls back into
+# comctl32 without end. On SH-4 ntdll's actctx resolves the "*" processor
+# architecture to "none", so the x86 manifests are rewritten for it, and
+# comctl32.dll gets a copy in each assembly directory, as on x86
+set(DC_SXS_COMCTL32 none_microsoft.windows.common-controls_6595b64144ccf1df_5.82.2600.2982_none_deadbeef
+                    none_microsoft.windows.common-controls_6595b64144ccf1df_6.0.2600.2982_none_deadbeef)
+get_property(DC_COMCTL32_PE GLOBAL PROPERTY SH4_PE_comctl32)
+set(DC_SDCARD_WINSXS ${DC_OUTPUT_DIR}/sdcard/ReactOS/winsxs)
+set(DC_SXS_COMMANDS)
+foreach(SXS ${DC_SXS_COMCTL32})
+    string(REGEX REPLACE "^none_" "x86_" SXS_X86 ${SXS})
+    file(READ ${REACTOS_SOURCE_DIR}/dll/win32/comctl32/${SXS_X86}.manifest DC_SXS_MANIFEST)
+    string(REPLACE "processorArchitecture=\"x86\"" "processorArchitecture=\"none\"" DC_SXS_MANIFEST "${DC_SXS_MANIFEST}")
+    file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/${SXS}.manifest "${DC_SXS_MANIFEST}")
+    list(APPEND DC_SXS_COMMANDS
+         COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_SDCARD_WINSXS}/${SXS}
+         COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_BINARY_DIR}/${SXS}.manifest ${DC_SDCARD_WINSXS}/manifests/
+         COMMAND ${CMAKE_COMMAND} -E copy ${DC_COMCTL32_PE} ${DC_SDCARD_WINSXS}/${SXS}/comctl32.dll)
+endforeach()
+
 add_custom_target(sdcard
     COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_SDCARD_SYSTEM32}/Config
     COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_SDCARD_SYSTEM32}/drivers
@@ -320,6 +345,8 @@ add_custom_target(sdcard
     COMMAND ${CMAKE_COMMAND} -E copy ${DC_NLS_ANSI} ${DC_NLS_OEM} ${DC_NLS_ASCII} ${DC_NLS_CASE} ${DC_SDCARD_SYSTEM32}/
     COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_OUTPUT_DIR}/sdcard/ReactOS/Fonts
     COMMAND ${CMAKE_COMMAND} -E copy ${DC_FONTS} ${DC_OUTPUT_DIR}/sdcard/ReactOS/Fonts/
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_SDCARD_WINSXS}/manifests
+    ${DC_SXS_COMMANDS}
     DEPENDS ntdll_pe smss_pe dchello_pe ${DC_SDCARD_MODULE_TARGETS} ${DC_HIVE_FILES}
             ${DC_NLS_ANSI} ${DC_NLS_OEM} ${DC_NLS_ASCII}
     COMMENT "Collecting the SD card files in ${DC_OUTPUT_DIR}/sdcard")
