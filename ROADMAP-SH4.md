@@ -48,8 +48,15 @@ PORTING-SH4.md, history in `git log`):
   RtlpSetExceptionList, CDI reactos20261215_2045): Task Manager opens, and
   its Applications, Processes and Performance tabs work; the SEH frame
   list check reports nothing across the desktop.
-* Next: the rest of stage 2: Start menu shortcuts; Spider's layout at
-  640x480.
+* Milestone tag console-ok-control-panel (79f3fc09).
+* Stage 2 done (CDI reactos20261215_2128 + spider.exe): dcwin32 makes
+  the Start menu, desktop and Quick Launch shortcuts from shortcuts.inf
+  (programs not built are left out); every accessory starts from the
+  Start menu; Task Manager ends a process; Spider fits 640x480 with
+  narrower cards (56 pixels); a sent message's KEVENT is in nonpaged
+  memory now (win32k stopped on a page fault at DISPATCH_LEVEL with four
+  programs open; the same load ran without a stop afterwards).
+* Next: the boot presentation (after stage 2), then stage 3.
 
 ## Stage 1: Control Panel and System Properties
 
@@ -82,6 +89,31 @@ Acceptance: each program starts from the Start menu; Notepad opens, edits
 and saves a file on the card (open/save dialogs); Calculator computes;
 Registry Editor browses and edits the persistent registry; Task Manager
 lists processes and ends one; Solitaire plays.
+
+## After stage 2: boot presentation
+
+A short stage between 2 and 3 (decided 2026-12-15), so the console boots
+like a released system instead of a bring-up board.
+
+* Stub screen: a clean default screen (ReactOS name and logo, version,
+  RAM, SD card state, "Loading..."); the current diagnostic screen
+  (SH-4 registers, caches, MMU, SD speed test) only while a controller
+  button is held at boot, and always on the serial port.
+* Kernel boot logo: the ReactOS logo and progress bar of `ntoskrnl/inbv`
+  (bootanim) on the framebuf boot video driver. Needs the inbv bitmaps in
+  the SH-4 ntoskrnl (no kernel resources are built yet) and the 4-bit
+  palette shown at 32 bits per pixel. The stub passes no `SOS` and no
+  `DEBUGPORT=SCREEN` by default (logo mode); the held button keeps
+  today's text mode. The serial log is unchanged in both modes.
+* Measure what the bitmaps cost in kernel memory (16 MB of RAM); free
+  them after boot if they weigh.
+* The desktop version text comes from `git describe` (last annotated
+  milestone tag, commits since, hash): keep it; milestone tags must be
+  annotated.
+
+Acceptance: a default boot shows the clean stub screen, then the logo
+with the moving bar, then the desktop; holding the button shows the
+diagnostic screen and the kernel text, as today.
 
 ## Stage 3: Rich text and images
 
@@ -167,6 +199,25 @@ the Date and Time applet syncs the clock.
 Out of scope for now: Internet Explorer and HTML rendering (Gecko is too
 large for 16 MB), the MSI installer, Direct3D and OpenGL (the PowerVR2 is
 driven as a plain framebuffer).
+
+## Experiments and later touches
+
+Optional items, each behind an on/off switch, tried once the stages above
+are done.
+
+* Virtual desktop: a desktop larger than the 640x480 the Dreamcast sends
+  to the monitor (1024x768 at 32 bits per pixel takes 3 MB of the 8 MB of
+  VRAM, no RAM), the screen showing a 640x480 view that follows the mouse
+  to the edges (the start address and line size of the PowerVR2
+  framebuffer move the view). In the display drivers (dcvideo, framebuf)
+  and the cursor; off by default, switched in the registry or the stub.
+  A real 1024x768 output is not possible: the VGA output of the Dreamcast
+  stays at 31 kHz with a fixed pixel clock.
+* Spider's narrower cards look slightly washed out (corner indices and
+  pips): sharpen the scaled bitmaps (a sharper filter than the area
+  average, or a light unsharp pass), and use the free space on the left
+  of the stacks (their placement leaves a wider margin on the left than
+  on the right) for one or two more pixels per card.
 
 ## Memory
 

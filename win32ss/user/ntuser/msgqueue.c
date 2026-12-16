@@ -14,7 +14,12 @@ DBG_DEFAULT_CHANNEL(UserMsgQ);
 /* GLOBALS *******************************************************************/
 
 static PPAGED_LOOKASIDE_LIST pgMessageLookasideList;
-static PPAGED_LOOKASIDE_LIST pgSendMsgLookasideList;
+/* Nonpaged: a sent message holds the KEVENT its sender waits on, which the
+   dispatcher touches at DISPATCH_LEVEL (KeSetEvent, and the timer of a
+   wait with a timeout); paged out, it stops the system with a page fault
+   at raised IRQL (seen on the Dreamcast, whose 16 MB page out the paged
+   pool) */
+static PNPAGED_LOOKASIDE_LIST pgSendMsgLookasideList;
 INT PostMsgCount = 0;
 INT SendMsgCount = 0;
 PUSER_MESSAGE_QUEUE gpqCursor;
@@ -41,16 +46,16 @@ MsqInitializeImpl(VOID)
                                   TAG_USRMSG,
                                   256);
    // Setup Send Messages
-   pgSendMsgLookasideList = ExAllocatePoolWithTag(NonPagedPool, sizeof(PAGED_LOOKASIDE_LIST), TAG_USRMSG);
+   pgSendMsgLookasideList = ExAllocatePoolWithTag(NonPagedPool, sizeof(NPAGED_LOOKASIDE_LIST), TAG_USRMSG);
    if (!pgSendMsgLookasideList)
       return STATUS_NO_MEMORY;
-   ExInitializePagedLookasideList(pgSendMsgLookasideList,
-                                  NULL,
-                                  NULL,
-                                  0,
-                                  sizeof(USER_SENT_MESSAGE),
-                                  TAG_USRMSG,
-                                  16);
+   ExInitializeNPagedLookasideList(pgSendMsgLookasideList,
+                                   NULL,
+                                   NULL,
+                                   0,
+                                   sizeof(USER_SENT_MESSAGE),
+                                   TAG_USRMSG,
+                                   16);
 
    InitializeListHead(&usmList);
 
@@ -764,7 +769,7 @@ AllocateUserMessage(BOOL KEvent)
 {
    PUSER_SENT_MESSAGE Message;
 
-   if(!(Message = ExAllocateFromPagedLookasideList(pgSendMsgLookasideList)))
+   if(!(Message = ExAllocateFromNPagedLookasideList(pgSendMsgLookasideList)))
    {
        ERR("AllocateUserMessage(): Not enough memory to allocate a message\n");
        return NULL;
@@ -790,7 +795,7 @@ FreeUserMessage(PUSER_SENT_MESSAGE Message)
    /* Remove it from the list */
    RemoveEntryList(&Message->ListEntry);
 
-   ExFreeToPagedLookasideList(pgSendMsgLookasideList, Message);
+   ExFreeToNPagedLookasideList(pgSendMsgLookasideList, Message);
    SendMsgCount--;
 }
 

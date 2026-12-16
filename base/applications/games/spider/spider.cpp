@@ -25,6 +25,24 @@ TCHAR MsgWin[128];
 TCHAR MsgDeal[128];
 DWORD dwDifficulty;
 
+/* Narrower cards when the work area cannot hold the ten stacks at full
+   size (WM_GETMINMAXINFO's width), as on a 640x480 screen. Set before
+   SpiderWnd is constructed: the CardWindow constructor loads the card
+   bitmaps (static objects of one file are constructed in order) */
+static int GetCardMaxWidth(void)
+{
+    RECT rcWork;
+    int nMaxWidth;
+
+    if (!SystemParametersInfo(SPI_GETWORKAREA, 0, &rcWork, 0))
+        SetRect(&rcWork, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+    nMaxWidth = (rcWork.right - rcWork.left - (NUM_STACKS + 3) * X_BORDER - 12) / NUM_STACKS;
+    if (nMaxWidth > 0)
+        __cardmaxwidth = nMaxWidth;
+    return nMaxWidth;
+}
+static int nCardMaxWidth = GetCardMaxWidth();
+
 CardWindow SpiderWnd;
 
 typedef struct _CardBack

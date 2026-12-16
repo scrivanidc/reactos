@@ -24,6 +24,7 @@ HPALETTE __holdplacepal;
 
 int        __cardwidth;
 int        __cardheight;
+int        __cardmaxwidth;  /* 0: cards as wide as cards.dll draws them */
 
 HPALETTE __hPalette;
 

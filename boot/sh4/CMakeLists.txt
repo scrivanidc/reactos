@@ -346,6 +346,9 @@ add_custom_target(sdcard
     ${DC_SDCARD_MODULE_COMMANDS}
     ${DC_SDCARD_HIVE_COMMANDS}
     COMMAND ${CMAKE_COMMAND} -E copy ${DC_NLS_ANSI} ${DC_NLS_OEM} ${DC_NLS_ASCII} ${DC_NLS_CASE} ${DC_SDCARD_SYSTEM32}/
+    # Start menu shortcuts, which dcwin32 makes from it (as syssetup)
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_OUTPUT_DIR}/sdcard/ReactOS/inf
+    COMMAND ${CMAKE_COMMAND} -E copy ${REACTOS_SOURCE_DIR}/media/inf/shortcuts.inf ${DC_OUTPUT_DIR}/sdcard/ReactOS/inf/
     COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_OUTPUT_DIR}/sdcard/ReactOS/Fonts
     COMMAND ${CMAKE_COMMAND} -E copy ${DC_FONTS} ${DC_OUTPUT_DIR}/sdcard/ReactOS/Fonts/
     COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_SDCARD_WINSXS}/manifests

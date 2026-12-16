@@ -18,6 +18,85 @@ extern "C" void         WINAPI FreeLibrary16( HINSTANCE );
 
 void PaintRect(HDC hdc, RECT *rect, COLORREF col);
 
+#ifdef __REACTOS__
+//
+//    Scale one line of 32-bit pixels: each new pixel is the average of
+//    the old pixels it covers, weighted by how much of each it covers
+//
+static void ResampleLine(const BYTE *src, int srccount, int srcstep,
+                         BYTE *dst, int dstcount, int dststep)
+{
+    for(int i = 0; i < dstcount; i++)
+    {
+        unsigned long start = (unsigned long)i * srccount * 65536 / dstcount;
+        unsigned long end   = (unsigned long)(i + 1) * srccount * 65536 / dstcount;
+        unsigned long acc[4] = { 0, 0, 0, 0 };
+        unsigned long pos, next, total = end - start;
+        BYTE *d = dst + i * dststep;
+        int c;
+
+        for(pos = start; pos < end; pos = next)
+        {
+            const BYTE *s = src + (pos >> 16) * srcstep;
+
+            next = ((pos >> 16) + 1) << 16;
+            if(next > end) next = end;
+            for(c = 0; c < 4; c++)
+                acc[c] += s[c] * (next - pos);
+        }
+        for(c = 0; c < 4; c++)
+            d[c] = (BYTE)((acc[c] + total / 2) / total);
+    }
+}
+
+//
+//    Draw a card bitmap at x in the strip, scaled to width x height
+//
+static BOOL ScaleCardBitmap(HDC hdcDest, int x, HBITMAP hBitmap,
+                            int srcwidth, int srcheight, int width, int height)
+{
+    BITMAPINFO bmi;
+    BYTE *src, *tmp, *dst;
+    HDC hdc;
+    int y, ok;
+
+    src = (BYTE *)HeapAlloc(GetProcessHeap(), 0,
+                            (srcwidth * srcheight + width * srcheight + width * height) * 4);
+    if(src == NULL)
+        return FALSE;
+    tmp = src + srcwidth * srcheight * 4;
+    dst = tmp + width * srcheight * 4;
+
+    ZeroMemory(&bmi, sizeof(bmi));
+    bmi.bmiHeader.biSize        = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth       = srcwidth;
+    bmi.bmiHeader.biHeight      = -srcheight;   // top-down
+    bmi.bmiHeader.biPlanes      = 1;
+    bmi.bmiHeader.biBitCount    = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    hdc = GetDC(0);
+    ok = GetDIBits(hdc, hBitmap, 0, srcheight, src, &bmi, DIB_RGB_COLORS);
+    ReleaseDC(0, hdc);
+
+    if(ok)
+    {
+        for(y = 0; y < srcheight; y++)
+            ResampleLine(src + y * srcwidth * 4, srcwidth, 4, tmp + y * width * 4, width, 4);
+        for(y = 0; y < width; y++)      // columns
+            ResampleLine(tmp + y * 4, srcheight, width * 4, dst + y * 4, height, width * 4);
+
+        bmi.bmiHeader.biWidth  = width;
+        bmi.bmiHeader.biHeight = -height;
+        ok = SetDIBitsToDevice(hdcDest, x, 0, width, height, 0, 0, 0, height,
+                               dst, &bmi, DIB_RGB_COLORS);
+    }
+
+    HeapFree(GetProcessHeap(), 0, src);
+    return ok != 0;
+}
+#endif
+
 void LoadCardBitmapsFromLibrary(HINSTANCE hCardDll, int *pwidth, int *pheight)
 {
     HBITMAP   hBitmap;
@@ -25,6 +104,7 @@ void LoadCardBitmapsFromLibrary(HINSTANCE hCardDll, int *pwidth, int *pheight)
     HANDLE      hOld;
     int        i, xpos;
     int        width, height;
+    int        srcwidth, srcheight;
     BITMAP bmp;
 
     for(i = 0; i < NUMCARDBITMAPS; i++)
@@ -38,8 +118,17 @@ void LoadCardBitmapsFromLibrary(HINSTANCE hCardDll, int *pwidth, int *pheight)
         hBitmap = LoadBitmap(hCardDll, MAKEINTRESOURCE(val + 1));
         GetObject(hBitmap, sizeof(bmp), &bmp);
 
-        width  = bmp.bmWidth;
-        height = bmp.bmHeight;
+        width  = srcwidth  = bmp.bmWidth;
+        height = srcheight = bmp.bmHeight;
+
+#ifdef __REACTOS__
+        // Narrower cards, when the program asks for them
+        if(__cardmaxwidth > 0 && width > __cardmaxwidth)
+        {
+            width  = __cardmaxwidth;
+            height = (srcheight * width + srcwidth / 2) / srcwidth;
+        }
+#endif
 
         if(i == 0)    //if first time through, create BIG bitmap..
         {
@@ -53,9 +142,27 @@ void LoadCardBitmapsFromLibrary(HINSTANCE hCardDll, int *pwidth, int *pheight)
             ReleaseDC(0, hdc);
         }
 
-        hOld = SelectObject(hdcCard, hBitmap);
-        BitBlt(__hdcCardBitmaps, i*width, 0, width, height, hdcCard, 0, 0, SRCCOPY);
-        SelectObject(hdcCard, hOld);
+#ifdef __REACTOS__
+        if(width != srcwidth &&
+           ScaleCardBitmap(__hdcCardBitmaps, i*width, hBitmap, srcwidth, srcheight, width, height))
+        {
+        }
+        else
+#endif
+        {
+            hOld = SelectObject(hdcCard, hBitmap);
+            if(width != srcwidth)
+            {
+                SetStretchBltMode(__hdcCardBitmaps, HALFTONE);
+                StretchBlt(__hdcCardBitmaps, i*width, 0, width, height,
+                           hdcCard, 0, 0, srcwidth, srcheight, SRCCOPY);
+            }
+            else
+            {
+                BitBlt(__hdcCardBitmaps, i*width, 0, width, height, hdcCard, 0, 0, SRCCOPY);
+            }
+            SelectObject(hdcCard, hOld);
+        }
 
         //Now draw a black border around each card...
         xpos = i*width;

@@ -21,8 +21,11 @@
 #include <stdarg.h>
 
 #define WIN32_NO_STATUS
+#define COBJMACROS  /* before windows.h, which brings objidl.h */
 #include <windows.h>
 #include <commctrl.h>
+#include <shlobj.h>
+#include <setupapi.h>
 
 #define NTOS_MODE_USER
 #include <ndk/exfuncs.h>
@@ -1109,7 +1112,8 @@ DcShellStamp(
 
 static
 BOOL
-DcShellRegistered(
+DcStampMatches(
+    _In_ PCSTR ValueName,
     _In_ PCSTR Stamp)
 {
     CHAR Value[256];
@@ -1119,7 +1123,7 @@ DcShellRegistered(
 
     if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, DC_PORT_KEY, 0, KEY_QUERY_VALUE, &Key) != ERROR_SUCCESS)
         return FALSE;
-    Error = RegQueryValueExA(Key, DC_SHELL_STAMP_VALUE, NULL, &Type, (LPBYTE)Value, &Size);
+    Error = RegQueryValueExA(Key, ValueName, NULL, &Type, (LPBYTE)Value, &Size);
     RegCloseKey(Key);
     if (Error != ERROR_SUCCESS || Type != REG_SZ)
         return FALSE;
@@ -1129,7 +1133,8 @@ DcShellRegistered(
 
 static
 VOID
-DcSaveShellStamp(
+DcSaveStamp(
+    _In_ PCSTR ValueName,
     _In_ PCSTR Stamp)
 {
     HKEY Key;
@@ -1139,12 +1144,12 @@ DcSaveShellStamp(
                             NULL, &Key, NULL);
     if (Error == ERROR_SUCCESS)
     {
-        Error = RegSetValueExA(Key, DC_SHELL_STAMP_VALUE, 0, REG_SZ, (const BYTE *)Stamp,
+        Error = RegSetValueExA(Key, ValueName, 0, REG_SZ, (const BYTE *)Stamp,
                                lstrlenA(Stamp) + 1);
         RegCloseKey(Key);
     }
     if (Error != ERROR_SUCCESS)
-        DcPrint("dcwin32: cannot note the shell registration, error %ld\r\n", Error);
+        DcPrint("dcwin32: cannot note %s, error %ld\r\n", ValueName, Error);
 
     /* To the card now rather than at the next lazy flush (HKLM: all the
        hives; nothing is written when the registry is volatile) */
@@ -1259,7 +1264,7 @@ DcRegisterShell(VOID)
     DWORD Start, Failed = (DWORD)-1;
 
     DcShellStamp(Stamp, sizeof(Stamp));
-    if (DcShellRegistered(Stamp))
+    if (DcStampMatches(DC_SHELL_STAMP_VALUE, Stamp))
     {
         DcPrint("dcwin32: shell already registered\r\n");
         return;
@@ -1277,7 +1282,375 @@ DcRegisterShell(VOID)
     DcPrint("dcwin32: shell registration took %lu ms, %lu KB free, %ld failed\r\n",
             GetTickCount() - Start, DcFreeKb(), (LONG)Failed);
     if (Failed == 0)
-        DcSaveShellStamp(Stamp);
+        DcSaveStamp(DC_SHELL_STAMP_VALUE, Stamp);
+}
+
+/*
+ * Start menu, desktop and Quick Launch shortcuts, which the first boot of
+ * an installed system makes (syssetup, CreateShortcuts) from the
+ * [ShortcutFolders] of \SystemRoot\inf\shortcuts.inf: the same file and
+ * the same steps, in the "shortcuts" child (setupapi, ole32 and shell32
+ * are loaded there only). Programs not built yet get no shortcut; a
+ * program the card keeps in System32 rather than in \SystemRoot
+ * (explorer, regedit) is found there. The shortcuts are made again when
+ * shortcuts.inf changes or the number of programs does (new programs on
+ * the card), and never on a plain boot, which writes nothing.
+ */
+#define DC_SHORTCUTS_STAMP_VALUE "Shortcuts"
+
+typedef HINF (WINAPI *PDC_SETUP_OPEN_INF_FILE)(PCWSTR, PCWSTR, DWORD, PUINT);
+typedef BOOL (WINAPI *PDC_SETUP_FIND_FIRST_LINE)(HINF, PCWSTR, PCWSTR, PINFCONTEXT);
+typedef BOOL (WINAPI *PDC_SETUP_FIND_NEXT_LINE)(PINFCONTEXT, PINFCONTEXT);
+typedef DWORD (WINAPI *PDC_SETUP_GET_FIELD_COUNT)(PINFCONTEXT);
+typedef BOOL (WINAPI *PDC_SETUP_GET_STRING_FIELD)(PINFCONTEXT, DWORD, PWSTR, DWORD, PDWORD);
+typedef BOOL (WINAPI *PDC_SETUP_GET_INT_FIELD)(PINFCONTEXT, DWORD, PINT);
+typedef VOID (WINAPI *PDC_SETUP_CLOSE_INF_FILE)(HINF);
+typedef HRESULT (WINAPI *PDC_SH_GET_FOLDER_PATH_AND_SUB_DIR)(HWND, int, HANDLE, DWORD, PCWSTR, PWSTR);
+typedef HRESULT (WINAPI *PDC_CO_CREATE_INSTANCE)(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID *);
+
+/* dcwin32 links no uuid library */
+static const CLSID DcClsidShellLink =
+    { 0x00021401, 0x0000, 0x0000, { 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
+static const IID DcIidShellLinkW =
+    { 0x000214f9, 0x0000, 0x0000, { 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
+static const IID DcIidPersistFile =
+    { 0x0000010b, 0x0000, 0x0000, { 0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46 } };
+
+typedef struct _DC_SHORTCUTS
+{
+    PDC_SETUP_FIND_FIRST_LINE FindFirstLine;
+    PDC_SETUP_FIND_NEXT_LINE FindNextLine;
+    PDC_SETUP_GET_FIELD_COUNT GetFieldCount;
+    PDC_SETUP_GET_STRING_FIELD GetStringField;
+    PDC_SETUP_GET_INT_FIELD GetIntField;
+    PDC_SH_GET_FOLDER_PATH_AND_SUB_DIR GetFolderPath;
+    PDC_CO_CREATE_INSTANCE CoCreateInstance;
+    ULONG Made;
+    ULONG Skipped;
+    ULONG Failed;
+} DC_SHORTCUTS, *PDC_SHORTCUTS;
+
+/* The size and time of shortcuts.inf and the number of programs */
+static
+VOID
+DcShortcutsStamp(
+    _Out_writes_(Size) PCHAR Stamp,
+    _In_ ULONG Size)
+{
+    WIN32_FILE_ATTRIBUTE_DATA Data;
+    WIN32_FIND_DATAW Find;
+    WCHAR Path[MAX_PATH + 16];
+    HANDLE Search;
+    ULONG Programs = 0, Pass;
+    UINT Length;
+
+    Stamp[0] = ANSI_NULL;
+    ZeroMemory(&Data, sizeof(Data));
+    Length = GetWindowsDirectoryW(Path, MAX_PATH);
+    if (!Length || Length >= MAX_PATH)
+        return;
+    lstrcpyW(Path + Length, L"\\inf\\shortcuts.inf");
+    GetFileAttributesExW(Path, GetFileExInfoStandard, &Data);
+
+    for (Pass = 0; Pass < 2; Pass++)
+    {
+        Length = Pass ? GetSystemDirectoryW(Path, MAX_PATH) : GetWindowsDirectoryW(Path, MAX_PATH);
+        if (!Length || Length >= MAX_PATH)
+            continue;
+        lstrcpyW(Path + Length, L"\\*.exe");
+        Search = FindFirstFileW(Path, &Find);
+        if (Search == INVALID_HANDLE_VALUE)
+            continue;
+        do
+            Programs++;
+        while (FindNextFileW(Search, &Find));
+        FindClose(Search);
+    }
+
+    _snprintf(Stamp, Size, "shortcuts.inf %lu %08lx%08lx; %lu programs",
+              Data.nFileSizeLow, Data.ftLastWriteTime.dwHighDateTime,
+              Data.ftLastWriteTime.dwLowDateTime, Programs);
+    Stamp[Size - 1] = ANSI_NULL;
+}
+
+/* The program of a shortcut, expanded: where shortcuts.inf says, or in
+   System32 under the same name */
+static
+BOOL
+DcShortcutTarget(
+    _In_ PCWSTR Command,
+    _Out_writes_(MAX_PATH) PWSTR Target)
+{
+    WCHAR Expanded[MAX_PATH];
+    PCWSTR Name, Scan;
+    UINT Length;
+
+    if (!ExpandEnvironmentStringsW(Command, Expanded, ARRAYSIZE(Expanded)))
+        return FALSE;
+    if (GetFileAttributesW(Expanded) != INVALID_FILE_ATTRIBUTES)
+    {
+        lstrcpynW(Target, Expanded, MAX_PATH);
+        return TRUE;
+    }
+
+    for (Name = Scan = Expanded; *Scan; Scan++)
+    {
+        if (*Scan == L'\\')
+            Name = Scan + 1;
+    }
+    Length = GetSystemDirectoryW(Target, MAX_PATH);
+    if (!Length || Length + 1 + lstrlenW(Name) >= MAX_PATH)
+        return FALSE;
+    Target[Length] = L'\\';
+    lstrcpyW(Target + Length + 1, Name);
+    return (GetFileAttributesW(Target) != INVALID_FILE_ATTRIBUTES);
+}
+
+static
+HRESULT
+DcCreateShellLink(
+    _In_ PDC_SHORTCUTS Shortcuts,
+    _In_ PCWSTR LinkPath,
+    _In_ PCWSTR Target,
+    _In_ PCWSTR Arguments,
+    _In_ PCWSTR WorkingDirectory,
+    _In_ INT IconIndex,
+    _In_ PCWSTR Description)
+{
+    IShellLinkW *Link;
+    IPersistFile *File;
+    HRESULT Result;
+
+    Result = Shortcuts->CoCreateInstance(&DcClsidShellLink, NULL, CLSCTX_INPROC_SERVER,
+                                         &DcIidShellLinkW, (LPVOID *)&Link);
+    if (FAILED(Result))
+        return Result;
+
+    IShellLinkW_SetPath(Link, Target);
+    if (Arguments[0])
+        IShellLinkW_SetArguments(Link, Arguments);
+    if (WorkingDirectory[0])
+        IShellLinkW_SetWorkingDirectory(Link, WorkingDirectory);
+    if (IconIndex != -1)
+        IShellLinkW_SetIconLocation(Link, Target, IconIndex);
+    if (Description[0])
+        IShellLinkW_SetDescription(Link, Description);
+
+    Result = IShellLinkW_QueryInterface(Link, &DcIidPersistFile, (LPVOID *)&File);
+    if (SUCCEEDED(Result))
+    {
+        Result = IPersistFile_Save(File, LinkPath, TRUE);
+        IPersistFile_Release(File);
+    }
+    IShellLinkW_Release(Link);
+    return Result;
+}
+
+/* One section of shortcuts.inf: Command, Name, Description[, Icon
+   [, Directory[, Arguments]]]. The folder is made with its first
+   shortcut, so no empty folder shows in the Start menu. */
+static
+VOID
+DcShortcutsFromSection(
+    _In_ PDC_SHORTCUTS Shortcuts,
+    _In_ HINF Inf,
+    _In_ PCWSTR Section,
+    _In_ INT Csidl,
+    _In_ PCWSTR SubFolder)
+{
+    INFCONTEXT Context;
+    WCHAR Command[MAX_PATH], Name[MAX_PATH], Description[MAX_PATH];
+    WCHAR Directory[MAX_PATH], Arguments[MAX_PATH], Expanded[MAX_PATH];
+    WCHAR Target[MAX_PATH], Folder[MAX_PATH], Link[MAX_PATH];
+    DWORD Fields;
+    INT Icon;
+    UINT Length;
+    PWSTR Scan, Last;
+    HRESULT Result;
+    BOOL HaveFolder = FALSE;
+
+    if (!Shortcuts->FindFirstLine(Inf, Section, NULL, &Context))
+        return;
+    do
+    {
+        Fields = Shortcuts->GetFieldCount(&Context);
+        if (Fields < 3 ||
+            !Shortcuts->GetStringField(&Context, 1, Command, ARRAYSIZE(Command), NULL) ||
+            !Shortcuts->GetStringField(&Context, 2, Name, ARRAYSIZE(Name), NULL) ||
+            !Shortcuts->GetStringField(&Context, 3, Description, ARRAYSIZE(Description), NULL))
+        {
+            continue;
+        }
+        if (Fields < 4 || !Shortcuts->GetIntField(&Context, 4, &Icon))
+            Icon = -1;
+        if (Fields < 5 || !Shortcuts->GetStringField(&Context, 5, Directory, ARRAYSIZE(Directory), NULL))
+            Directory[0] = UNICODE_NULL;
+        if (Fields < 6 || !Shortcuts->GetStringField(&Context, 6, Arguments, ARRAYSIZE(Arguments), NULL))
+            Arguments[0] = UNICODE_NULL;
+
+        if (!DcShortcutTarget(Command, Target))
+        {
+            Shortcuts->Skipped++;
+            continue;
+        }
+
+        if (!HaveFolder)
+        {
+            Result = Shortcuts->GetFolderPath(NULL, Csidl | CSIDL_FLAG_CREATE, NULL,
+                                              SHGFP_TYPE_CURRENT,
+                                              SubFolder[0] ? SubFolder : NULL, Folder);
+            if (FAILED(Result))
+            {
+                DcPrint("dcwin32: no folder %d \\%S for [%S], 0x%08lx\r\n",
+                        Csidl, SubFolder, Section, (ULONG)Result);
+                Shortcuts->Failed++;
+                return;
+            }
+            HaveFolder = TRUE;
+        }
+
+        /* The working directory: the one given, or the program's (as
+           syssetup) */
+        if (Directory[0])
+        {
+            if (!ExpandEnvironmentStringsW(Directory, Expanded, ARRAYSIZE(Expanded)))
+                lstrcpyW(Expanded, Directory);
+        }
+        else
+        {
+            lstrcpyW(Expanded, Target);
+            Last = NULL;
+            for (Scan = Expanded; *Scan; Scan++)
+            {
+                if (*Scan == L'\\')
+                    Last = Scan;
+            }
+            if (Last)
+                *(Last == Expanded + 2 ? Last + 1 : Last) = UNICODE_NULL;
+        }
+
+        Length = lstrlenW(Folder);
+        if (Length + 1 + lstrlenW(Name) + 4 >= MAX_PATH)
+        {
+            Shortcuts->Failed++;
+            continue;
+        }
+        lstrcpyW(Link, Folder);
+        if (Length && Link[Length - 1] != L'\\')
+            Link[Length++] = L'\\';
+        lstrcpyW(Link + Length, Name);
+        lstrcatW(Link, L".lnk");
+
+        Result = DcCreateShellLink(Shortcuts, Link, Target, Arguments, Expanded, Icon, Description);
+        if (SUCCEEDED(Result))
+        {
+            Shortcuts->Made++;
+        }
+        else
+        {
+            DcPrint("dcwin32: cannot make %S, 0x%08lx\r\n", Link, (ULONG)Result);
+            Shortcuts->Failed++;
+        }
+    } while (Shortcuts->FindNextLine(&Context, &Context));
+}
+
+/* The "shortcuts" child; its exit code is the number of failures */
+static
+ULONG
+DcCreateShortcuts(VOID)
+{
+    PDC_SETUP_OPEN_INF_FILE OpenInfFile;
+    PDC_SETUP_CLOSE_INF_FILE CloseInfFile;
+    PDC_CO_INITIALIZE CoInitializeProc;
+    DC_SHORTCUTS Shortcuts;
+    HMODULE Ole32, SetupApi, Shell32;
+    INFCONTEXT Context;
+    WCHAR Section[MAX_PATH], SubFolder[MAX_PATH];
+    INT Csidl;
+    HINF Inf;
+    DWORD Start = GetTickCount();
+
+    ZeroMemory(&Shortcuts, sizeof(Shortcuts));
+    Ole32 = LoadLibraryW(L"ole32.dll");
+    SetupApi = LoadLibraryW(L"setupapi.dll");
+    Shell32 = LoadLibraryW(L"shell32.dll");
+    if (!Ole32 || !SetupApi || !Shell32)
+    {
+        DcPrint("dcwin32: shortcuts: cannot load ole32, setupapi or shell32, error %lu\r\n",
+                GetLastError());
+        return 1;
+    }
+    CoInitializeProc = (PDC_CO_INITIALIZE)GetProcAddress(Ole32, "CoInitialize");
+    Shortcuts.CoCreateInstance = (PDC_CO_CREATE_INSTANCE)GetProcAddress(Ole32, "CoCreateInstance");
+    OpenInfFile = (PDC_SETUP_OPEN_INF_FILE)GetProcAddress(SetupApi, "SetupOpenInfFileW");
+    CloseInfFile = (PDC_SETUP_CLOSE_INF_FILE)GetProcAddress(SetupApi, "SetupCloseInfFile");
+    Shortcuts.FindFirstLine = (PDC_SETUP_FIND_FIRST_LINE)GetProcAddress(SetupApi, "SetupFindFirstLineW");
+    Shortcuts.FindNextLine = (PDC_SETUP_FIND_NEXT_LINE)GetProcAddress(SetupApi, "SetupFindNextLine");
+    Shortcuts.GetFieldCount = (PDC_SETUP_GET_FIELD_COUNT)GetProcAddress(SetupApi, "SetupGetFieldCount");
+    Shortcuts.GetStringField = (PDC_SETUP_GET_STRING_FIELD)GetProcAddress(SetupApi, "SetupGetStringFieldW");
+    Shortcuts.GetIntField = (PDC_SETUP_GET_INT_FIELD)GetProcAddress(SetupApi, "SetupGetIntField");
+    Shortcuts.GetFolderPath = (PDC_SH_GET_FOLDER_PATH_AND_SUB_DIR)GetProcAddress(Shell32, "SHGetFolderPathAndSubDirW");
+    if (!CoInitializeProc || !Shortcuts.CoCreateInstance || !OpenInfFile || !CloseInfFile ||
+        !Shortcuts.FindFirstLine || !Shortcuts.FindNextLine || !Shortcuts.GetFieldCount ||
+        !Shortcuts.GetStringField || !Shortcuts.GetIntField || !Shortcuts.GetFolderPath)
+    {
+        DcPrint("dcwin32: shortcuts: a function is missing\r\n");
+        return 1;
+    }
+
+    /* \SystemRoot\inf, as syssetup */
+    Inf = OpenInfFile(L"shortcuts.inf", NULL, INF_STYLE_WIN4, NULL);
+    if (Inf == INVALID_HANDLE_VALUE)
+    {
+        DcPrint("dcwin32: shortcuts: cannot open shortcuts.inf, error %lu\r\n", GetLastError());
+        return 1;
+    }
+
+    CoInitializeProc(NULL);
+    if (Shortcuts.FindFirstLine(Inf, L"ShortcutFolders", NULL, &Context))
+    {
+        do
+        {
+            if (Shortcuts.GetFieldCount(&Context) < 2 ||
+                !Shortcuts.GetStringField(&Context, 0, Section, ARRAYSIZE(Section), NULL) ||
+                !Shortcuts.GetIntField(&Context, 1, &Csidl) ||
+                !Shortcuts.GetStringField(&Context, 2, SubFolder, ARRAYSIZE(SubFolder), NULL))
+            {
+                continue;
+            }
+            DcShortcutsFromSection(&Shortcuts, Inf, Section, Csidl, SubFolder);
+        } while (Shortcuts.FindNextLine(&Context, &Context));
+    }
+    CloseInfFile(Inf);
+
+    DcPrint("dcwin32: %lu shortcuts made, %lu skipped (programs not built), %lu failed, "
+            "%lu ms\r\n", Shortcuts.Made, Shortcuts.Skipped, Shortcuts.Failed,
+            GetTickCount() - Start);
+    return Shortcuts.Failed;
+}
+
+static
+VOID
+DcMakeShortcuts(VOID)
+{
+    CHAR Stamp[256];
+    WCHAR Line[MAX_PATH + 16];
+    DWORD Failed = (DWORD)-1;
+
+    DcShortcutsStamp(Stamp, sizeof(Stamp));
+    if (DcStampMatches(DC_SHORTCUTS_STAMP_VALUE, Stamp))
+    {
+        DcPrint("dcwin32: shortcuts already made\r\n");
+        return;
+    }
+    if (GetSystemDirectoryW(Line, MAX_PATH))
+    {
+        lstrcatW(Line, L"\\dcwin32.exe shortcuts");
+        if (!DcRun(Line, 300000, &Failed, NULL))
+            Failed = (DWORD)-1;
+    }
+    if (Failed == 0)
+        DcSaveStamp(DC_SHORTCUTS_STAMP_VALUE, Stamp);
 }
 
 #define DC_SHELL_PATH           L"C:\\ReactOS\\System32\\explorer.exe"
@@ -1298,6 +1671,7 @@ DcRunShell(VOID)
 
     DcSetProfileEnvironment();
     DcRegisterShell();
+    DcMakeShortcuts();
 
     if (DcRun(DC_SHELL_PATH, 0, NULL, &Shell))
         Started = GetTickCount();
@@ -1396,6 +1770,13 @@ DcWin32Startup(VOID)
     {
         DcPrint("dcwin32: registering the shell, process %lu\r\n", GetCurrentProcessId());
         ExitProcess(DcRegisterServers());
+    }
+
+    /* The child that DcMakeShortcuts starts */
+    if (strstr(CommandLine, " shortcuts"))
+    {
+        DcPrint("dcwin32: making the shortcuts, process %lu\r\n", GetCurrentProcessId());
+        ExitProcess(DcCreateShortcuts());
     }
 
     /* Started by hand, on the desktop */

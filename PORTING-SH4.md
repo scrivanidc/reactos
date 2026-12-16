@@ -708,15 +708,44 @@ each area borrows from the closest existing design:
   unchanged, with the GUI entry points of `boot/sh4/cpprt` (magnify is the
   ANSI one, `winmaincrt_sh4.c`). hhctrl.ocx (HTML Help) is not built: the
   Clipboard Viewer delay-loads it (only its Help menu fails), Calculator
-  loads it by name. write.exe starts WordPad (stage 3). No Start menu
-  shortcuts yet: there was no setup to create them; the programs run from
-  Start > Run. riched20 (stage 3) is built for the Character Map, whose
+  loads it by name. write.exe starts WordPad (stage 3). riched20 (stage 3)
+  is built for the Character Map, whose
   dialog holds a RichEdit20W control. cardlib draws from one bitmap of the
   68 card faces and backs, 2.1 MB at 32 bits per pixel, which GDI
   allocates in one block of paged pool: the paged pool is 16 MB of
   address space (`MI_MIN_INIT_PAGED_POOLSIZE`, page tables come as it
   grows; 4 MB, one page directory entry, had room for the hives and
   little more).
+* **Start menu shortcuts** (dcwin32 `DcMakeShortcuts`). An installed
+  system gets them from syssetup on its first boot; the port has no
+  setup, so dcwin32 does the same steps from the same
+  `\SystemRoot\inf\shortcuts.inf` (the `sdcard` target copies it), in a
+  "shortcuts" child process that alone loads setupapi, ole32 and shell32:
+  `SHGetFolderPathAndSubDirW` for each folder of [ShortcutFolders] and an
+  IShellLink saved through IPersistFile for each line. A program that is
+  not on the card gets no shortcut and an empty folder is not made; one
+  the card keeps in System32 rather than in \SystemRoot (explorer,
+  regedit) is found there. The shortcuts live on the card
+  (`C:\Users\Default`, `C:\ProgramData`), outside the ReactOS folder a
+  card update copies. They are made again when shortcuts.inf or the number
+  of programs changes (value `Shortcuts` of HKLM\SOFTWARE\ReactOS-DC), so
+  a plain boot writes nothing.
+* **Narrower cards** (cardlib `__cardmaxwidth`, Spider). Ten stacks of
+  71-pixel cards need about 790 pixels. Spider sets a maximum card width
+  from the work area before its CardWindow is constructed (the
+  constructor of that global object loads the card bitmaps, before
+  WinMain), and cardlib scales each card face down by area averaging
+  (GetDIBits, two passes, SetDIBitsToDevice into the strip), one card at a
+  time: 56 pixels at 640x480, and a smaller strip (1.2 MB instead of
+  2.1 MB). Solitaire keeps full-size cards.
+* **Sent messages in nonpaged memory** (win32k `msgqueue.c`). A message
+  sent to another thread holds the KEVENT its sender waits on, and came
+  from a paged lookaside list. The dispatcher touches that event at
+  DISPATCH_LEVEL (KeSetEvent, and the timer of a wait with a timeout);
+  with the page out, the system stopped with a page fault at raised IRQL
+  (KiUnlinkThread from the clock interrupt). On a PC the paged pool is
+  rarely paged out and the upstream bug stays hidden. The lookaside list
+  is nonpaged now; every other dispatcher object of win32k already was.
 * **Callbacks and the user-mode exception list.** As on x86,
   `KeUserModeCallback` saves the TEB's exception list before the callback
   and puts it back afterwards: frames a callback left registered would
