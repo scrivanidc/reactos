@@ -258,6 +258,51 @@ KiSh4ReportUserFault(
     InterlockedExchange(&KiSh4UserReportBusy, 0);
 }
 
+/*
+ * The other user-mode exceptions (RaiseException, C++, RPC...): one line
+ * each, the first KI_SH4_RAISED_REPORTS only, by the same direct path, with
+ * the TEB's exception list (a handler that unwound it wrongly shows there).
+ * Debug services (DbgPrint) are breakpoints too: not reported.
+ */
+#define KI_SH4_RAISED_REPORTS       32
+
+static
+VOID
+KiSh4ReportRaisedException(
+    _In_ PEXCEPTION_RECORD ExceptionRecord,
+    _In_ PCONTEXT Context)
+{
+    static LONG Reports;
+    PVOID ExceptionList = NULL;
+    KIRQL OldIrql;
+
+    if (ExceptionRecord->ExceptionCode == STATUS_BREAKPOINT)
+        return;
+    if (InterlockedIncrement(&Reports) > KI_SH4_RAISED_REPORTS)
+        return;
+    if (InterlockedExchange(&KiSh4UserReportBusy, 1))
+        return;
+
+    _SEH2_TRY
+    {
+        ExceptionList = ((PTEB)KeGetCurrentThread()->Teb)->NtTib.ExceptionList;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+    }
+    _SEH2_END;
+
+    sprintf(KiSh4UserReport,
+            "*** User exception %08lx raised at %08lx in %.16s: PR %08lx, R15 %08lx, exception list %p\n",
+            ExceptionRecord->ExceptionCode, (ULONG)(ULONG_PTR)ExceptionRecord->ExceptionAddress,
+            PsGetCurrentProcess()->ImageFileName, Context->PR, Context->R15, ExceptionList);
+
+    KeRaiseIrql(HIGH_LEVEL, &OldIrql);
+    KiSh4EarlyPrint(KiSh4UserReport);
+    KeLowerIrql(OldIrql);
+    InterlockedExchange(&KiSh4UserReportBusy, 0);
+}
+
 /* SR bits user code may change: T, S, Q, M */
 #define KI_SH4_SR_USER_FLAGS    (SH4_SR_T | SH4_SR_S | SH4_SR_Q | SH4_SR_M)
 
@@ -676,6 +721,10 @@ KiDispatchException(IN PEXCEPTION_RECORD ExceptionRecord,
                   (ExceptionRecord->ExceptionInformation[0] == BREAKPOINT_BREAK))))
             {
                 KiSh4ReportUserFault(ExceptionRecord, &Context);
+            }
+            else
+            {
+                KiSh4ReportRaisedException(ExceptionRecord, &Context);
             }
 
             /*

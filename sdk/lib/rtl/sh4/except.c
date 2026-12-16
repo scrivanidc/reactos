@@ -23,12 +23,22 @@ RtlpGetExceptionList(VOID)
     return ((PNT_TIB)__sh4_read_gbr())->ExceptionList;
 }
 
+/*
+ * Despite the prototype's name, the i386 version (i386/except_asm.s) takes
+ * the frame RtlUnwind has just unwound and makes its Next the head of the
+ * list: "mov ecx, [esp+4]; mov ecx, [ecx]; mov fs:[0], ecx". Writing the
+ * frame itself left the last unwound frame on the list, linked to the
+ * target frame; the target's _SEH2LeaveFrame then popped that dead frame
+ * instead of its own, so every exception handled across a nested frame
+ * leaked the handling frame (taskmgr died when the stack under it was
+ * reused, after an RPC call to the absent LSA server).
+ */
 VOID
 NTAPI
 RtlpSetExceptionList(
-    PEXCEPTION_REGISTRATION_RECORD NewExceptionList)
+    PEXCEPTION_REGISTRATION_RECORD UnwoundFrame)
 {
-    ((PNT_TIB)__sh4_read_gbr())->ExceptionList = NewExceptionList;
+    ((PNT_TIB)__sh4_read_gbr())->ExceptionList = UnwoundFrame->Next;
 }
 
 /*

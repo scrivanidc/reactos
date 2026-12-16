@@ -721,6 +721,29 @@ each area borrows from the closest existing design:
   `KeUserModeCallback` saves the TEB's exception list before the callback
   and puts it back afterwards: frames a callback left registered would
   point into its dead stack.
+* **RtlUnwind and the exception list** (`sdk/lib/rtl/sh4/except.c`).
+  RtlUnwind (i386/except.c) calls `RtlpSetExceptionList(Frame)` for each
+  frame it unwinds; despite the name, the i386 version stores
+  `Frame->Next`. The SH version first stored `Frame` itself, so each unwind
+  left its last frame on the list, linked to the target: the target's
+  `_SEH2LeaveFrame` then removed that dead frame instead of its own, and
+  the handling frame stayed registered after its function returned. It
+  showed up as Task Manager dying (advapi32 `LsaOpenPolicy` catches
+  RPC_S_SERVER_UNAVAILABLE from rpcrt4, as there is no LSA server; the
+  stack under the leaked frame was later reused and the list head became
+  1). Kernel and ntdll share the fix.
+* **SEH frame list check** (user mode, `_SEH2_SH4_CHECK_FRAMES` on
+  `sh4_um_pseh` in `boot/sh4/ntdll/CMakeLists.txt`). Entering a frame and
+  leaving one check that the head of the list is not below the stack
+  pointer; otherwise "PSEH enter/leave: list head ..., caller ..., dead
+  frame Prev Handler TopTryLevel Code" goes to the debug port (8 reports
+  per module, through the debug service, so modules without ntdll imports
+  can report too). The Handler word names the module that left the frame,
+  Code the exception it saw. A clean desktop and Task Manager report
+  nothing. The kernel also prints one line for each user exception raised
+  in software ("*** User exception ... raised", 32 at most, debug-service
+  breakpoints left out), from `KiSh4ReportRaisedException` in
+  `ntoskrnl/ke/sh4/exp.c`.
 * **Side-by-side common controls** (`\SystemRoot\winsxs`, the `sdcard`
   target in `boot/sh4/CMakeLists.txt`). Programs with a manifest
   (explorer: `explorer.exe.manifest` asks for Common-Controls 6.0) get the

@@ -111,6 +111,44 @@ ___ic_invalidate:
     rts
     nop
 
+#ifdef _SEH2_SH4_CHECK_FRAMES
+/* void _SEH2LeaveFrame(void), with the bring-up check of
+   framebased-gcchack.c: the head must be aligned and not below the
+   caller's stack pointer (r15 on entry: SH calls do not push), else
+   _SEH2Sh4ReportLeave(caller, head, sp) reports it; then the head is
+   popped as before (a bad one faults here, as it did) */
+    .global __SEH2LeaveFrame
+    .align  2
+__SEH2LeaveFrame:
+    stc     gbr, r1
+    mov.l   @r1, r2                 /* The head */
+    mov     r2, r0
+    tst     #3, r0
+    bf      1f
+    cmp/hs  r15, r2                 /* T = head >= sp (unsigned) */
+    bf      1f
+2:
+    mov.l   @r2, r2                 /* head = head->SER_Prev */
+    rts
+    mov.l   r2, @r1
+1:
+    mov     r15, r6                 /* The caller's stack pointer */
+    sts.l   pr, @-r15
+    sts     pr, r4                  /* The caller */
+    mov     r2, r5
+    mov.l   ReportLeave, r0
+    jsr     @r0
+    nop
+    lds.l   @r15+, pr
+    stc     gbr, r1
+    bra     2b
+    mov.l   @r1, r2
+
+    .align  2
+ReportLeave:
+    .long   __SEH2Sh4ReportLeave
+#endif
+
     .align  2
 EnterFrameAndTrylevel:
     .long   __SEH2EnterFrameAndTrylevel

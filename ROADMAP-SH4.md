@@ -44,11 +44,12 @@ PORTING-SH4.md, history in `git log`):
   reactos20261215_0041): Solitaire and Spider play, fast (their 2.1 MB
   strip of card bitmaps fits); Character Map selects and copies a
   character. Spider's right columns do not fit 640x480, even maximized.
-* Next: the rest of stage 2. Task Manager stops on a misaligned read: the
-  TEB exception list is 1 when user32 leaves the SEH frame around the tab
-  control's window procedure (comctl32 `TAB_WindowProc`, while the main
-  dialog creates it); not a frame left by a callback (KeUserModeCallback
-  restores the list now, and saw no change). Start menu shortcuts.
+* RtlUnwind left the last unwound SEH frame on the exception list (the SH
+  RtlpSetExceptionList, CDI reactos20261215_2045): Task Manager opens, and
+  its Applications, Processes and Performance tabs work; the SEH frame
+  list check reports nothing across the desktop.
+* Next: the rest of stage 2: Start menu shortcuts; Spider's layout at
+  640x480.
 
 ## Stage 1: Control Panel and System Properties
 

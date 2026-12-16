@@ -20,6 +20,8 @@ sh4_user_mode_clone(sh4_um_rtl_vista rtl_vista)
 sh4_user_mode_clone(sh4_um_libcntpr libcntpr)
 sh4_user_mode_clone(sh4_um_setjmp setjmp)
 sh4_user_mode_clone(sh4_um_pseh pseh)
+# Bring-up check of the user-mode SEH frame list (sdk/lib/pseh/sh4)
+target_compile_definitions(sh4_um_pseh PRIVATE _SEH2_SH4_CHECK_FRAMES)
 
 # Floating point routines of the CRT (sdk/lib/crt/math/math.cmake leaves
 # them out on SH-4, whose kernel has no FPU code): the portable C versions,
