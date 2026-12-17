@@ -458,3 +458,47 @@ sh4_pe_module(riched20
     OLDNAMES
     RESOURCES ${RICHED20_DIR}/version.rc
     RC_DEPENDS ${RICHED20_GEN}/riched_tom.tlb)
+
+#
+# riched32.dll (Rich Edit 1.0) and msftedit.dll (Rich Edit 4.1): thin
+# layers over riched20 (ROADMAP-SH4.md stage 3)
+#
+foreach(_richedit riched32 msftedit)
+    if(_richedit STREQUAL riched32)
+        set(_dir ${WIN32_DIR}/riched32)
+        set(_source ${_dir}/richedit.c)
+        set(_base 0x71580000)
+        set(_imports riched20 user32 msvcrt kernel32 ntdll)
+    else()
+        set(_dir ${WIN32_DIR}/msftedit)
+        set(_source ${_dir}/msftedit_main.c)
+        set(_base 0x73690000)
+        set(_imports riched20 msvcrt kernel32 ntdll)
+    endif()
+    add_library(sh4_${_richedit}_objs OBJECT ${_source})
+    target_compile_definitions(sh4_${_richedit}_objs PRIVATE _WINE __WINESRC__)
+    target_include_directories(sh4_${_richedit}_objs BEFORE PRIVATE ${WINE_INCLUDE} ${WINE_BINARY_INCLUDE})
+    target_include_directories(sh4_${_richedit}_objs PRIVATE ${_dir} ${PSEH_INCLUDE})
+    set_target_properties(sh4_${_richedit}_objs PROPERTIES SH4_USER_MODE TRUE)
+    add_dependencies(sh4_${_richedit}_objs psdk xdk wineheaders)
+
+    sh4_pe_module(${_richedit}
+        DLL
+        FILE ${_richedit}.dll
+        BASE ${_base}
+        ENTRY _DllMain
+        SUBSYSTEM windows
+        SPEC ${_dir}/${_richedit}.spec
+        OBJECTS sh4_${_richedit}_objs
+        LIBRARIES sh4_um_wine sh4_um_uuid
+        IMPORTS ${_imports}
+        RESOURCES ${_dir}/version.rc)
+endforeach()
+
+#
+# WordPad (an ANSI WinMain; loads riched20 by name)
+#
+sh4_accessory(wordpad ${APPS_DIR}/wordpad _WinMainCRTStartup
+    LIBRARIES sh4_um_winmaincrt sh4_um_wine sh4_um_uuid
+    IMPORTS comdlg32 ole32 shell32 user32 gdi32 advapi32 comctl32 msvcrt kernel32 ntdll)
+target_include_directories(sh4_wordpad_objs PRIVATE ${REACTOS_SOURCE_DIR}/sdk/include)
