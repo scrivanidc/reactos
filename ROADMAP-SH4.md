@@ -120,9 +120,11 @@ PORTING-SH4.md, history in `git log`):
   services log "RegisterEventSourceW failed 1722" until eventlog is up;
   CLSID_StdComponentCategoriesMgr (0002e005-...) is not registered (ole32's
   registration).
-* Stage 4, batches B and C (B console-confirmed: auto logon, log off and
+* Stage 4, batches B and C (console-confirmed: auto logon, log off and
   log on, shut down to the "safe to turn off" screen, restart to the
-  GDEMU menu; the C tools are on the card, not yet tried one by one):
+  GDEMU menu; Services, Device Manager, Event Viewer, msconfig, Power
+  Options, Add Hardware and the Keyboard/Mouse Hardware tabs open and
+  work; the second boot skips the shell registration and shortcuts):
   - B, the logon (boot/sh4/logon): winlogon, msgina, userinit, secur32;
     userenv now built from upstream (profiles: CreateUserProfile copies
     Users\Default and loads its ntuser.dat). dcwin32 stays the initial
@@ -179,7 +181,12 @@ PORTING-SH4.md, history in `git log`):
     DcAccount). dcwin32 marks its phases in the SOFTWARE and SYSTEM hives
     (BootPhase, BootNumber) and reports the last one kept at boot, and
     logs a memory census 2 minutes after winlogon starts.
-    Still open in stage 4: C++ exceptions (iernonce).
+    Still open in stage 4: Device Manager shows only the computer node and
+    the Keyboard/Mouse Hardware tabs are empty, because the Dreamcast's
+    drivers (dcvideo, dcmaple, the SD card) are legacy drivers with no
+    device node (and umpnpmgr fails to install HTREE\ROOT\0 on each
+    boot, DevInstallW error 2: no INF for it); C++ exceptions (iernonce);
+    Task Manager's Applications tab to check.
 
 ### Open issues (found in the stage 3 tests)
 
