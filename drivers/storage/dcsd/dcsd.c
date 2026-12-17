@@ -35,6 +35,7 @@
 #include <ntdddisk.h>
 #include <ntddstor.h>
 #include <ntstrsafe.h>
+#include <drivers/sh4/dcpnp.h>
 
 #include "sdspi.h"
 
@@ -534,6 +535,10 @@ DcSdDriverEntry(
     DriverObject->MajorFunction[IRP_MJ_READ] = DcSdReadWrite;
     DriverObject->MajorFunction[IRP_MJ_WRITE] = DcSdReadWrite;
     DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = DcSdDeviceControl;
+    /* The card's node of the device tree (Enum\Root\DC_SDCARD) */
+    DriverObject->DriverExtension->AddDevice = DcPnpAddDevice;
+    DriverObject->MajorFunction[IRP_MJ_PNP] = DcPnpDispatchPnp;
+    DriverObject->MajorFunction[IRP_MJ_POWER] = DcPnpDispatchPower;
 
     Status = DcSdCreateDisk(DriverObject, DiskName.Buffer, 0, NULL);
     if (!NT_SUCCESS(Status))

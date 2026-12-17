@@ -181,12 +181,33 @@ PORTING-SH4.md, history in `git log`):
     DcAccount). dcwin32 marks its phases in the SOFTWARE and SYSTEM hives
     (BootPhase, BootNumber) and reports the last one kept at boot, and
     logs a memory census 2 minutes after winlogon starts.
-    Still open in stage 4: Device Manager shows only the computer node and
-    the Keyboard/Mouse Hardware tabs are empty, because the Dreamcast's
-    drivers (dcvideo, dcmaple, the SD card) are legacy drivers with no
-    device node (and umpnpmgr fails to install HTREE\ROOT\0 on each
-    boot, DevInstallW error 2: no INF for it); C++ exceptions (iernonce);
-    Task Manager's Applications tab to check.
+* Stage 4 done (console-confirmed: Device Manager lists the computer, the
+  display adapter, the keyboard, the mouse, the controller and the SD
+  card, each "working properly"; the Keyboard/Mouse Hardware tabs list
+  their device; Task Manager's Applications tab switches to Notepad; the
+  device nodes persist across boots):
+  - The Dreamcast's drivers keep making their devices in DriverEntry, and
+    also take part in Plug and Play (sdk/include/reactos/drivers/sh4/
+    dcpnp.h): AddDevice puts a function device on the root-enumerated
+    node, which passes the PnP and power requests down, fails the queries
+    to stop or remove and says it cannot be disabled. dcwin32 writes the
+    nodes (Enum\Root\DC_VIDEO, DC_KEYBOARD, DC_MOUSE, DC_CONTROLLER,
+    DC_SDCARD; HTREE\ROOT\0 becomes the "Sega Dreamcast (Hitachi SH-4)"
+    computer, so umpnpmgr no longer tries to install it), the DcSd service
+    key for the driver built into the kernel, moves aside the class
+    filters not on the card (kbdclass, mouclass, partmgr, kept in
+    DcUpperFilters/DcLowerFilters: a missing filter fails the node) and
+    asks the kernel to enumerate the tree (10 ms once the nodes exist).
+    First test: Code 31 (failed add) on the nodes of dcvideo and dcmaple,
+    the card still had their old files (the log's line numbers told).
+  - iernonce.dll (RunOnceEx, run by explorer at logon) is built with
+    _ATL_NO_EXCEPTIONS, like devmgr: upstream wants exceptions for ATL
+    only, iernonce itself has no try/throw. No stage 4 module throws, so
+    the C++ exception runtime waits for the first module that does.
+  - dcwin32 no longer writes its "running" phase every minute (the
+    registry flush of the diagnosis); the census stays. Memory 2 minutes
+    after winlogon starts: 876 KB zeroed and 932 KB standby (stage 4
+    adds services, lsass and winlogon: about 1.8 MB free, from 2 MB).
 
 ### Open issues (found in the stage 3 tests)
 

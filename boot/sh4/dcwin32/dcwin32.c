@@ -42,6 +42,7 @@
 #include <ndk/ketypes.h>
 #include <ndk/psfuncs.h>
 #include <ndk/iofuncs.h>
+#include <ndk/cmfuncs.h>
 #include <ndk/setypes.h>
 
 /* From ntdll.dll */
@@ -2621,6 +2622,203 @@ DcPrepareProgramData(VOID)
 }
 
 /*
+ * The Dreamcast's devices in the device tree (Device Manager, the Hardware
+ * pages): a root-enumerated node for each one, installed (Class set, so
+ * umpnpmgr does not look for an INF), whose service is the driver that
+ * runs it; the drivers add a device on each node
+ * (sdk/include/reactos/drivers/sh4/dcpnp.h). The root of the tree is the
+ * computer. The kernel enumerates the root at boot, before the drivers of
+ * the system start: the tree is enumerated again here, which starts the
+ * nodes (and adds the ones written by the first boot).
+ */
+#define DC_ENUM_KEY     L"SYSTEM\\CurrentControlSet\\Enum"
+
+typedef struct _DC_DEVICE_NODE
+{
+    PCWSTR Instance;        /* under Enum */
+    PCWSTR HardwareId;
+    PCWSTR Service;         /* NULL for the computer */
+    PCWSTR Class;
+    PCWSTR ClassGuid;
+    PCWSTR Description;
+} DC_DEVICE_NODE;
+
+static const DC_DEVICE_NODE DcDeviceNodes[] =
+{
+    { L"HTREE\\ROOT\\0", NULL, NULL, L"Computer",
+      L"{4D36E966-E325-11CE-BFC1-08002BE10318}", L"Sega Dreamcast (Hitachi SH-4)" },
+    { L"Root\\DC_VIDEO\\0000", L"DREAMCAST\\PowerVR2", L"dcvideo", L"Display",
+      L"{4D36E968-E325-11CE-BFC1-08002BE10318}", L"Dreamcast PowerVR2 frame buffer" },
+    { L"Root\\DC_KEYBOARD\\0000", L"DREAMCAST\\MapleKeyboard", L"dcmaple", L"Keyboard",
+      L"{4D36E96B-E325-11CE-BFC1-08002BE10318}", L"Dreamcast keyboard (Maple bus)" },
+    { L"Root\\DC_MOUSE\\0000", L"DREAMCAST\\MapleMouse", L"dcmaple", L"Mouse",
+      L"{4D36E96F-E325-11CE-BFC1-08002BE10318}", L"Dreamcast mouse (Maple bus)" },
+    { L"Root\\DC_CONTROLLER\\0000", L"DREAMCAST\\MapleController", L"dcmaple", L"HIDClass",
+      L"{745A17A0-74D3-11D0-B6FE-00A0C90F57DA}", L"Dreamcast controller (Maple bus)" },
+    { L"Root\\DC_SDCARD\\0000", L"DREAMCAST\\SdCard", L"DcSd", L"DiskDrive",
+      L"{4D36E967-E325-11CE-BFC1-08002BE10318}", L"SD card on the serial port (SPI mode)" },
+};
+
+/* A REG_MULTI_SZ of one string, written when it is missing */
+static
+BOOL
+DcRegSetMultiString(
+    _In_ HKEY Root,
+    _In_ PCWSTR KeyName,
+    _In_ PCWSTR Name,
+    _In_ PCWSTR Value)
+{
+    WCHAR Data[MAX_PATH + 2];
+    DWORD Length = lstrlenW(Value);
+    BOOL Written = FALSE;
+    HKEY Key;
+
+    if (Length >= MAX_PATH ||
+        RegCreateKeyExW(Root, KeyName, 0, NULL, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, NULL,
+                        &Key, NULL) != ERROR_SUCCESS)
+    {
+        DcPrint("dcwin32: cannot open %ls\r\n", KeyName);
+        return FALSE;
+    }
+    if (RegQueryValueExW(Key, Name, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+    {
+        lstrcpyW(Data, Value);
+        Data[Length + 1] = UNICODE_NULL;
+        Written = (RegSetValueExW(Key, Name, 0, REG_MULTI_SZ, (const BYTE *)Data,
+                                  (Length + 2) * sizeof(WCHAR)) == ERROR_SUCCESS);
+        DcPrint("dcwin32: %ls\\%ls = \"%ls\"%s\r\n", KeyName, Name, Value,
+                Written ? "" : " FAILED");
+    }
+    RegCloseKey(Key);
+    return Written;
+}
+
+/*
+ * The filters of a device class (UpperFilters, LowerFilters of its class
+ * key) are loaded on every device of the class, and a filter that cannot be
+ * loaded fails the device. The LiveCD's keyboard, mouse and disk classes
+ * name kbdclass, mouclass and partmgr, which are not on the card (dcmaple
+ * is the keyboard and mouse class device itself): a value naming a driver
+ * that is not in System32\drivers moves to DcUpperFilters/DcLowerFilters.
+ */
+static
+BOOL
+DcPrepareClassFilters(
+    _In_ PCWSTR ClassGuid)
+{
+    static const PCWSTR Names[] = { L"UpperFilters", L"LowerFilters" };
+    WCHAR Key[MAX_PATH], Data[256], Path[MAX_PATH], Kept[32];
+    DWORD Type, Size, Index;
+    PCWSTR Filter;
+    BOOL Missing, Changed = FALSE;
+    HKEY Class;
+
+    lstrcpyW(Key, L"SYSTEM\\CurrentControlSet\\Control\\Class\\");
+    lstrcatW(Key, ClassGuid);
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, Key, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &Class) !=
+            ERROR_SUCCESS)
+    {
+        return FALSE;
+    }
+    for (Index = 0; Index < ARRAYSIZE(Names); Index++)
+    {
+        Size = sizeof(Data) - 2 * sizeof(WCHAR);
+        ZeroMemory(Data, sizeof(Data));
+        if (RegQueryValueExW(Class, Names[Index], NULL, &Type, (LPBYTE)Data, &Size) !=
+                ERROR_SUCCESS ||
+            (Type != REG_MULTI_SZ && Type != REG_SZ))
+        {
+            continue;
+        }
+
+        Missing = FALSE;
+        for (Filter = Data; *Filter; Filter += lstrlenW(Filter) + 1)
+        {
+            if (!GetSystemDirectoryW(Path, ARRAYSIZE(Path) - 64) ||
+                lstrlenW(Filter) > 40)
+            {
+                continue;
+            }
+            lstrcatW(Path, L"\\drivers\\");
+            lstrcatW(Path, Filter);
+            lstrcatW(Path, L".sys");
+            if (GetFileAttributesW(Path) == INVALID_FILE_ATTRIBUTES)
+            {
+                DcPrint("dcwin32: class %ls: filter %ls not on the card\r\n", ClassGuid, Filter);
+                Missing = TRUE;
+            }
+        }
+        if (!Missing)
+            continue;
+
+        lstrcpyW(Kept, L"Dc");
+        lstrcatW(Kept, Names[Index]);
+        RegSetValueExW(Class, Kept, 0, Type, (const BYTE *)Data, Size);
+        if (RegDeleteValueW(Class, Names[Index]) == ERROR_SUCCESS)
+        {
+            DcPrint("dcwin32: class %ls: %ls moved to %ls\r\n", ClassGuid, Names[Index], Kept);
+            Changed = TRUE;
+        }
+    }
+    RegCloseKey(Class);
+    return Changed;
+}
+
+static
+BOOL
+DcPrepareDevices(VOID)
+{
+    PLUGPLAY_CONTROL_ENUMERATE_DEVICE_DATA Enumerate;
+    WCHAR Key[MAX_PATH];
+    ULONG Index;
+    BOOL Changed = FALSE;
+    NTSTATUS Status;
+    DWORD Tick;
+
+    /* The built-in SD card driver (\Driver\DcSd) has no service key of its
+       own: the node's service needs one (a boot driver, which nothing
+       loads from a file) */
+    Changed |= DcRegSetDword(HKEY_LOCAL_MACHINE, DC_SERVICES_KEY L"\\DcSd", L"Type",
+                             SERVICE_KERNEL_DRIVER);
+    Changed |= DcRegSetDword(HKEY_LOCAL_MACHINE, DC_SERVICES_KEY L"\\DcSd", L"Start",
+                             SERVICE_BOOT_START);
+    Changed |= DcRegSetDword(HKEY_LOCAL_MACHINE, DC_SERVICES_KEY L"\\DcSd", L"ErrorControl",
+                             SERVICE_ERROR_IGNORE);
+
+    for (Index = 0; Index < ARRAYSIZE(DcDeviceNodes); Index++)
+    {
+        const DC_DEVICE_NODE *Node = &DcDeviceNodes[Index];
+
+        lstrcpyW(Key, DC_ENUM_KEY L"\\");
+        lstrcatW(Key, Node->Instance);
+        if (Node->HardwareId)
+            Changed |= DcRegSetMultiString(HKEY_LOCAL_MACHINE, Key, L"HardwareID", Node->HardwareId);
+        if (Node->Service)
+        {
+            Changed |= DcRegSetString(HKEY_LOCAL_MACHINE, Key, L"Service", REG_SZ, Node->Service,
+                                      FALSE);
+            Changed |= DcRegSetDword(HKEY_LOCAL_MACHINE, Key, L"ConfigFlags", 0);
+        }
+        Changed |= DcRegSetString(HKEY_LOCAL_MACHINE, Key, L"Class", REG_SZ, Node->Class, FALSE);
+        Changed |= DcRegSetString(HKEY_LOCAL_MACHINE, Key, L"ClassGUID", REG_SZ, Node->ClassGuid,
+                                  FALSE);
+        Changed |= DcRegSetString(HKEY_LOCAL_MACHINE, Key, L"DeviceDesc", REG_SZ,
+                                  Node->Description, FALSE);
+        Changed |= DcRegSetString(HKEY_LOCAL_MACHINE, Key, L"Mfg", REG_SZ, L"Sega", FALSE);
+        if (Node->Service)
+            Changed |= DcPrepareClassFilters(Node->ClassGuid);
+    }
+
+    Tick = GetTickCount();
+    RtlInitUnicodeString(&Enumerate.DeviceInstance, L"HTREE\\ROOT\\0");
+    Enumerate.Flags = 0;
+    Status = NtPlugPlayControl(PlugPlayControlEnumerateDevice, &Enumerate, sizeof(Enumerate));
+    DcPrint("dcwin32: device tree enumerated, status 0x%08lx, %lu ms\r\n", Status,
+            GetTickCount() - Tick);
+    return Changed;
+}
+
+/*
  * The card's registry, made from the LiveCD hives, as ReactOS setup leaves
  * an installed one. Nothing is written when it is done already.
  */
@@ -2694,6 +2892,7 @@ DcPrepareLogon(VOID)
 
     /* winlogon starts services.exe */
     Changed |= DcPrepareServices();
+    Changed |= DcPrepareDevices();
 
     if (Changed)
     {
@@ -2960,10 +3159,8 @@ DcRunLogon(VOID)
     while (WaitForSingleObject(Info.hProcess, DC_REPORT_PERIOD) != WAIT_OBJECT_0)
     {
         DcPrint("dcwin32: up %lu s, %lu KB free\r\n", GetTickCount() / 1000, DcFreeKb());
-        if (++Reports % 6 == 0)
-            DcMarkPhase("running");
         /* Where the memory goes once the desktop is up */
-        if (Reports == 12)
+        if (++Reports == 12)
             DcCensus("2 minutes after the start of winlogon");
     }
 

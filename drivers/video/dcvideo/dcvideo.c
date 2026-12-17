@@ -15,6 +15,7 @@
 
 #include <ntddk.h>
 #include <ntddvdeo.h>
+#include <drivers/sh4/dcpnp.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -242,6 +243,10 @@ DriverEntry(
     DriverObject->MajorFunction[IRP_MJ_CLOSE] = DcVideoCreateClose;
     DriverObject->MajorFunction[IRP_MJ_CLEANUP] = DcVideoCreateClose;
     DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = DcVideoDeviceControl;
+    /* The display adapter's node of the device tree (Enum\Root\DC_VIDEO) */
+    DriverObject->DriverExtension->AddDevice = DcPnpAddDevice;
+    DriverObject->MajorFunction[IRP_MJ_PNP] = DcPnpDispatchPnp;
+    DriverObject->MajorFunction[IRP_MJ_POWER] = DcPnpDispatchPower;
     DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
 
     Status = DcVideoRegisterDevice();

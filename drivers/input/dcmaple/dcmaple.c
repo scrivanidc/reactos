@@ -33,6 +33,7 @@
 #include <ntddk.h>
 #include <ntddkbd.h>
 #include <ntddmou.h>
+#include <drivers/sh4/dcpnp.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -1066,6 +1067,11 @@ DriverEntry(
     DriverObject->MajorFunction[IRP_MJ_CLEANUP] = DcmDispatchCleanup;
     DriverObject->MajorFunction[IRP_MJ_READ] = DcmDispatchRead;
     DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = DcmDispatchDeviceControl;
+    /* The keyboard's, mouse's and controller's nodes of the device tree
+       (Enum\Root\DC_KEYBOARD, DC_MOUSE, DC_CONTROLLER) */
+    DriverObject->DriverExtension->AddDevice = DcPnpAddDevice;
+    DriverObject->MajorFunction[IRP_MJ_PNP] = DcPnpDispatchPnp;
+    DriverObject->MajorFunction[IRP_MJ_POWER] = DcPnpDispatchPower;
 
     DcmInitializeBus();
 

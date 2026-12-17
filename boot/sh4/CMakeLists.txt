@@ -193,7 +193,7 @@ set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     taskkill tasklist timeout tree where xcopy
     samsrv lsasrv msv1_0 lsass services rpcss eventlog
     secur32 msgina winlogon userinit ntmarta
-    svchost dcomlaunch umpnpmgr newdev devmgr devmgmt servman eventvwr msconfig runonce
+    svchost dcomlaunch umpnpmgr newdev devmgr iernonce devmgmt servman eventvwr msconfig runonce
     powercfg hdwwiz)
 set(DC_SDCARD_DRIVERS null dcvideo dcmaple npfs)
 

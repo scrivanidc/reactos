@@ -158,6 +158,34 @@ sh4_pe_module(devmgr
     RESOURCES ${DEVMGR_DIR}/devmgr.rc)
 
 #
+# iernonce.dll (RunOnceEx: explorer runs "rundll32 iernonce.dll
+# RunOnceExProcess" at logon). Upstream builds it with exceptions only for
+# the ATL classes it uses, which throw nothing with _ATL_NO_EXCEPTIONS (as
+# devmgr): no C++ exception runtime needed.
+#
+set(IERNONCE_DIR ${WIN32_DIR}/iernonce)
+add_library(sh4_iernonce_objs OBJECT
+    ${IERNONCE_DIR}/dialog.cpp ${IERNONCE_DIR}/iernonce.cpp ${IERNONCE_DIR}/registry.cpp
+    iernonce_sh4.c)
+target_compile_definitions(sh4_iernonce_objs PRIVATE UNICODE _UNICODE _ATL_NO_EXCEPTIONS)
+target_include_directories(sh4_iernonce_objs PRIVATE ${IERNONCE_DIR} ${IERNONCE_DIR}/include
+    ${ATL_DIR} ${CPP_INCLUDE} ${PSEH_INCLUDE})
+set_target_properties(sh4_iernonce_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_iernonce_objs psdk xdk)
+
+sh4_pe_module(iernonce
+    DLL
+    FILE iernonce.dll
+    BASE 0x74d10000
+    ENTRY __DllMainCRTStartup
+    SUBSYSTEM windows
+    SPEC ${IERNONCE_DIR}/iernonce.spec
+    OBJECTS sh4_iernonce_objs
+    LIBRARIES sh4_um_crtinit sh4_um_cpprt sh4_um_wine sh4_um_uuid sh4_um_pseh
+    IMPORTS advapi32 msvcrt gdi32 ole32 shell32 shlwapi kernel32 user32 ntdll
+    RESOURCES ${IERNONCE_DIR}/iernonce.rc)
+
+#
 # The programs: sh4_system_program(<name> <directory> <entry> SOURCES ...
 # [DEFINITIONS ...] [LIBRARIES ...] IMPORTS ... [DELAY_IMPORTS ...]
 # [SUBSYSTEM <subsystem>] RC <.rc file>), the startup of boot/sh4/cpprt
