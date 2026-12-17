@@ -33,6 +33,8 @@
 
 #include <ndk/ketypes.h>
 #include <ndk/psfuncs.h>
+#include <ndk/iofuncs.h>
+#include <ndk/setypes.h>
 
 /* From ntdll.dll */
 int __cdecl _vsnprintf(char *Buffer, size_t Count, const char *Format, va_list Arguments);
@@ -1657,6 +1659,59 @@ DcMakeShortcuts(VOID)
         DcSaveStamp(DC_SHORTCUTS_STAMP_VALUE, Stamp);
 }
 
+/*
+ * The named pipe file system (npfs.sys), which COM between apartments and
+ * processes and local RPC need. A card registry made before npfs.sys was
+ * built has no Npfs service: add it (system start, so later boots load it
+ * by themselves), then load the driver now, before the shell; on a boot
+ * that loaded it already, NtLoadDriver reports it as loaded.
+ */
+#define DC_NPFS_SERVICE_KEY     L"SYSTEM\\CurrentControlSet\\Services\\Npfs"
+
+static
+VOID
+DcLoadNamedPipes(VOID)
+{
+    UNICODE_STRING Service =
+        RTL_CONSTANT_STRING(L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\Npfs");
+    static const WCHAR Group[] = L"File System";
+    static const WCHAR ImagePath[] = L"system32\\drivers\\npfs.sys";
+    DWORD Disposition, Type = SERVICE_FILE_SYSTEM_DRIVER, Start = SERVICE_SYSTEM_START;
+    DWORD ErrorControl = SERVICE_ERROR_NORMAL;
+    BOOLEAN WasEnabled;
+    NTSTATUS Status;
+    HKEY Key;
+    LONG Error;
+
+    Error = RegCreateKeyExW(HKEY_LOCAL_MACHINE, DC_NPFS_SERVICE_KEY, 0, NULL, 0,
+                            KEY_SET_VALUE, NULL, &Key, &Disposition);
+    if (Error != ERROR_SUCCESS)
+    {
+        DcPrint("dcwin32: cannot open the Npfs service key, error %ld\r\n", Error);
+        return;
+    }
+    if (Disposition == REG_CREATED_NEW_KEY)
+    {
+        RegSetValueExW(Key, L"Type", 0, REG_DWORD, (const BYTE *)&Type, sizeof(Type));
+        RegSetValueExW(Key, L"Start", 0, REG_DWORD, (const BYTE *)&Start, sizeof(Start));
+        RegSetValueExW(Key, L"ErrorControl", 0, REG_DWORD, (const BYTE *)&ErrorControl,
+                       sizeof(ErrorControl));
+        RegSetValueExW(Key, L"Group", 0, REG_SZ, (const BYTE *)Group, sizeof(Group));
+        RegSetValueExW(Key, L"ImagePath", 0, REG_EXPAND_SZ, (const BYTE *)ImagePath,
+                       sizeof(ImagePath));
+        Error = RegFlushKey(HKEY_LOCAL_MACHINE);
+        DcPrint("dcwin32: Npfs service added, registry flushed, error %ld\r\n", Error);
+    }
+    RegCloseKey(Key);
+
+    RtlAdjustPrivilege(SE_LOAD_DRIVER_PRIVILEGE, TRUE, FALSE, &WasEnabled);
+    Status = NtLoadDriver(&Service);
+    if (Status == STATUS_IMAGE_ALREADY_LOADED)
+        DcPrint("dcwin32: npfs.sys loaded at boot\r\n");
+    else
+        DcPrint("dcwin32: npfs.sys loaded now, status 0x%08lx\r\n", (ULONG)Status);
+}
+
 #define DC_SHELL_PATH           L"C:\\ReactOS\\System32\\explorer.exe"
 #define DC_SHELL_QUICK_EXIT     60000   /* ms: an exit this early counts */
 #define DC_SHELL_QUICK_EXITS    3       /* in a row: not started again */
@@ -1674,6 +1729,7 @@ DcRunShell(VOID)
     ULONG QuickExits = 0;
 
     DcSetProfileEnvironment();
+    DcLoadNamedPipes();
     DcRegisterShell();
     DcMakeShortcuts();
 

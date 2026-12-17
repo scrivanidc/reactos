@@ -4540,6 +4540,11 @@ void CDefView::_HandleStatusBarResize(int nWidth)
 
 void CDefView::_ForceStatusBarResize()
 {
+    // A WM_SIZE can arrive after DestroyViewWindow released the browser
+    // (a folder window ended from Task Manager while it was busy)
+    if (!m_pShellBrowser)
+        return;
+
     // Get the handle for the status bar
     HWND fStatusBar;
     m_pShellBrowser->GetControlWindow(FCW_STATUS, &fStatusBar);

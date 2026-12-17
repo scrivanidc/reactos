@@ -74,8 +74,10 @@ PORTING-SH4.md, history in `git log`):
   BMP and PNG; a picture opened from explorer shows in the image viewer.
   atl100's registrar also lets shdocvw's Wine classes register (it failed
   with E_NOINTERFACE since stage 1).
-* Named pipes (built, under test): npfs.sys on the card, loaded by
-  dcwin32 before the shell (open issue 3).
+* Named pipes (console-confirmed): npfs.sys on the card, a system-start
+  service; dcwin32 adds the service to a card registry made before it
+  and loads it before the shell. Explorer's Back no longer freezes
+  (open issue 3).
 * Next: stage 3, desk.cpl, fontext, zipfldr.
 
 ### Open issues (found in the stage 3 tests)
@@ -93,16 +95,17 @@ PORTING-SH4.md, history in `git log`):
    entry: ld only warned and started them at an import thunk
    (CoTaskMemAlloc(hInstance), a 1.9 GB allocation), so windowscodecs
    failed to load; sh4_pe_module now links with --require-defined.
-3. A folder window of explorer froze while browsing folders; the rest of
-   the system kept running (1.8 MB free afterwards). Its last log line was
-   CoCreateInstance of CLSID_NULL ("class {00000000-...} not registered").
-   Suspects: a cross-thread COM call that never returns (every boot logs
-   "Couldn't register endpoint \pipe\OLE_..." and "pipe listen error
-   c0000024": the COM RPC endpoint is never listening), memory pressure
-   (down to 900 KB free, heavy paging). Not reproduced yet. npfs.sys, the
-   named pipe file system, was never built: \Device\NamedPipe did not
-   exist, so every pipe listen failed (42 times in one session's log).
-   Fix built: npfs.sys (to confirm).
+3. A folder window of explorer froze for 3 minutes on Back (reproduced
+   in a folder of the card), then an explorer crash when it was ended
+   from Task Manager. Fixed (console-confirmed): Back restores the view
+   with CoCreateInstance(CLSID_NULL, CLSCTX_LOCAL_SERVER); combase then
+   tries to start RpcSs, and advapi32's OpenSCManagerW waited 3 minutes
+   for services.exe, which the port does not run: on SH that wait is
+   gone, the call fails at once. The crash: the view received a WM_SIZE
+   after DestroyViewWindow released its browser
+   (CDefView::_ForceStatusBarResize), now guarded. Found on the way:
+   npfs.sys was never built, so \Device\NamedPipe did not exist and
+   every COM endpoint and RPC pipe listen failed; it is on the card now.
 
 ## Stage 1: Control Panel and System Properties
 

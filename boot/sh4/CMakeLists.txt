@@ -179,7 +179,7 @@ set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     cards sol spider riched20 riched32 msftedit wordpad
     libpng libjpeg libtiff propsys mlang windowscodecs gdiplus shimgvw mspaint
     browseui explorer mpr atl100)
-set(DC_SDCARD_DRIVERS null dcvideo dcmaple)
+set(DC_SDCARD_DRIVERS null dcvideo dcmaple npfs)
 
 # Fonts (win32k loads what \SystemRoot\Fonts holds): the user interface
 # font, the window button symbols, the bitmap MS Sans Serif and the

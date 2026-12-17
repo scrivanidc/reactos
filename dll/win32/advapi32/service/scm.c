@@ -2033,6 +2033,15 @@ WaitForSCManager(VOID)
 
     TRACE("WaitForSCManager()\n");
 
+#if defined(_M_SH)
+    /* The Dreamcast port runs no services.exe: the event is never set, and
+       waiting for it froze the caller for 3 minutes (explorer's Back
+       button: CoCreateInstance with CLSCTX_LOCAL_SERVER tries to start
+       RpcSs through OpenSCManagerW). The RPC call that follows fails at
+       once with RPC_S_SERVER_UNAVAILABLE */
+    return;
+#endif
+
     /* Try to open the existing event */
     hEvent = OpenEventW(SYNCHRONIZE, FALSE, SCM_START_EVENT);
     if (hEvent == NULL)

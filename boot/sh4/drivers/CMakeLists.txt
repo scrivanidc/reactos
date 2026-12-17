@@ -53,3 +53,25 @@ sh4_pe_module(dcmaple
     SUBSYSTEM native
     OBJECTS sh4_dcmaple_objs
     IMPORTS ntoskrnl hal)
+
+# npfs.sys: the named pipe file system (\Device\NamedPipe). COM between
+# apartments and processes and local RPC run over named pipes; without it
+# every pipe server failed to listen
+set(NPFS_DIR ${REACTOS_SOURCE_DIR}/drivers/filesystems/npfs)
+sh4_sources_from(NPFS_SOURCE ${NPFS_DIR}/CMakeLists.txt)
+add_library(sh4_npfs_objs OBJECT ${NPFS_SOURCE})
+target_compile_options(sh4_npfs_objs PRIVATE ${SH4_KERNEL_OPTIONS})
+target_include_directories(sh4_npfs_objs PRIVATE ${NPFS_DIR}
+    ${REACTOS_SOURCE_DIR}/sdk/lib/pseh/include)
+add_dependencies(sh4_npfs_objs xdk psdk)
+
+sh4_pe_module(npfs
+    KERNEL
+    FILE npfs.sys
+    BASE 0x00010000
+    ENTRY _DriverEntry
+    SUBSYSTEM native
+    OBJECTS sh4_npfs_objs
+    ARCHIVES pseh
+    IMPORTS ntoskrnl hal
+    RESOURCES ${NPFS_DIR}/npfs.rc)
