@@ -33,3 +33,10 @@ add_dependencies(sh4_um_crtinit psdk xdk)
 add_library(sh4_um_winmaincrt OBJECT winmaincrt_sh4.c)
 set_target_properties(sh4_um_winmaincrt PROPERTIES SH4_USER_MODE TRUE)
 add_dependencies(sh4_um_winmaincrt psdk xdk)
+
+# Run-time type information (dynamic_cast) of the modules built with RTTI
+# (upstream WITH_RTTI: devmgr); built without RTTI itself
+add_library(sh4_um_rtti OBJECT rtti_sh4.cpp)
+target_include_directories(sh4_um_rtti PRIVATE ${CPPRT_INCLUDES})
+set_target_properties(sh4_um_rtti PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_um_rtti psdk xdk)

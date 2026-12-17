@@ -504,12 +504,12 @@ sh4_accessory(wordpad ${APPS_DIR}/wordpad _WinMainCRTStartup
 target_include_directories(sh4_wordpad_objs PRIVATE ${REACTOS_SOURCE_DIR}/sdk/include)
 
 #
-# main.cpl (Mouse, Keyboard). Its Hardware tabs need devmgr (stage 4):
-# main_sh4.c leaves them empty.
+# main.cpl (Mouse, Keyboard). Its Hardware tabs are devmgr's (built in
+# boot/sh4/system), delay-loaded: only opening a tab loads it.
 #
 set(MAIN_DIR ${CPL_DIR}/main)
 sh4_sources_from(MAIN_SOURCE ${MAIN_DIR}/CMakeLists.txt)
-add_library(sh4_main_objs OBJECT ${MAIN_SOURCE} ${CMAKE_CURRENT_SOURCE_DIR}/main_sh4.c)
+add_library(sh4_main_objs OBJECT ${MAIN_SOURCE})
 target_compile_definitions(sh4_main_objs PRIVATE UNICODE _UNICODE)
 target_include_directories(sh4_main_objs PRIVATE ${MAIN_DIR} ${PSEH_INCLUDE})
 set_target_properties(sh4_main_objs PROPERTIES SH4_USER_MODE TRUE)
@@ -525,6 +525,7 @@ sh4_pe_module(main
     OBJECTS sh4_main_objs
     LIBRARIES sh4_um_uuid
     IMPORTS advapi32 user32 comctl32 comdlg32 shell32 gdi32 msvcrt kernel32
+    DELAY_IMPORTS devmgr
     RESOURCES ${MAIN_DIR}/main.rc)
 
 #

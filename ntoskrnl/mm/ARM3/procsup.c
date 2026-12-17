@@ -258,6 +258,10 @@ MmDeleteTeb(IN PEPROCESS Process,
 #define MI_SH4_GUI_STACK_RESERVE  4
 #define MI_SH4_GUI_STACK_CACHE    8
 
+/* Small stacks of ended threads kept for new threads (the system default is
+   2 below 19 MB): the console window thread of each cmd, for one */
+#define MI_SH4_SMALL_STACK_CACHE  6
+
 static SLIST_HEADER MiSh4DeadGuiStackSListHead;
 static BOOLEAN MiSh4GuiStackReserved;
 
@@ -283,7 +287,7 @@ MmDeleteKernelStack(IN PVOID StackBase,
     /* Keep small stacks for reuse */
     if (!GuiStack)
     {
-        if (ExQueryDepthSList(&MmDeadStackSListHead) < MmMaximumDeadKernelStacks)
+        if (ExQueryDepthSList(&MmDeadStackSListHead) < MI_SH4_SMALL_STACK_CACHE)
         {
             SListEntry = ((PSLIST_ENTRY)StackBase) - 1;
             InterlockedPushEntrySList(&MmDeadStackSListHead, SListEntry);
@@ -316,76 +320,179 @@ MmDeleteKernelStack(IN PVOID StackBase,
 }
 
 /*
- * When no run of free pages is long enough for a stack: a run where
- * every page is free, a reusable standby page, or a page of the old memory
- * manager (the image and data sections, about half of the memory), whose
- * pages the balancer pages out the same way. Those are paged out, then the
- * run is taken. A few runs are tried; 0 when none could be made free.
+ * When no run of free pages is long enough for a stack. A run can be made
+ * of pages that are free (a reusable standby page counts as one) and pages
+ * of the old memory manager (the image and data sections, about half of the
+ * memory), which are paged out the way the balancer does it. All the memory
+ * is looked at, and the runs that need the fewest pages paged out are tried
+ * first. Each page of a run is taken as soon as it is free: in a busy
+ * system, other threads would take the pages that the paging out frees
+ * before the whole run is free. 0 when no run could be made free.
  */
-#define MI_SH4_STACK_EVICT_TRIES  4
+#define MI_SH4_STACK_EVICT_TRIES  16
+
+#define MI_SH4_STACK_PAGE_FREE     0
+#define MI_SH4_STACK_PAGE_SECTION  1
+#define MI_SH4_STACK_PAGE_OTHER    2
+
+/* What a page is for a stack run. PFN lock held. */
+static
+ULONG
+MiSh4StackPageKind(
+    _In_ PFN_NUMBER Page)
+{
+    PMMPFN Pfn1 = MI_PFN_ELEMENT(Page);
+
+    if (!MiIsPfnInUse(Pfn1))
+        return MI_SH4_STACK_PAGE_FREE;
+    if (MI_IS_ROS_PFN(Pfn1) && MmGetRmapListHeadPage(Page))
+        return MI_SH4_STACK_PAGE_SECTION;
+    return MI_SH4_STACK_PAGE_OTHER;
+}
+
+/* Takes one page of a run, if it is free, as a one-page allocation */
+static
+BOOLEAN
+MiSh4TakeStackPage(
+    _In_ PFN_NUMBER Page)
+{
+    return MiFindContiguousPages(Page, Page, 0, 1, MmCached) == Page;
+}
+
+/* Gives back the pages of a run taken so far */
+static
+VOID
+MiSh4GiveBackStackPages(
+    _In_ PFN_NUMBER Start,
+    _In_ PFN_COUNT Count)
+{
+    PFN_COUNT i;
+    PMMPFN Pfn1;
+    KIRQL OldIrql;
+
+    OldIrql = MiAcquirePfnLock();
+    for (i = 0; i < Count; i++)
+    {
+        Pfn1 = MiGetPfnEntry(Start + i);
+        Pfn1->u3.e1.StartOfAllocation = 0;
+        Pfn1->u3.e1.EndOfAllocation = 0;
+        MI_SET_PFN_DELETED(Pfn1);
+        MiDecrementShareCount(Pfn1, Start + i);
+    }
+    MiReleasePfnLock(OldIrql);
+}
+
+/* Takes the run that starts at Start, paging out its section pages */
+static
+BOOLEAN
+MiSh4TakeStackRun(
+    _In_ PFN_NUMBER Start,
+    _In_ PFN_COUNT StackPages)
+{
+    PFN_COUNT Taken;
+    ULONG Kind;
+    PMMPFN Pfn1;
+    KIRQL OldIrql;
+
+    for (Taken = 0; Taken < StackPages; Taken++)
+    {
+        if (MiSh4TakeStackPage(Start + Taken))
+            continue;
+
+        OldIrql = MiAcquirePfnLock();
+        Kind = MiSh4StackPageKind(Start + Taken);
+        MiReleasePfnLock(OldIrql);
+        if (Kind != MI_SH4_STACK_PAGE_SECTION)
+            break;
+
+        MmPageOutPhysicalAddress(Start + Taken);
+        if (!MiSh4TakeStackPage(Start + Taken))
+            break;
+    }
+
+    if (Taken < StackPages)
+    {
+        if (Taken)
+            MiSh4GiveBackStackPages(Start, Taken);
+        return FALSE;
+    }
+
+    /* The pages become one allocation, like MiFindContiguousPages makes */
+    OldIrql = MiAcquirePfnLock();
+    for (Taken = 0; Taken < StackPages; Taken++)
+    {
+        Pfn1 = MI_PFN_ELEMENT(Start + Taken);
+        Pfn1->u3.e1.StartOfAllocation = (Taken == 0);
+        Pfn1->u3.e1.EndOfAllocation = (Taken == StackPages - 1);
+    }
+    MiReleasePfnLock(OldIrql);
+    return TRUE;
+}
 
 static
 PFN_NUMBER
 MiSh4EvictForStack(
     _In_ PFN_COUNT StackPages)
 {
-    PFN_NUMBER Page, LastPage, Start, Evict;
-    PFN_COUNT Length, Tries = 0;
-    ULONG Run;
-    PMMPFN Pfn1;
+    PFN_NUMBER Page, LastPage, Start;
+    PFN_COUNT Length, Cost, Sections, i, Tries = 0;
+    ULONG Run, Kind, SectionMask, WindowMask;
     KIRQL OldIrql;
 
-    for (Run = 0; Run < MmPhysicalMemoryBlock->NumberOfRuns; Run++)
+    ASSERT(StackPages < 32);
+    WindowMask = (1UL << StackPages) - 1;
+
+    /* The runs with no page to page out first (free pages that another
+       thread let go meanwhile), then one, two... */
+    for (Cost = 0; Cost <= StackPages; Cost++)
     {
-        Page = MmPhysicalMemoryBlock->Run[Run].BasePage;
-        LastPage = Page + MmPhysicalMemoryBlock->Run[Run].PageCount;
-        Length = 0;
-
-        while (Page < LastPage)
+        for (Run = 0; Run < MmPhysicalMemoryBlock->NumberOfRuns; Run++)
         {
-            /* Whether this page can be part of the run */
-            OldIrql = MiAcquirePfnLock();
-            Pfn1 = MI_PFN_ELEMENT(Page);
-            if (!MiIsPfnInUse(Pfn1) ||
-                (MI_IS_ROS_PFN(Pfn1) && MmGetRmapListHeadPage(Page)))
-            {
-                Length++;
-            }
-            else
-            {
-                Length = 0;
-            }
-            MiReleasePfnLock(OldIrql);
-            Page++;
-
-            if (Length < StackPages)
-                continue;
-
-            /* A candidate: page out its section pages */
-            Start = Page - StackPages;
-            for (Evict = Start; Evict < Page; Evict++)
-            {
-                BOOLEAN Mapped;
-
-                OldIrql = MiAcquirePfnLock();
-                Pfn1 = MI_PFN_ELEMENT(Evict);
-                Mapped = MiIsPfnInUse(Pfn1) && MI_IS_ROS_PFN(Pfn1) &&
-                         (MmGetRmapListHeadPage(Evict) != NULL);
-                MiReleasePfnLock(OldIrql);
-                if (Mapped)
-                    MmPageOutPhysicalAddress(Evict);
-            }
-
-            Evict = MiFindContiguousPages(Start, Page - 1, 0, StackPages, MmCached);
-            if (Evict)
-                return Evict;
-
-            /* Something kept a page: try further on */
+            Page = MmPhysicalMemoryBlock->Run[Run].BasePage;
+            LastPage = Page + MmPhysicalMemoryBlock->Run[Run].PageCount;
             Length = 0;
-            if (++Tries == MI_SH4_STACK_EVICT_TRIES)
-                return 0;
+            SectionMask = 0;
+
+            for (; Page < LastPage; Page++)
+            {
+                OldIrql = MiAcquirePfnLock();
+                Kind = MiSh4StackPageKind(Page);
+                MiReleasePfnLock(OldIrql);
+
+                if (Kind == MI_SH4_STACK_PAGE_OTHER)
+                {
+                    Length = 0;
+                    SectionMask = 0;
+                    continue;
+                }
+
+                /* The last StackPages pages: which are section pages */
+                SectionMask = ((SectionMask << 1) |
+                               (Kind == MI_SH4_STACK_PAGE_SECTION)) & WindowMask;
+                if (++Length < StackPages)
+                    continue;
+
+                for (Sections = 0, i = 0; i < StackPages; i++)
+                    Sections += (SectionMask >> i) & 1;
+                if (Sections != Cost)
+                    continue;
+
+                Start = Page + 1 - StackPages;
+                if (MiSh4TakeStackRun(Start, StackPages))
+                    return Start;
+
+                if (++Tries == MI_SH4_STACK_EVICT_TRIES)
+                    goto Failed;
+
+                /* Something kept a page: go on after this run */
+                Length = 0;
+                SectionMask = 0;
+            }
         }
     }
+
+Failed:
+    DPRINT1("Mm: no run of %lu pages made free, %lu runs tried\n", StackPages, Tries);
     return 0;
 }
 

@@ -208,6 +208,13 @@ sh4_widl(${OLE32_GEN}/irot_c.h ${OLE32_DIR}/irot.idl -Oicf -Oif -h)
 set(OLE32_PROXY_IDLS ${OLE32_DIR}/dcom.idl ${OLE32_DIR}/ole32_unknwn.idl
     ${OLE32_DIR}/ole32_objidl.idl ${OLE32_DIR}/ole32_oleidl.idl)
 sh4_widl_proxies(${OLE32_GEN} ${OLE32_PROXY_IDLS})
+# The registry scripts of DllRegisterServer (upstream add_idl_reg_scripts):
+# the classes (standard marshaler, monikers, component categories)
+set(OLE32_REG_RES)
+foreach(_idl dcom ole32_objidl ole32_oleidl ole32_unknwn)
+    sh4_widl(${OLE32_GEN}/${_idl}_r.res ${OLE32_DIR}/${_idl}.idl -Oicf -r)
+    list(APPEND OLE32_REG_RES ${OLE32_GEN}/${_idl}_r.res)
+endforeach()
 add_custom_target(sh4_ole32_idl DEPENDS
     ${OLE32_GEN}/dcom.h ${OLE32_GEN}/irot.h ${OLE32_GEN}/irot_c.h
     ${OLE32_GEN}/dcom_p.h ${OLE32_GEN}/ole32_unknwn_p.h
@@ -242,7 +249,8 @@ sh4_pe_module(ole32
     IMPORTS combase coml2 kernel32_vista advapi32 user32 gdi32 rpcrt4 msvcrt kernel32 ntdll
     OLDNAMES
     DELAY_IMPORTS oleaut32
-    RESOURCES ${OLE32_DIR}/ole32res.rc)
+    RESOURCES ${OLE32_DIR}/ole32res.rc ${OLE32_REG_RES}
+    RC_DEPENDS ${OLE32_REG_RES})
 
 #
 # oleaut32.dll
@@ -251,6 +259,11 @@ set(OLEAUT32_GEN ${CMAKE_CURRENT_BINARY_DIR}/oleaut32_idl)
 sh4_widl(${OLEAUT32_GEN}/oleaut32_oaidl.h ${OLEAUT32_DIR}/oleaut32_oaidl.idl -Oicf -h)
 sh4_widl_proxies(${OLEAUT32_GEN}
     ${OLEAUT32_DIR}/oleaut32_oaidl.idl ${OLEAUT32_DIR}/oleaut32_ocidl.idl)
+set(OLEAUT32_REG_RES)
+foreach(_idl oleaut32_oaidl oleaut32_ocidl)
+    sh4_widl(${OLEAUT32_GEN}/${_idl}_r.res ${OLEAUT32_DIR}/${_idl}.idl -Oicf -r)
+    list(APPEND OLEAUT32_REG_RES ${OLEAUT32_GEN}/${_idl}_r.res)
+endforeach()
 add_custom_target(sh4_oleaut32_idl DEPENDS
     ${OLEAUT32_GEN}/oleaut32_oaidl.h ${OLEAUT32_GEN}/oleaut32_oaidl_p.h
     ${OLEAUT32_GEN}/oleaut32_ocidl_p.h)
@@ -283,7 +296,8 @@ sh4_pe_module(oleaut32
     IMPORTS ole32 rpcrt4 user32 gdi32 advapi32 kernel32_vista msvcrt kernel32 ntdll
     OLDNAMES
     DELAY_IMPORTS comctl32 urlmon windowscodecs
-    RESOURCES ${OLEAUT32_DIR}/oleaut32.rc)
+    RESOURCES ${OLEAUT32_DIR}/oleaut32.rc ${OLEAUT32_REG_RES}
+    RC_DEPENDS ${OLEAUT32_REG_RES})
 
 # dccom.dll: the COM test DLL of dcwin32 (boot/sh4/dcwin32)
 set(DCWIN32_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../dcwin32)

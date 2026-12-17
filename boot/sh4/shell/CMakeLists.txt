@@ -35,16 +35,16 @@ sh4_pe_declare_import(mpr mpr.dll ${WIN32_DIR}/mpr/mpr.spec)
 sh4_pe_declare_import(mlang mlang.dll ${WIN32_DIR}/mlang/mlang.spec)
 sh4_pe_declare_import(shell32 shell32.dll ${SHELL32_DIR}/shell32.spec)
 
-# userenv.dll: the profile directories and environment blocks shell32 and
-# shlwapi use, and the profile loading of services.exe (userenv_sh4.c)
-file(STRINGS ${WIN32_DIR}/userenv/userenv.spec _userenv_lines
-     REGEX "^[0-9]+ stdcall (CreateEnvironmentBlock|DestroyEnvironmentBlock|ExpandEnvironmentStringsForUser[AW]|Get(AllUsers|DefaultUser|User)ProfileDirectoryW|LoadUserProfileW|UnloadUserProfile)\\(")
-set(USERENV_SH4_SPEC ${CMAKE_CURRENT_BINARY_DIR}/userenv_sh4.spec)
-string(REPLACE ";" "\n" _userenv_spec "${_userenv_lines}")
-file(WRITE ${USERENV_SH4_SPEC} "${_userenv_spec}\n")
-sh4_pe_declare_import(userenv userenv.dll ${USERENV_SH4_SPEC})
-
-add_library(sh4_userenv_objs OBJECT userenv_sh4.c)
+# userenv.dll: user profiles (the profile list, a new user's profile made
+# from the Default one, the user hive loaded at logon), environment blocks
+# and the profile directories shell32 and shlwapi use. winlogon, userinit
+# and services.exe import it. dcwin32 points the LocalSystem profile at the
+# Default profile, as on the LiveCD (boot/sh4/dcwin32).
+set(USERENV_DIR ${WIN32_DIR}/userenv)
+sh4_sources_from(USERENV_SOURCE ${USERENV_DIR}/CMakeLists.txt)
+add_library(sh4_userenv_objs OBJECT ${USERENV_SOURCE})
+target_compile_definitions(sh4_userenv_objs PRIVATE STATIC_PATHCCH)
+target_include_directories(sh4_userenv_objs PRIVATE ${USERENV_DIR} ${PSEH_INCLUDE})
 set_target_properties(sh4_userenv_objs PROPERTIES SH4_USER_MODE TRUE)
 add_dependencies(sh4_userenv_objs psdk xdk)
 
@@ -54,9 +54,11 @@ sh4_pe_module(userenv
     BASE 0x79c80000
     ENTRY _DllMain
     SUBSYSTEM console
-    SPEC ${USERENV_SH4_SPEC}
+    SPEC ${USERENV_DIR}/userenv.spec
     OBJECTS sh4_userenv_objs
-    IMPORTS advapi32 kernel32 ntdll)
+    LIBRARIES sh4_um_pathcch sh4_um_uuid sh4_um_pseh
+    IMPORTS advapi32 advapi32_vista user32 msvcrt kernel32 ntdll
+    RESOURCES ${USERENV_DIR}/userenv.rc)
 
 # _recalloc of crtheap (msvcrt.dll has none before NT 6); the rest of
 # crtheap is msvcrt's heap functions

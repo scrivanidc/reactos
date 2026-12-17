@@ -174,6 +174,10 @@ add_subdirectory(shellext)
 add_subdirectory(cmdutils)
 # lsass, services.exe, rpcss and eventlog (ROADMAP-SH4.md stage 4)
 add_subdirectory(services)
+# winlogon, msgina, userinit and secur32: the logon (ROADMAP-SH4.md stage 4)
+add_subdirectory(logon)
+# svchost, Plug and Play, Device Manager, the system tools (stage 4)
+add_subdirectory(system)
 set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     advapi32 gdi32 user32 winsrv framebuf kbdus ntdll_vista kernel32_vista
     msvcrt cmd msimg32 version usp10 imm32 uxtheme comctl32 dcatl
@@ -187,7 +191,10 @@ set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     browseui explorer mpr atl100 desk fontext zipfldr main regsvr32 logon
     attrib chcp clip comp doskey fc find cmd_help hostname mode more reg replace sort
     taskkill tasklist timeout tree where xcopy
-    samsrv lsasrv msv1_0 lsass services rpcss eventlog)
+    samsrv lsasrv msv1_0 lsass services rpcss eventlog
+    secur32 msgina winlogon userinit ntmarta
+    svchost dcomlaunch umpnpmgr newdev devmgr devmgmt servman eventvwr msconfig runonce
+    powercfg hdwwiz)
 set(DC_SDCARD_DRIVERS null dcvideo dcmaple npfs)
 
 # Fonts (win32k loads what \SystemRoot\Fonts holds): the user interface
@@ -377,6 +384,8 @@ add_custom_target(sdcard
     # Start menu shortcuts, which dcwin32 makes from it (as syssetup)
     COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_OUTPUT_DIR}/sdcard/ReactOS/inf
     COMMAND ${CMAKE_COMMAND} -E copy ${REACTOS_SOURCE_DIR}/media/inf/shortcuts.inf ${DC_OUTPUT_DIR}/sdcard/ReactOS/inf/
+    # The account rights of a workstation, which dcwin32 gives (as syssetup)
+    COMMAND ${CMAKE_COMMAND} -E copy ${REACTOS_SOURCE_DIR}/media/inf/defltwk.inf ${DC_OUTPUT_DIR}/sdcard/ReactOS/inf/
     COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_OUTPUT_DIR}/sdcard/ReactOS/Fonts
     COMMAND ${CMAKE_COMMAND} -E copy ${DC_FONTS} ${DC_OUTPUT_DIR}/sdcard/ReactOS/Fonts/
     COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_SDCARD_WINSXS}/manifests

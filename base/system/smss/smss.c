@@ -555,6 +555,29 @@ _main(IN INT argc,
                                               FALSE,
                                               NULL);
         }
+#ifdef _SH4_
+        /* The SH-4 port's initial command is dcwin32, which starts Winlogon.
+           At shut down CSRSS terminates every process but Winlogon (exit
+           status 0) while Winlogon finishes the shut down: from then on,
+           only CSRSS dying is fatal */
+        if (Status == STATUS_WAIT_1 && Handles[0] != NULL)
+        {
+            PROCESS_BASIC_INFORMATION CommandInfo;
+
+            if (NT_SUCCESS(NtQueryInformationProcess(Handles[1],
+                                                     ProcessBasicInformation,
+                                                     &CommandInfo,
+                                                     sizeof(CommandInfo),
+                                                     NULL)) &&
+                CommandInfo.ExitStatus == STATUS_SUCCESS)
+            {
+                DPRINT1("SMSS: Initial command '%wZ' terminated by the shut down\n",
+                        &InitialCommand);
+                /* STATUS_WAIT_0 again if CSRSS dies */
+                Status = NtWaitForSingleObject(Handles[0], FALSE, NULL);
+            }
+        }
+#endif
         if (Status == STATUS_WAIT_0)
         {
             /* CSRSS is dead, get its exit code */

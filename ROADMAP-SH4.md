@@ -120,8 +120,66 @@ PORTING-SH4.md, history in `git log`):
   services log "RegisterEventSourceW failed 1722" until eventlog is up;
   CLSID_StdComponentCategoriesMgr (0002e005-...) is not registered (ole32's
   registration).
-* Next: stage 4, batch B (winlogon, msgina, userinit replacing dcwin32 at
-  boot; auto logon; shut down and restart).
+* Stage 4, batches B and C (B console-confirmed: auto logon, log off and
+  log on, shut down to the "safe to turn off" screen, restart to the
+  GDEMU menu; the C tools are on the card, not yet tried one by one):
+  - B, the logon (boot/sh4/logon): winlogon, msgina, userinit, secur32;
+    userenv now built from upstream (profiles: CreateUserProfile copies
+    Users\Default and loads its ntuser.dat). dcwin32 stays the initial
+    command: it prepares the card's LiveCD registry as setup leaves an
+    installed one (SetupType 0, AutoAdminLogon of Administrator with no
+    password, DisableCAD, Shell = "dcwin32.exe shell explorer.exe",
+    ProfileList\S-1-5-18 = Users\Default, the .DEFAULT template without
+    the LiveCD's NoLogoff policies, Users\Default\ntuser.dat saved from
+    .DEFAULT with RegSaveKey; the user locale, Control Panel\International
+    Locale, which text-mode setup writes and winlogon's SetDefaultLanguage
+    needs, else the logon is undone silently: first test looped on the
+    logon dialog; the profiles made without it get it too, through
+    RegLoadKey), starts winlogon and waits on it, giving the account
+    rights of inf\defltwk.inf through the LSA once it runs (syssetup's
+    InstallPrivileges: without them the user's token had no privilege, no
+    shut down, no traverse); ntmarta.dll (logoff gives its thread a
+    security descriptor through it: logoff stopped halfway); "dcwin32
+    shell" registers the shell and keeps explorer (restarted only after a
+    crash; a normal exit is the logoff). Holding Shift at boot shows the
+    logon dialog. HalReturnToFirmware (restart) turns the MMU off and
+    jumps to the reset vector (0xA0000000) with SR as after a reset.
+    Deleting winlogon.exe from the card brings back the session of
+    dcwin32 alone.
+  - C, the system tools (boot/sh4/system): svchost.exe with dcomlaunch.dll
+    and umpnpmgr.dll (PlugPlay, made automatic as syssetup does), newdev,
+    devmgr and devmgmt (Device Manager), servman (Services), eventvwr,
+    msconfig, runonce, powercfg.cpl, hdwwiz.cpl; main.cpl's Hardware tabs
+    delay-load devmgr. devmgr is built with RTTI (dynamic_cast between its
+    tree nodes): boot/sh4/cpprt/rtti_sh4.cpp has the Itanium ABI class
+    type_info kinds and __dynamic_cast (sh4_um_rtti, linked only by the
+    modules that need it). ole32 and oleaut32 now carry their registry
+    scripts (widl -r) and dcwin32 registers them with the shell DLLs.
+    dcwin32 makes an automatic service whose program or svchost DLL is not
+    on the card a demand-start one (marked DcDemoted, automatic again when
+    the file appears): with svchost.exe on the card the LiveCD's netsvcs
+    services would start an svchost for nothing on each boot.
+  - Found in the console tests and fixed: smss (_SH4_) no longer bugchecks
+    0xC000021A when the shut down terminates dcwin32, its initial command
+    (on a PC that is winlogon, which the shut down spares): it then waits
+    on csrss only. The kernel stack of a new thread needs physically
+    contiguous pages (P1): MiSh4EvictForStack now looks at all the memory,
+    tries the runs needing the fewest section pages paged out first, and
+    takes each page as soon as it is free (other threads took them before:
+    cmd failed to open, consrv had no window thread); up to 6 small stacks
+    of ended threads are kept. The loader rejected the card's SYSTEM hive
+    when the FILE outgrew its room (the kernel never makes a hive file
+    smaller: 2.3 MB file, 444 KB hive) and booted the carried hive, MININT
+    (LiveCD language dialog, nothing kept): it now checks the hive's own
+    size. A 64 KB file named C:\ProgramData (a folder that lost its
+    directory flag, 12/12) made every all-users folder fail: dcwin32
+    renames such a file ProgramData.dcfile and makes the folder. RpcSs,
+    which makes itself a NetworkService service, runs under LocalSystem
+    (no NetworkService profile hive in memory; old account kept in
+    DcAccount). dcwin32 marks its phases in the SOFTWARE and SYSTEM hives
+    (BootPhase, BootNumber) and reports the last one kept at boot, and
+    logs a memory census 2 minutes after winlogon starts.
+    Still open in stage 4: C++ exceptions (iernonce).
 
 ### Open issues (found in the stage 3 tests)
 

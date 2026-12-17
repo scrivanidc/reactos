@@ -1,15 +1,21 @@
 /*
  * PROJECT:     ReactOS SH-4 (Sega Dreamcast) port
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Initial command (winlogon and userinit stand-in) and Win32 tests
+ * PURPOSE:     Initial command (starts winlogon, or stands in for it), the
+ *              shell launcher and Win32 tests
  * COPYRIGHT:   Copyright 2026 ReactOS SH-4 port contributors
  *
- * Started by smss as the initial command, it does what winlogon and
- * userinit do on a PC (winlogon is not ported: it needs lsass, services
- * and msgina): the interactive window station and desktop, the keyboard
- * layout, the user environment, the shell's COM registration when the
- * registry lacks it, then explorer.exe, which it starts again when it
- * exits. It never exits: smss treats the end of the initial command as
+ * Started by smss as the initial command. With winlogon.exe, msgina.dll
+ * and userinit.exe on the card it makes the card's registry (made from the
+ * LiveCD hives) that of an installed system, then starts winlogon and
+ * waits on it (DcRunLogon); userinit starts "dcwin32 shell explorer.exe",
+ * which registers the shell's COM classes when the registry lacks them,
+ * makes the Start menu shortcuts and keeps explorer.exe running.
+ * Without winlogon.exe it does what winlogon and userinit do itself, as
+ * before the logon was ported: the interactive window station and
+ * desktop, the keyboard layout, the user environment (LocalSystem with
+ * the Default profile, as on the LiveCD), services.exe and lsass, the
+ * shell. It never exits: smss treats the end of the initial command as
  * fatal. The output goes to the boot screen and, through
  * OutputDebugString, to the serial port.
  *
@@ -26,6 +32,8 @@
 #include <commctrl.h>
 #include <shlobj.h>
 #include <setupapi.h>
+#include <ntsecapi.h>
+#include <sddl.h>
 
 #define NTOS_MODE_USER
 #include <ndk/exfuncs.h>
@@ -1071,9 +1079,12 @@ typedef HRESULT (WINAPI *PDC_DLL_REGISTER_SERVER)(VOID);
 
 /* The shell DLLs whose COM classes the shell needs registered;
    windowscodecs, whose decoder and encoder lists live in the registry;
-   the shell extensions (the Fonts folder, ZIP folders) */
+   the shell extensions (the Fonts folder, ZIP folders); ole32 and
+   oleaut32, whose classes and interface proxies setup registers first
+   (syssetup, RegisterDlls), for COM between processes */
 static const PCSTR DcShellDlls[] = { "shell32.dll", "shdocvw.dll" /* 1 */, "browseui.dll",
-                                     "windowscodecs.dll", "fontext.dll", "zipfldr.dll" };
+                                     "windowscodecs.dll", "fontext.dll", "zipfldr.dll",
+                                     "ole32.dll", "oleaut32.dll" };
 
 /* Where dcwin32 notes what the registration was made from */
 #define DC_PORT_KEY             "SOFTWARE\\ReactOS-DC"
@@ -1121,7 +1132,7 @@ DcStampMatches(
     _In_ PCSTR ValueName,
     _In_ PCSTR Stamp)
 {
-    CHAR Value[256];
+    CHAR Value[512];
     DWORD Type, Size = sizeof(Value) - 1;
     HKEY Key;
     LONG Error;
@@ -1266,7 +1277,7 @@ static
 VOID
 DcRegisterShell(VOID)
 {
-    CHAR Stamp[256];
+    CHAR Stamp[512];
     WCHAR Line[MAX_PATH + 16];
     DWORD Start, Failed = (DWORD)-1;
 
@@ -1506,6 +1517,23 @@ DcShortcutsFromSection(
             Result = Shortcuts->GetFolderPath(NULL, Csidl | CSIDL_FLAG_CREATE, NULL,
                                               SHGFP_TYPE_CURRENT,
                                               SubFolder[0] ? SubFolder : NULL, Folder);
+            if (FAILED(Result))
+            {
+                DWORD Error = 0;
+
+                /* shell32 does not say why: try it here, for the error */
+                if (SUCCEEDED(Shortcuts->GetFolderPath(NULL, Csidl | CSIDL_FLAG_DONT_VERIFY, NULL,
+                                                       SHGFP_TYPE_CURRENT,
+                                                       SubFolder[0] ? SubFolder : NULL, Folder)))
+                {
+                    if (CreateDirectoryW(Folder, NULL))
+                        Result = S_OK;
+                    else
+                        Error = GetLastError();
+                    DcPrint("dcwin32: shell32 could not make \"%S\", CreateDirectory %s, error %lu\r\n",
+                            Folder, SUCCEEDED(Result) ? "could" : "could not", Error);
+                }
+            }
             if (FAILED(Result))
             {
                 DcPrint("dcwin32: no folder %d \\%S for [%S], 0x%08lx\r\n",
@@ -1887,23 +1915,23 @@ DcLoadNamedPipes(VOID)
 #define DC_SHELL_QUICK_EXITS    3       /* in a row: not started again */
 #define DC_REPORT_PERIOD        10000   /* ms */
 
-/* The shell, started again when it exits (as userinit's shell would be by
-   winlogon); a report on the debug output every 10 seconds */
+/*
+ * The shell, started again when it exits, as before the logon was ported
+ * (InSession FALSE: a report on the debug output every 10 seconds, never
+ * returns). In a logon session (InSession TRUE) only a crash (an exit code
+ * that is an NTSTATUS error) starts it again: at logoff and shut down csrss
+ * ends the user's processes with code 0, and an explorer ended from Task
+ * Manager stays ended; the function returns when explorer is not started
+ * again.
+ */
 static
-DECLSPEC_NORETURN
 VOID
-DcRunShell(VOID)
+DcKeepShell(
+    _In_ BOOL InSession)
 {
     HANDLE Shell = NULL;
     DWORD Started = 0, Ran, ExitCode;
     ULONG QuickExits = 0;
-
-    DcSetProfileEnvironment();
-    DcSetUserSettings();
-    DcLoadNamedPipes();
-    DcStartServices();
-    DcRegisterShell();
-    DcMakeShortcuts();
 
     if (DcRun(DC_SHELL_PATH, 0, NULL, &Shell))
         Started = GetTickCount();
@@ -1912,9 +1940,12 @@ DcRunShell(VOID)
     {
         if (!Shell)
         {
+            if (InSession)
+                return;
             Sleep(DC_REPORT_PERIOD);
         }
-        else if (WaitForSingleObject(Shell, DC_REPORT_PERIOD) == WAIT_OBJECT_0)
+        else if (WaitForSingleObject(Shell, InSession ? INFINITE : DC_REPORT_PERIOD) ==
+                 WAIT_OBJECT_0)
         {
             ExitCode = 0;
             GetExitCodeProcess(Shell, &ExitCode);
@@ -1925,7 +1956,11 @@ DcRunShell(VOID)
                     ExitCode, Ran / 1000);
 
             QuickExits = (Ran < DC_SHELL_QUICK_EXIT) ? QuickExits + 1 : 0;
-            if (QuickExits >= DC_SHELL_QUICK_EXITS)
+            if (InSession && ExitCode < 0xC0000000)
+            {
+                DcPrint("dcwin32: not a crash, explorer.exe not started again\r\n");
+            }
+            else if (QuickExits >= DC_SHELL_QUICK_EXITS)
             {
                 DcPrint("dcwin32: explorer.exe exited %lu times in a row within %lu s, "
                         "not started again\r\n", QuickExits, DC_SHELL_QUICK_EXIT / 1000);
@@ -1938,6 +1973,1021 @@ DcRunShell(VOID)
         }
         DcPrint("dcwin32: up %lu s, %lu KB free\r\n", GetTickCount() / 1000, DcFreeKb());
     }
+}
+
+static BOOL DcPrepareServices(VOID);
+
+/* The session of dcwin32 alone (no winlogon.exe on the card): dcwin32 is
+   the logon process and the user's shell launcher */
+static
+DECLSPEC_NORETURN
+VOID
+DcRunShell(VOID)
+{
+    DcSetProfileEnvironment();
+    DcSetUserSettings();
+    DcLoadNamedPipes();
+    if (DcPrepareServices())
+        DcPrint("dcwin32: services prepared, flushed, error %ld\r\n", RegFlushKey(HKEY_LOCAL_MACHINE));
+    DcStartServices();
+    DcRegisterShell();
+    DcMakeShortcuts();
+    DcKeepShell(FALSE);
+    for (;;)
+        Sleep(INFINITE);
+}
+
+/*
+ * The logon. winlogon, as the initial command on a PC: it makes the
+ * window station and its desktops, starts services.exe and lsass, logs on
+ * the Administrator account (automatic logon; holding Shift while the
+ * system starts shows the logon dialog instead), loads the user's profile
+ * (made from the Default one at the first logon) and runs userinit, which
+ * applies the user's settings and starts the shell, "dcwin32 shell". Start
+ * > Shut Down, Ctrl+Alt+Del and Log Off go through winlogon and msgina.
+ * Deleting winlogon.exe from the card brings back the session of dcwin32
+ * alone.
+ */
+#define DC_SYSTEM32             L"C:\\ReactOS\\System32"
+#define DC_WINLOGON_PATH        DC_SYSTEM32 L"\\winlogon.exe"
+#define DC_LOGON_SHELL          DC_SYSTEM32 L"\\dcwin32.exe shell explorer.exe"
+#define DC_SETUP_KEY            L"SYSTEM\\Setup"
+#define DC_WINLOGON_KEY         L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon"
+#define DC_PROFILE_LIST_KEY     L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList"
+#define DC_DEFAULT_EXPLORER_KEY L".DEFAULT\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer"
+#define DC_DEFAULT_POLICIES_KEY L".DEFAULT\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer"
+
+static const PCWSTR DcLogonFiles[] =
+{
+    DC_WINLOGON_PATH, DC_SYSTEM32 L"\\msgina.dll", DC_SYSTEM32 L"\\userinit.exe",
+    DC_SYSTEM32 L"\\secur32.dll", DC_SERVICES_PATH, DC_LSASS_PATH
+};
+
+static
+BOOL
+DcLogonAvailable(VOID)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < ARRAYSIZE(DcLogonFiles); Index++)
+    {
+        if (GetFileAttributesW(DcLogonFiles[Index]) == INVALID_FILE_ATTRIBUTES)
+        {
+            DcPrint("dcwin32: no %ls, no logon: dcwin32 runs the session\r\n",
+                    DcLogonFiles[Index]);
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+/* A DWORD value, written only when it holds something else */
+static
+BOOL
+DcRegSetDword(
+    _In_ HKEY Root,
+    _In_ PCWSTR KeyName,
+    _In_ PCWSTR Name,
+    _In_ DWORD Value)
+{
+    DWORD Current, Type, Size = sizeof(Current);
+    BOOL Written = FALSE;
+    HKEY Key;
+
+    if (RegCreateKeyExW(Root, KeyName, 0, NULL, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, NULL,
+                        &Key, NULL) != ERROR_SUCCESS)
+    {
+        DcPrint("dcwin32: cannot open %ls\r\n", KeyName);
+        return FALSE;
+    }
+    if (RegQueryValueExW(Key, Name, NULL, &Type, (LPBYTE)&Current, &Size) != ERROR_SUCCESS ||
+        Type != REG_DWORD || Size != sizeof(Current) || Current != Value)
+    {
+        Written = (RegSetValueExW(Key, Name, 0, REG_DWORD, (const BYTE *)&Value,
+                                  sizeof(Value)) == ERROR_SUCCESS);
+        DcPrint("dcwin32: %ls\\%ls = %lu%s\r\n", KeyName, Name, Value,
+                Written ? "" : " FAILED");
+    }
+    RegCloseKey(Key);
+    return Written;
+}
+
+/* A string value, written when it holds something else; with IfEmpty,
+   only when it is missing or empty (a value the user may change) */
+static
+BOOL
+DcRegSetString(
+    _In_ HKEY Root,
+    _In_ PCWSTR KeyName,
+    _In_ PCWSTR Name,
+    _In_ DWORD Type,
+    _In_ PCWSTR Value,
+    _In_ BOOL IfEmpty)
+{
+    WCHAR Current[MAX_PATH + 1];
+    DWORD CurrentType, Size = sizeof(Current) - sizeof(WCHAR);
+    BOOL Written = FALSE;
+    HKEY Key;
+
+    if (RegCreateKeyExW(Root, KeyName, 0, NULL, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, NULL,
+                        &Key, NULL) != ERROR_SUCCESS)
+    {
+        DcPrint("dcwin32: cannot open %ls\r\n", KeyName);
+        return FALSE;
+    }
+    if (RegQueryValueExW(Key, Name, NULL, &CurrentType, (LPBYTE)Current, &Size) ==
+            ERROR_SUCCESS &&
+        (CurrentType == REG_SZ || CurrentType == REG_EXPAND_SZ))
+    {
+        Current[Size / sizeof(WCHAR)] = UNICODE_NULL;
+        if ((CurrentType == Type && lstrcmpW(Current, Value) == 0) ||
+            (IfEmpty && Current[0] != UNICODE_NULL))
+        {
+            RegCloseKey(Key);
+            return FALSE;
+        }
+    }
+    Written = (RegSetValueExW(Key, Name, 0, Type, (const BYTE *)Value,
+                              (lstrlenW(Value) + 1) * sizeof(WCHAR)) == ERROR_SUCCESS);
+    DcPrint("dcwin32: %ls\\%ls = \"%ls\"%s\r\n", KeyName, Name, Value,
+            Written ? "" : " FAILED");
+    RegCloseKey(Key);
+    return Written;
+}
+
+/* Delete a value; with Only, only when it holds that string */
+static
+BOOL
+DcRegDeleteValue(
+    _In_ HKEY Root,
+    _In_ PCWSTR KeyName,
+    _In_ PCWSTR Name,
+    _In_opt_ PCWSTR Only)
+{
+    WCHAR Current[MAX_PATH + 1];
+    DWORD Type, Size = sizeof(Current) - sizeof(WCHAR);
+    BOOL Deleted = FALSE;
+    HKEY Key;
+
+    if (RegOpenKeyExW(Root, KeyName, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &Key) != ERROR_SUCCESS)
+        return FALSE;
+    if (Only)
+    {
+        if (RegQueryValueExW(Key, Name, NULL, &Type, (LPBYTE)Current, &Size) != ERROR_SUCCESS ||
+            (Type != REG_SZ && Type != REG_EXPAND_SZ))
+        {
+            RegCloseKey(Key);
+            return FALSE;
+        }
+        Current[Size / sizeof(WCHAR)] = UNICODE_NULL;
+        if (lstrcmpiW(Current, Only) != 0)
+        {
+            RegCloseKey(Key);
+            return FALSE;
+        }
+    }
+    if (RegDeleteValueW(Key, Name) == ERROR_SUCCESS)
+    {
+        DcPrint("dcwin32: %ls\\%ls deleted\r\n", KeyName, Name);
+        Deleted = TRUE;
+    }
+    RegCloseKey(Key);
+    return Deleted;
+}
+
+/* SystemDrive and SystemRoot, which smss leaves out of the environment
+   it gives the initial command; userenv and winlogon expand the profile
+   paths (%SystemDrive%\Users) with them */
+static
+VOID
+DcSetSystemEnvironment(VOID)
+{
+    WCHAR Directory[MAX_PATH];
+
+    if (!GetEnvironmentVariableW(L"SystemRoot", Directory, ARRAYSIZE(Directory)) &&
+        GetWindowsDirectoryW(Directory, ARRAYSIZE(Directory)))
+    {
+        SetEnvironmentVariableW(L"SystemRoot", Directory);
+    }
+    if (!GetEnvironmentVariableW(L"SystemDrive", Directory, ARRAYSIZE(Directory)))
+    {
+        if (GetWindowsDirectoryW(Directory, ARRAYSIZE(Directory)) < 2)
+            lstrcpyW(Directory, L"C:\\");
+        Directory[2] = UNICODE_NULL;
+        SetEnvironmentVariableW(L"SystemDrive", Directory);
+    }
+}
+
+/*
+ * The LocalSystem profile (ProfileList\S-1-5-18, which userenv reads for
+ * the profile directory of a token) is the Default one, as on the LiveCD
+ * and as the userenv stand-in of the port answered before the logon was
+ * ported: the processes of the system, and the session of dcwin32 alone,
+ * keep their folders. TRUE when the registry was changed.
+ */
+static
+BOOL
+DcSetSystemProfile(VOID)
+{
+    static const BYTE LocalSystemSid[] = { 1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0 };
+    BOOL Changed = FALSE;
+    HKEY Key;
+
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, DC_PROFILE_LIST_KEY L"\\S-1-5-18", 0, NULL, 0,
+                        KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &Key, NULL) == ERROR_SUCCESS)
+    {
+        if (RegQueryValueExW(Key, L"Sid", NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+        {
+            RegSetValueExW(Key, L"Sid", 0, REG_BINARY, LocalSystemSid, sizeof(LocalSystemSid));
+            Changed = TRUE;
+        }
+        RegCloseKey(Key);
+    }
+    Changed |= DcRegSetString(HKEY_LOCAL_MACHINE, DC_PROFILE_LIST_KEY L"\\S-1-5-18",
+                              L"ProfileImagePath", REG_EXPAND_SZ,
+                              L"%SystemDrive%\\Users\\Default", TRUE);
+    return Changed;
+}
+
+/*
+ * The Default profile's hive, Users\Default\ntuser.dat, which a new user's
+ * profile starts from: ReactOS setup saves HKEY_USERS\.DEFAULT there
+ * (syssetup, SaveDefaultUserHive). userenv copies the Default profile into
+ * the new one, loads the copy and fills it from .DEFAULT, so the user
+ * starts with the settings made so far (wallpaper, colors).
+ */
+static
+VOID
+DcSaveDefaultUserHive(VOID)
+{
+    WCHAR Raw[MAX_PATH], Path[MAX_PATH + 16];
+    DWORD Type, Size = sizeof(Raw) - sizeof(WCHAR), Start;
+    BOOLEAN WasEnabled;
+    HKEY Key;
+    LONG Error;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, DC_PROFILE_LIST_KEY, 0, KEY_QUERY_VALUE,
+                      &Key) != ERROR_SUCCESS)
+    {
+        return;
+    }
+    Error = RegQueryValueExW(Key, L"Default", NULL, &Type, (LPBYTE)Raw, &Size);
+    RegCloseKey(Key);
+    if (Error != ERROR_SUCCESS || (Type != REG_SZ && Type != REG_EXPAND_SZ))
+    {
+        DcPrint("dcwin32: no Default profile in the profile list\r\n");
+        return;
+    }
+    Raw[Size / sizeof(WCHAR)] = UNICODE_NULL;
+    if (!ExpandEnvironmentStringsW(Raw, Path, MAX_PATH))
+        return;
+    CreateDirectoryW(Path, NULL);
+    lstrcatW(Path, L"\\ntuser.dat");
+    if (GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES)
+        return;
+
+    Start = GetTickCount();
+    RtlAdjustPrivilege(SE_BACKUP_PRIVILEGE, TRUE, FALSE, &WasEnabled);
+    Error = RegOpenKeyExW(HKEY_USERS, L".DEFAULT", 0, KEY_READ, &Key);
+    if (Error == ERROR_SUCCESS)
+    {
+        Error = RegSaveKeyW(Key, Path, NULL);
+        RegCloseKey(Key);
+    }
+    DcPrint("dcwin32: default user hive saved to %ls, error %ld, %lu ms\r\n", Path, Error,
+            GetTickCount() - Start);
+}
+
+/*
+ * The user's locale (Control Panel\International, Locale: the LCID in
+ * eight hexadecimal digits), which text-mode setup writes into .DEFAULT
+ * (base/setup/lib/settings.c, ProcessLocaleRegistry) and the LiveCD hive
+ * leaves out. winlogon sets it as the default locale of a new session and
+ * gives the logon up without it (SetDefaultLanguage): the system's
+ * language (Nls\Language, Default) here. TRUE when it was missing.
+ */
+#define DC_INTERNATIONAL_KEY    L"Control Panel\\International"
+
+static
+BOOL
+DcSetDefaultLocale(
+    _Out_writes_(16) PWSTR Locale)
+{
+    WCHAR Language[16];
+    DWORD Type, Size = sizeof(Language) - sizeof(WCHAR);
+    LCID Lcid = 0;
+    HKEY Key;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\Nls\\Language",
+                      0, KEY_QUERY_VALUE, &Key) == ERROR_SUCCESS)
+    {
+        if (RegQueryValueExW(Key, L"Default", NULL, &Type, (LPBYTE)Language, &Size) ==
+                ERROR_SUCCESS &&
+            Type == REG_SZ)
+        {
+            Language[Size / sizeof(WCHAR)] = UNICODE_NULL;
+            Lcid = wcstoul(Language, NULL, 16);
+        }
+        RegCloseKey(Key);
+    }
+    if (!Lcid)
+        Lcid = GetSystemDefaultLCID();
+    if (!Lcid)
+        Lcid = MAKELCID(MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US), SORT_DEFAULT);
+    wsprintfW(Locale, L"%08lX", (ULONG)Lcid);
+
+    return DcRegSetString(HKEY_USERS, L".DEFAULT\\" DC_INTERNATIONAL_KEY, L"Locale", REG_SZ,
+                          Locale, TRUE);
+}
+
+/* A profile's hive (ntuser.dat) made from a .DEFAULT without the locale:
+   loaded under HKEY_USERS for a moment and given it */
+#define DC_REPAIR_HIVE          L"DcProfileRepair"
+
+static
+VOID
+DcRepairProfileHive(
+    _In_ PCWSTR RawDirectory,
+    _In_ PCWSTR Locale)
+{
+    WCHAR Path[MAX_PATH + 16];
+    BOOLEAN WasEnabled;
+    LONG Error;
+    BOOL Written = FALSE;
+
+    if (!ExpandEnvironmentStringsW(RawDirectory, Path, MAX_PATH))
+        return;
+    lstrcatW(Path, L"\\ntuser.dat");
+    if (GetFileAttributesW(Path) == INVALID_FILE_ATTRIBUTES)
+        return;
+
+    RtlAdjustPrivilege(SE_RESTORE_PRIVILEGE, TRUE, FALSE, &WasEnabled);
+    RtlAdjustPrivilege(SE_BACKUP_PRIVILEGE, TRUE, FALSE, &WasEnabled);
+    Error = RegLoadKeyW(HKEY_USERS, DC_REPAIR_HIVE, Path);
+    if (Error == ERROR_SUCCESS)
+    {
+        Written = DcRegSetString(HKEY_USERS, DC_REPAIR_HIVE L"\\" DC_INTERNATIONAL_KEY,
+                                 L"Locale", REG_SZ, Locale, TRUE);
+        Error = RegUnLoadKeyW(HKEY_USERS, DC_REPAIR_HIVE);
+    }
+    DcPrint("dcwin32: profile hive %ls: locale %s, error %ld\r\n", Path,
+            Written ? "added" : "unchanged", Error);
+}
+
+/* The Default profile's hive and those of the profiles made from it (the
+   users' SIDs, S-1-5-21-...) */
+static
+VOID
+DcRepairProfileHives(
+    _In_ PCWSTR Locale)
+{
+    WCHAR Name[128], Raw[MAX_PATH];
+    DWORD Index, Length, Type, Size;
+    HKEY List, Profile;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, DC_PROFILE_LIST_KEY, 0,
+                      KEY_QUERY_VALUE | KEY_ENUMERATE_SUB_KEYS, &List) != ERROR_SUCCESS)
+    {
+        return;
+    }
+    Size = sizeof(Raw) - sizeof(WCHAR);
+    if (RegQueryValueExW(List, L"Default", NULL, &Type, (LPBYTE)Raw, &Size) == ERROR_SUCCESS &&
+        (Type == REG_SZ || Type == REG_EXPAND_SZ))
+    {
+        Raw[Size / sizeof(WCHAR)] = UNICODE_NULL;
+        DcRepairProfileHive(Raw, Locale);
+    }
+    for (Index = 0; ; Index++)
+    {
+        Length = ARRAYSIZE(Name);
+        if (RegEnumKeyExW(List, Index, Name, &Length, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+            break;
+        if (_wcsnicmp(Name, L"S-1-5-21-", 9) != 0 ||
+            RegOpenKeyExW(List, Name, 0, KEY_QUERY_VALUE, &Profile) != ERROR_SUCCESS)
+        {
+            continue;
+        }
+        Size = sizeof(Raw) - sizeof(WCHAR);
+        if (RegQueryValueExW(Profile, L"ProfileImagePath", NULL, &Type, (LPBYTE)Raw, &Size) ==
+                ERROR_SUCCESS &&
+            (Type == REG_SZ || Type == REG_EXPAND_SZ))
+        {
+            Raw[Size / sizeof(WCHAR)] = UNICODE_NULL;
+            DcRepairProfileHive(Raw, Locale);
+        }
+        RegCloseKey(Profile);
+    }
+    RegCloseKey(List);
+}
+
+/*
+ * The services, before services.exe starts them. The user-mode Plug and
+ * Play manager (PlugPlay, in svchost) starts with the system, as setup
+ * makes it (syssetup, EnableUserModePnpManager), once its files are on the
+ * card. An automatic service whose program, or whose DLL for one svchost
+ * hosts, is not on the card (the LiveCD's network and update services)
+ * would cost a failed start, and an svchost process for nothing, on each
+ * boot: it is made a demand-start one, marked DcDemoted, and made
+ * automatic again when its file is there. A service set to run under
+ * another account than LocalSystem (RpcSs makes itself a NetworkService
+ * one while the hives say setup is running) would load the user profile
+ * of that account, one more hive in memory: it runs under LocalSystem, as
+ * on the LiveCD, and the account it had is kept in DcAccount. TRUE when
+ * the registry was changed.
+ */
+#define DC_SERVICES_KEY         L"SYSTEM\\CurrentControlSet\\Services"
+#define DC_DEMOTED_VALUE        L"DcDemoted"
+
+/* A path of the registry as a file path: environment variables expanded,
+   \SystemRoot\ and a relative path made full */
+static
+BOOL
+DcExpandServicePath(
+    _In_ PCWSTR Raw,
+    _Out_writes_(MAX_PATH) PWSTR Path)
+{
+    WCHAR Expanded[MAX_PATH], Windows[MAX_PATH];
+    PCWSTR Rest = Expanded;
+
+    if (!ExpandEnvironmentStringsW(Raw, Expanded, ARRAYSIZE(Expanded)) ||
+        !GetWindowsDirectoryW(Windows, ARRAYSIZE(Windows)))
+    {
+        return FALSE;
+    }
+    if (_wcsnicmp(Expanded, L"\\SystemRoot\\", 12) == 0)
+        Rest = Expanded + 12;
+    else if (Expanded[0] && Expanded[1] == L':')
+        return (lstrcpynW(Path, Expanded, MAX_PATH) != NULL);
+    if (lstrlenW(Windows) + 1 + lstrlenW(Rest) >= MAX_PATH)
+        return FALSE;
+    lstrcpyW(Path, Windows);
+    lstrcatW(Path, L"\\");
+    lstrcatW(Path, Rest);
+    return TRUE;
+}
+
+/* Whether the file a service runs is on the card: its program (the
+   ImagePath value, without the arguments), and for svchost its DLL (the
+   ServiceDll value of its Parameters key) */
+static
+BOOL
+DcServiceFilePresent(
+    _In_ HKEY Service)
+{
+    WCHAR Raw[MAX_PATH + 1], Path[MAX_PATH];
+    PWSTR Program, End, FileName;
+    DWORD Type, Size = sizeof(Raw) - sizeof(WCHAR);
+    HKEY Parameters;
+    LONG Error;
+
+    /* No ImagePath: the service control manager's default, not checked */
+    if (RegQueryValueExW(Service, L"ImagePath", NULL, &Type, (LPBYTE)Raw, &Size) !=
+            ERROR_SUCCESS ||
+        (Type != REG_SZ && Type != REG_EXPAND_SZ))
+    {
+        return TRUE;
+    }
+    Raw[Size / sizeof(WCHAR)] = UNICODE_NULL;
+
+    Program = Raw;
+    if (*Program == L'"')
+    {
+        Program++;
+        End = wcschr(Program, L'"');
+    }
+    else
+    {
+        End = wcschr(Program, L' ');
+    }
+    if (End)
+        *End = UNICODE_NULL;
+    if (!DcExpandServicePath(Program, Path))
+        return TRUE;
+    if (GetFileAttributesW(Path) == INVALID_FILE_ATTRIBUTES)
+        return FALSE;
+
+    FileName = wcsrchr(Path, L'\\');
+    if (_wcsicmp(FileName ? FileName + 1 : Path, L"svchost.exe") != 0)
+        return TRUE;
+    if (RegOpenKeyExW(Service, L"Parameters", 0, KEY_QUERY_VALUE, &Parameters) != ERROR_SUCCESS)
+        return TRUE;
+    Size = sizeof(Raw) - sizeof(WCHAR);
+    Error = RegQueryValueExW(Parameters, L"ServiceDll", NULL, &Type, (LPBYTE)Raw, &Size);
+    RegCloseKey(Parameters);
+    if (Error != ERROR_SUCCESS || (Type != REG_SZ && Type != REG_EXPAND_SZ))
+        return TRUE;
+    Raw[Size / sizeof(WCHAR)] = UNICODE_NULL;
+    if (!DcExpandServicePath(Raw, Path))
+        return TRUE;
+    return (GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES);
+}
+
+static
+BOOL
+DcPrepareServices(VOID)
+{
+    WCHAR Name[256], Account[128];
+    DWORD Index, Length, Value, Size, Start, Type, Tick = GetTickCount();
+    ULONG Services = 0, Demoted = 0, Restored = 0, Accounts = 0;
+    BOOL Changed = FALSE, Marked;
+    HKEY Key, Service;
+
+    DcSetSystemEnvironment();
+
+    if (GetFileAttributesW(DC_SYSTEM32 L"\\svchost.exe") != INVALID_FILE_ATTRIBUTES &&
+        GetFileAttributesW(DC_SYSTEM32 L"\\umpnpmgr.dll") != INVALID_FILE_ATTRIBUTES)
+    {
+        Changed |= DcRegSetDword(HKEY_LOCAL_MACHINE, DC_SERVICES_KEY L"\\PlugPlay", L"Start",
+                                 SERVICE_AUTO_START);
+    }
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, DC_SERVICES_KEY, 0, KEY_ENUMERATE_SUB_KEYS,
+                      &Key) != ERROR_SUCCESS)
+    {
+        DcPrint("dcwin32: cannot open the services key\r\n");
+        return Changed;
+    }
+    for (Index = 0; ; Index++)
+    {
+        Length = ARRAYSIZE(Name);
+        if (RegEnumKeyExW(Key, Index, Name, &Length, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+            break;
+        if (RegOpenKeyExW(Key, Name, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &Service) !=
+                ERROR_SUCCESS)
+        {
+            continue;
+        }
+        Size = sizeof(Value);
+        if (RegQueryValueExW(Service, L"Type", NULL, NULL, (LPBYTE)&Value, &Size) !=
+                ERROR_SUCCESS ||
+            !(Value & SERVICE_WIN32))
+        {
+            RegCloseKey(Service);
+            continue;
+        }
+        Services++;
+
+        Size = sizeof(Account) - sizeof(WCHAR);
+        if (RegQueryValueExW(Service, L"ObjectName", NULL, &Type, (LPBYTE)Account, &Size) ==
+                ERROR_SUCCESS &&
+            Type == REG_SZ)
+        {
+            Account[Size / sizeof(WCHAR)] = UNICODE_NULL;
+            if (_wcsnicmp(Account, L"NT AUTHORITY\\", 13) == 0)
+            {
+                RegSetValueExW(Service, L"DcAccount", 0, REG_SZ, (const BYTE *)Account,
+                               (lstrlenW(Account) + 1) * sizeof(WCHAR));
+                RegSetValueExW(Service, L"ObjectName", 0, REG_SZ, (const BYTE *)L"LocalSystem",
+                               sizeof(L"LocalSystem"));
+                DcPrint("dcwin32: service %ls: account %ls, LocalSystem now\r\n", Name, Account);
+                Accounts++;
+            }
+        }
+
+        Size = sizeof(Start);
+        if (RegQueryValueExW(Service, L"Start", NULL, NULL, (LPBYTE)&Start, &Size) !=
+                ERROR_SUCCESS)
+        {
+            RegCloseKey(Service);
+            continue;
+        }
+        Size = sizeof(Value);
+        Marked = (RegQueryValueExW(Service, DC_DEMOTED_VALUE, NULL, NULL, (LPBYTE)&Value,
+                                   &Size) == ERROR_SUCCESS);
+
+        if (Start == SERVICE_AUTO_START && !DcServiceFilePresent(Service))
+        {
+            Value = SERVICE_DEMAND_START;
+            RegSetValueExW(Service, L"Start", 0, REG_DWORD, (const BYTE *)&Value, sizeof(Value));
+            Value = 1;
+            RegSetValueExW(Service, DC_DEMOTED_VALUE, 0, REG_DWORD, (const BYTE *)&Value,
+                           sizeof(Value));
+            DcPrint("dcwin32: service %ls: file not on the card, demand start\r\n", Name);
+            Demoted++;
+        }
+        else if (Marked && Start == SERVICE_DEMAND_START && DcServiceFilePresent(Service))
+        {
+            Value = SERVICE_AUTO_START;
+            RegSetValueExW(Service, L"Start", 0, REG_DWORD, (const BYTE *)&Value, sizeof(Value));
+            RegDeleteValueW(Service, DC_DEMOTED_VALUE);
+            DcPrint("dcwin32: service %ls: file on the card, automatic start again\r\n", Name);
+            Restored++;
+        }
+        RegCloseKey(Service);
+    }
+    RegCloseKey(Key);
+
+    DcPrint("dcwin32: %lu services checked in %lu ms, %lu made demand start, %lu automatic again, "
+            "%lu made LocalSystem\r\n",
+            Services, GetTickCount() - Tick, Demoted, Restored, Accounts);
+    return (Changed || Demoted || Restored || Accounts);
+}
+
+/*
+ * The folder of all users (shortcuts, settings): %SystemDrive%\ProgramData.
+ * A file of that name (one was left on a card by an early build of the
+ * port) makes every folder under it fail, with the shortcuts made again on
+ * each logon: it is renamed ProgramData.dcfile, kept, and the folder made.
+ */
+static
+VOID
+DcPrepareProgramData(VOID)
+{
+    WCHAR Path[MAX_PATH], Moved[MAX_PATH];
+    DWORD Attributes;
+
+    if (!GetWindowsDirectoryW(Path, ARRAYSIZE(Path)) || Path[1] != L':')
+        return;
+    lstrcpyW(Path + 2, L"\\ProgramData");
+    Attributes = GetFileAttributesW(Path);
+    if (Attributes == INVALID_FILE_ATTRIBUTES || (Attributes & FILE_ATTRIBUTE_DIRECTORY))
+        return;
+
+    lstrcpyW(Moved, Path);
+    lstrcatW(Moved, L".dcfile");
+    if (!MoveFileW(Path, Moved))
+    {
+        DcPrint("dcwin32: %S is a file, not a folder, and cannot be renamed, error %lu\r\n",
+                Path, GetLastError());
+        return;
+    }
+    if (!CreateDirectoryW(Path, NULL))
+    {
+        DcPrint("dcwin32: %S was a file, renamed %S; the folder cannot be made, error %lu\r\n",
+                Path, Moved, GetLastError());
+        return;
+    }
+    DcPrint("dcwin32: %S was a file, renamed %S, and the folder made\r\n", Path, Moved);
+}
+
+/*
+ * The card's registry, made from the LiveCD hives, as ReactOS setup leaves
+ * an installed one. Nothing is written when it is done already.
+ */
+static
+VOID
+DcPrepareLogon(VOID)
+{
+    WCHAR Locale[16];
+    BOOL Changed = FALSE, LocaleAdded;
+    LONG Error;
+    HKEY Key;
+
+    DcPrepareProgramData();
+
+    /* Setup is over: winlogon runs the setup command line (the LiveCD's
+       "setup -mini") instead of a logon while SetupType is set */
+    Changed |= DcRegSetDword(HKEY_LOCAL_MACHINE, DC_SETUP_KEY, L"SetupType", 0);
+    Changed |= DcRegSetDword(HKEY_LOCAL_MACHINE, DC_SETUP_KEY, L"SystemSetupInProgress", 0);
+
+    /* Automatic logon of the Administrator account (no password: the SAM
+       made by samsrv sets none); no Ctrl+Alt+Del to log on, which the
+       controller cannot press; the shell, as the shell key of an installed
+       system names it, through dcwin32 (the name holds "explorer.exe",
+       which explorer looks for to know it is the shell) */
+    Changed |= DcRegSetString(HKEY_LOCAL_MACHINE, DC_WINLOGON_KEY, L"AutoAdminLogon", REG_SZ,
+                              L"1", FALSE);
+    Changed |= DcRegSetString(HKEY_LOCAL_MACHINE, DC_WINLOGON_KEY, L"DefaultUserName", REG_SZ,
+                              L"Administrator", TRUE);
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, DC_WINLOGON_KEY, 0, KEY_QUERY_VALUE,
+                      &Key) == ERROR_SUCCESS)
+    {
+        Error = RegQueryValueExW(Key, L"DefaultPassword", NULL, NULL, NULL, NULL);
+        RegCloseKey(Key);
+        if (Error == ERROR_FILE_NOT_FOUND)
+        {
+            Changed |= DcRegSetString(HKEY_LOCAL_MACHINE, DC_WINLOGON_KEY, L"DefaultPassword",
+                                      REG_SZ, L"", FALSE);
+        }
+    }
+    Changed |= DcRegSetDword(HKEY_LOCAL_MACHINE, DC_WINLOGON_KEY, L"DisableCAD", 1);
+    Changed |= DcRegSetString(HKEY_LOCAL_MACHINE, DC_WINLOGON_KEY, L"Shell", REG_SZ,
+                              DC_LOGON_SHELL, FALSE);
+
+    Changed |= DcSetSystemProfile();
+
+    /* The template of a new user (HKEY_USERS\.DEFAULT): the LiveCD's
+       policies hide Log Off; its Desktop and Documents folders are the
+       Default profile's, which the shell's defaults (%USERPROFILE%) give
+       for each user; userenv writes a new user's folders into its
+       "Shell Folders" key, which must exist */
+    Changed |= DcRegDeleteValue(HKEY_USERS, DC_DEFAULT_POLICIES_KEY, L"NoLogoff", NULL);
+    Changed |= DcRegDeleteValue(HKEY_USERS, DC_DEFAULT_POLICIES_KEY, L"StartMenuLogoff", NULL);
+    Changed |= DcRegDeleteValue(HKEY_USERS, DC_DEFAULT_EXPLORER_KEY L"\\User Shell Folders",
+                                L"Desktop", L"%SystemDrive%\\Users\\Default\\Desktop");
+    Changed |= DcRegDeleteValue(HKEY_USERS, DC_DEFAULT_EXPLORER_KEY L"\\User Shell Folders",
+                                L"Personal", L"%SystemDrive%\\Users\\Default\\Documents");
+    if (RegCreateKeyExW(HKEY_USERS, DC_DEFAULT_EXPLORER_KEY L"\\Shell Folders", 0, NULL, 0,
+                        KEY_QUERY_VALUE, NULL, &Key, NULL) == ERROR_SUCCESS)
+    {
+        RegCloseKey(Key);
+    }
+
+    /* The user's locale, which winlogon needs; the profiles made before it
+       was there get it too */
+    LocaleAdded = DcSetDefaultLocale(Locale);
+    Changed |= LocaleAdded;
+
+    DcSaveDefaultUserHive();
+    if (LocaleAdded)
+        DcRepairProfileHives(Locale);
+
+    /* winlogon starts services.exe */
+    Changed |= DcPrepareServices();
+
+    if (Changed)
+    {
+        Error = RegFlushKey(HKEY_LOCAL_MACHINE);
+        DcPrint("dcwin32: registry prepared for the logon, flushed, error %ld\r\n", Error);
+    }
+}
+
+/*
+ * Phase marks (diagnosis of the registry's persistence once winlogon runs):
+ * the boot number and the last phase reached, written into the SOFTWARE and
+ * SYSTEM hives and flushed at each phase; the next boot reports what the
+ * card kept.
+ */
+static const PCSTR DcPhaseKeys[] = { "SOFTWARE\\ReactOS-DC", "SYSTEM\\ReactOS-DC" };
+static DWORD DcBootNumber;
+
+static
+VOID
+DcReportPhases(VOID)
+{
+    CHAR Value[128];
+    DWORD Size, Type, Number;
+    ULONG Index;
+    HKEY Key;
+
+    for (Index = 0; Index < ARRAYSIZE(DcPhaseKeys); Index++)
+    {
+        Value[0] = ANSI_NULL;
+        Number = 0;
+        if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, DcPhaseKeys[Index], 0, KEY_QUERY_VALUE,
+                          &Key) == ERROR_SUCCESS)
+        {
+            Size = sizeof(Value) - 1;
+            if (RegQueryValueExA(Key, "BootPhase", NULL, &Type, (LPBYTE)Value, &Size) ==
+                    ERROR_SUCCESS &&
+                Type == REG_SZ)
+            {
+                Value[Size] = ANSI_NULL;
+            }
+            else
+            {
+                Value[0] = ANSI_NULL;
+            }
+            Size = sizeof(Number);
+            RegQueryValueExA(Key, "BootNumber", NULL, NULL, (LPBYTE)&Number, &Size);
+            RegCloseKey(Key);
+        }
+        DcPrint("dcwin32: last phase kept in %s: \"%s\"\r\n", DcPhaseKeys[Index], Value);
+        if (Number > DcBootNumber)
+            DcBootNumber = Number;
+    }
+    DcBootNumber++;
+}
+
+static
+VOID
+DcMarkPhase(
+    _In_ PCSTR Phase)
+{
+    CHAR Value[128];
+    ULONG Index;
+    HKEY Key;
+    LONG Error = ERROR_SUCCESS;
+    DWORD Size = sizeof(DcBootNumber);
+
+    /* Another dcwin32 process (the session's shell): this boot's number */
+    if (!DcBootNumber &&
+        RegOpenKeyExA(HKEY_LOCAL_MACHINE, DcPhaseKeys[0], 0, KEY_QUERY_VALUE, &Key) ==
+            ERROR_SUCCESS)
+    {
+        RegQueryValueExA(Key, "BootNumber", NULL, NULL, (LPBYTE)&DcBootNumber, &Size);
+        RegCloseKey(Key);
+    }
+
+    _snprintf(Value, sizeof(Value), "boot %lu: %s, up %lu s", DcBootNumber, Phase,
+              GetTickCount() / 1000);
+    for (Index = 0; Index < ARRAYSIZE(DcPhaseKeys); Index++)
+    {
+        if (RegCreateKeyExA(HKEY_LOCAL_MACHINE, DcPhaseKeys[Index], 0, NULL, 0, KEY_SET_VALUE,
+                            NULL, &Key, NULL) != ERROR_SUCCESS)
+        {
+            continue;
+        }
+        RegSetValueExA(Key, "BootPhase", 0, REG_SZ, (const BYTE *)Value, lstrlenA(Value) + 1);
+        if (DcBootNumber)
+        {
+            RegSetValueExA(Key, "BootNumber", 0, REG_DWORD, (const BYTE *)&DcBootNumber,
+                           sizeof(DcBootNumber));
+        }
+        RegCloseKey(Key);
+    }
+    Error = RegFlushKey(HKEY_LOCAL_MACHINE);
+    DcPrint("dcwin32: phase \"%s\" marked, flush error %ld\r\n", Value, Error);
+}
+
+/*
+ * The account rights and privileges of a workstation (who may log on, shut
+ * down, back up, bypass traverse checking, ...), which setup gives from
+ * the [Privilege Rights] of inf\defltwk.inf (syssetup, InstallPrivileges):
+ * without them the LSA's policy database has no accounts and a user's
+ * token has no privilege at all (no shut down, no traverse). Through the
+ * LSA once it runs, once for each version of the file (stamp
+ * AccountRights); the entries naming an account instead of a SID (the
+ * Guest's deny rights) are left out, as their lookup needs the SAM names.
+ */
+#define DC_RIGHTS_INF           L"\\inf\\defltwk.inf"
+#define DC_RIGHTS_STAMP_VALUE   "AccountRights"
+
+static
+VOID
+DcGrantAccountRights(VOID)
+{
+    WCHAR Path[MAX_PATH + 32], Right[64], Account[128];
+    WIN32_FILE_ATTRIBUTE_DATA Data;
+    LSA_OBJECT_ATTRIBUTES Attributes;
+    LSA_UNICODE_STRING RightString;
+    LSA_HANDLE Policy = NULL;
+    PDC_SETUP_OPEN_INF_FILE OpenInfFile;
+    PDC_SETUP_FIND_FIRST_LINE FindFirstLine;
+    PDC_SETUP_FIND_NEXT_LINE FindNextLine;
+    PDC_SETUP_GET_FIELD_COUNT GetFieldCount;
+    PDC_SETUP_GET_STRING_FIELD GetStringField;
+    PDC_SETUP_CLOSE_INF_FILE CloseInfFile;
+    INFCONTEXT Context;
+    HMODULE SetupApi;
+    HINF Inf;
+    PSID Sid;
+    CHAR Stamp[64];
+    DWORD Field, Fields, Start = GetTickCount();
+    ULONG Granted = 0, Failed = 0;
+    NTSTATUS Status;
+
+    if (!GetWindowsDirectoryW(Path, MAX_PATH))
+        return;
+    lstrcatW(Path, DC_RIGHTS_INF);
+    if (!GetFileAttributesExW(Path, GetFileExInfoStandard, &Data))
+    {
+        DcPrint("dcwin32: no %ls, account rights not given\r\n", Path);
+        return;
+    }
+    _snprintf(Stamp, sizeof(Stamp), "defltwk.inf %lu", Data.nFileSizeLow);
+    if (DcStampMatches(DC_RIGHTS_STAMP_VALUE, Stamp))
+        return;
+
+    SetupApi = LoadLibraryW(L"setupapi.dll");
+    if (!SetupApi)
+        return;
+    OpenInfFile = (PDC_SETUP_OPEN_INF_FILE)GetProcAddress(SetupApi, "SetupOpenInfFileW");
+    FindFirstLine = (PDC_SETUP_FIND_FIRST_LINE)GetProcAddress(SetupApi, "SetupFindFirstLineW");
+    FindNextLine = (PDC_SETUP_FIND_NEXT_LINE)GetProcAddress(SetupApi, "SetupFindNextLine");
+    GetFieldCount = (PDC_SETUP_GET_FIELD_COUNT)GetProcAddress(SetupApi, "SetupGetFieldCount");
+    GetStringField = (PDC_SETUP_GET_STRING_FIELD)GetProcAddress(SetupApi, "SetupGetStringFieldW");
+    CloseInfFile = (PDC_SETUP_CLOSE_INF_FILE)GetProcAddress(SetupApi, "SetupCloseInfFile");
+    if (!OpenInfFile || !FindFirstLine || !FindNextLine || !GetFieldCount || !GetStringField ||
+        !CloseInfFile)
+    {
+        FreeLibrary(SetupApi);
+        return;
+    }
+
+    Inf = OpenInfFile(Path, NULL, INF_STYLE_WIN4, NULL);
+    ZeroMemory(&Attributes, sizeof(Attributes));
+    Status = LsaOpenPolicy(NULL, &Attributes, POLICY_CREATE_ACCOUNT | POLICY_LOOKUP_NAMES,
+                           &Policy);
+    if (Inf == INVALID_HANDLE_VALUE || !NT_SUCCESS(Status))
+    {
+        DcPrint("dcwin32: account rights: inf %s, LsaOpenPolicy 0x%08lx\r\n",
+                Inf == INVALID_HANDLE_VALUE ? "not opened" : "opened", Status);
+        goto Done;
+    }
+
+    if (FindFirstLine(Inf, L"Privilege Rights", NULL, &Context))
+    {
+        do
+        {
+            if (!GetStringField(&Context, 0, Right, ARRAYSIZE(Right), NULL))
+                continue;
+            Fields = GetFieldCount(&Context);
+            for (Field = 1; Field <= Fields; Field++)
+            {
+                if (!GetStringField(&Context, Field, Account, ARRAYSIZE(Account), NULL) ||
+                    Account[0] != L'*' ||
+                    !ConvertStringSidToSidW(Account + 1, &Sid))
+                {
+                    continue;
+                }
+                RtlInitUnicodeString((PUNICODE_STRING)&RightString, Right);
+                Status = LsaAddAccountRights(Policy, Sid, &RightString, 1);
+                LocalFree(Sid);
+                if (NT_SUCCESS(Status))
+                {
+                    Granted++;
+                }
+                else
+                {
+                    DcPrint("dcwin32: %ls to %ls: 0x%08lx\r\n", Right, Account, Status);
+                    Failed++;
+                }
+            }
+        } while (FindNextLine(&Context, &Context));
+    }
+
+    DcPrint("dcwin32: account rights given from %ls: %lu, %lu failed, %lu ms\r\n", Path,
+            Granted, Failed, GetTickCount() - Start);
+    if (Granted && !Failed)
+        DcSaveStamp(DC_RIGHTS_STAMP_VALUE, Stamp);
+
+Done:
+    if (Policy)
+        LsaClose(Policy);
+    if (Inf != INVALID_HANDLE_VALUE)
+        CloseInfFile(Inf);
+    FreeLibrary(SetupApi);
+}
+
+/* Start winlogon and wait on it (it never exits: it is a critical
+   process); a report on the debug output every 10 seconds. FALSE if it
+   cannot be started. */
+static
+BOOL
+DcRunLogon(VOID)
+{
+    STARTUPINFOW StartupInfo = { sizeof(StartupInfo) };
+    PROCESS_INFORMATION Info;
+    DWORD ExitCode = 0;
+
+    HANDLE LsaEvent;
+    ULONG Reports = 0;
+
+    DcReportPhases();
+    DcSetSystemEnvironment();
+    DcPrepareLogon();
+    DcLoadNamedPipes();
+    DcMarkPhase("registry prepared");
+
+    /* Made here, unsignaled, as for the session of dcwin32 alone: winlogon
+       opens it and lsass sets it */
+    LsaEvent = CreateEventW(NULL, TRUE, FALSE, DC_LSA_ACTIVE_EVENT);
+
+    if (!CreateProcessW(DC_WINLOGON_PATH, NULL, NULL, NULL, FALSE, 0, NULL, DC_SYSTEM32,
+                        &StartupInfo, &Info))
+    {
+        DcPrint("dcwin32: cannot start winlogon.exe, error %lu\r\n", GetLastError());
+        if (LsaEvent)
+            CloseHandle(LsaEvent);
+        return FALSE;
+    }
+    DcPrint("dcwin32: started winlogon.exe, process %lu, %lu KB free\r\n",
+            Info.dwProcessId, DcFreeKb());
+    CloseHandle(Info.hThread);
+
+    if (LsaEvent)
+    {
+        if (WaitForSingleObject(LsaEvent, DC_SERVICES_WAIT) == WAIT_OBJECT_0)
+            DcGrantAccountRights();
+        else
+            DcPrint("dcwin32: LSA not answering, account rights not checked\r\n");
+        CloseHandle(LsaEvent);
+    }
+
+    DcMarkPhase("account rights checked");
+
+    while (WaitForSingleObject(Info.hProcess, DC_REPORT_PERIOD) != WAIT_OBJECT_0)
+    {
+        DcPrint("dcwin32: up %lu s, %lu KB free\r\n", GetTickCount() / 1000, DcFreeKb());
+        if (++Reports % 6 == 0)
+            DcMarkPhase("running");
+        /* Where the memory goes once the desktop is up */
+        if (Reports == 12)
+            DcCensus("2 minutes after the start of winlogon");
+    }
+
+    GetExitCodeProcess(Info.hProcess, &ExitCode);
+    DcPrint("dcwin32: winlogon.exe exited, code 0x%08lx\r\n", ExitCode);
+    for (;;)
+    {
+        Sleep(60000);
+        DcPrint("dcwin32: up %lu s, %lu KB free\r\n", GetTickCount() / 1000, DcFreeKb());
+    }
+}
+
+/* "dcwin32 shell": the shell of a logon session, which userinit starts
+   (the Shell value of the Winlogon key) */
+static
+VOID
+DcRunSessionShell(VOID)
+{
+    DcPrint("dcwin32: shell of the logon session, process %lu, %lu KB free\r\n",
+            GetCurrentProcessId(), DcFreeKb());
+    DcRegisterShell();
+    DcMarkPhase("session shell registered");
+    DcMakeShortcuts();
+    DcKeepShell(TRUE);
 }
 
 /* "dcwin32 tests": the bring-up tests, and the test window until it is
@@ -2018,10 +3068,27 @@ DcWin32Startup(VOID)
         ExitProcess(0);
     }
 
+    /* The shell of a logon session, started by userinit */
+    if (strstr(CommandLine, " shell"))
+    {
+        DcRunSessionShell();
+        ExitProcess(0);
+    }
+
     /* The initial command */
     DcPrint("\r\ndcwin32: ReactOS on the Dreamcast (SH-4), initial command, process %lu\r\n",
             GetCurrentProcessId());
     DcCensus("at dcwin32 start");
+    if (DcLogonAvailable())
+    {
+        DcRunLogon();
+        DcPrint("dcwin32: no logon, dcwin32 runs the session\r\n");
+    }
+
+    /* The session of dcwin32 alone */
+    if (DcSetSystemProfile())
+        DcPrint("dcwin32: LocalSystem profile set, flush error %ld\r\n",
+                RegFlushKey(HKEY_LOCAL_MACHINE));
     if (!DcCreateDesktop())
     {
         /* Nothing to show; smss would stop the system if this returned */

@@ -354,7 +354,9 @@ DcCheckHive(
 }
 
 /* Read one hive file of the card to Destination; its size, 0 if it is
-   missing or not a complete primary hive */
+   missing or not a complete primary hive. Only the hive is read: the file
+   can be much larger (the kernel never makes a hive file smaller), and
+   only the hive has to fit below Limit. */
 static
 ULONG
 DcReadCardHive(
@@ -370,7 +372,7 @@ DcReadCardHive(
         DcPrintf("%s: %s\n", Path, DcFatError());
         return 0;
     }
-    if (File.Size < DC_HIVE_BLOCK_SIZE || File.Size > (ULONG)(Limit - Destination))
+    if (File.Size < DC_HIVE_BLOCK_SIZE || (ULONG)(Limit - Destination) < DC_HIVE_BLOCK_SIZE)
     {
         DcPrintf("%s: size %u\n", Path, File.Size);
         return 0;
@@ -384,6 +386,12 @@ DcReadCardHive(
     if (!Size)
     {
         DcPrintf("%s: incomplete or not a hive\n", Path);
+        return 0;
+    }
+    if (Size > (ULONG)(Limit - Destination))
+    {
+        DcPrintf("%s: hive of %u KB, room for %u KB\n", Path, Size / 1024,
+                 (ULONG)(Limit - Destination) / 1024);
         return 0;
     }
     if (DcFatRead(&File, Destination, Size) != 0)
