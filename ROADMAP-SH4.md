@@ -84,7 +84,10 @@ PORTING-SH4.md, history in `git log`):
   double click opens fontview) and zipfldr (Send To > Compressed folder,
   Extract All), the two extensions registered by dcwin32 with the shell
   DLLs. desk.cpl asks for themeui.dll (visual styles), not built; its tabs
-  work without it. Still to check: the background after a restart.
+  work without it. The background (a PNG, which desk.cpl saves as
+  Wallpaper1.bmp) is there again after a restart: dcwin32 applies the
+  user's settings as userinit does (per-user parameters, system colors,
+  wallpaper). Stage 3 is done.
 * Ahead of their stages (console-confirmed): main.cpl (Mouse, Keyboard;
   its Hardware tabs stay empty until devmgr), regsvr32, the logon.scr
   screen saver, and the command-line utilities attrib, chcp, clip, comp,

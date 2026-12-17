@@ -1661,6 +1661,100 @@ DcMakeShortcuts(VOID)
 }
 
 /*
+ * The user's settings, as userinit's SetUserSettings applies them at logon
+ * on a PC: the per-user system parameters (mouse, keyboard, metrics), the
+ * system colors and the wallpaper of HKCU. win32k reads the parameters at
+ * its start but neither the colors nor the wallpaper, so without this a
+ * background or colors chosen in Display Properties were gone at the next
+ * boot.
+ */
+BOOL WINAPI UpdatePerUserSystemParameters(DWORD dwReserved, BOOL bEnable);
+
+static const WCHAR DcColorNames[][24] = {
+    L"Scrollbar", L"Background", L"ActiveTitle", L"InactiveTitle", L"Menu", L"Window",
+    L"WindowFrame", L"MenuText", L"WindowText", L"TitleText", L"ActiveBorder",
+    L"InactiveBorder", L"AppWorkSpace", L"Hilight", L"HilightText", L"ButtonFace",
+    L"ButtonShadow", L"GrayText", L"ButtonText", L"InactiveTitleText", L"ButtonHilight",
+    L"ButtonDkShadow", L"ButtonLight", L"InfoText", L"InfoWindow", L"ButtonAlternateFace",
+    L"HotTrackingColor", L"GradientActiveTitle", L"GradientInactiveTitle", L"MenuHilight",
+    L"MenuBar"
+};  /* COLOR_SCROLLBAR (0) to COLOR_MENUBAR (30), as userinit */
+
+/* "R G B" in decimal, as the Colors key holds them */
+static
+COLORREF
+DcParseColor(
+    _In_ PCWSTR Text)
+{
+    BYTE Rgb[3] = { 0, 0, 0 };
+    ULONG Index;
+
+    for (Index = 0; Index < 3; Index++)
+    {
+        ULONG Value = 0;
+
+        while (*Text == L' ')
+            Text++;
+        while (*Text >= L'0' && *Text <= L'9')
+            Value = Value * 10 + (*Text++ - L'0');
+        Rgb[Index] = (BYTE)Value;
+    }
+    return RGB(Rgb[0], Rgb[1], Rgb[2]);
+}
+
+static
+VOID
+DcSetUserSettings(VOID)
+{
+    WCHAR Text[MAX_PATH + 1], Wallpaper[MAX_PATH + 1];
+    DWORD Type, Size;
+    ULONG Colors = 0;
+    HKEY Key;
+    INT Index;
+
+    UpdatePerUserSystemParameters(1, TRUE);
+
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Control Panel\\Colors", 0, KEY_QUERY_VALUE,
+                      &Key) == ERROR_SUCCESS)
+    {
+        for (Index = 0; Index < (INT)ARRAYSIZE(DcColorNames); Index++)
+        {
+            COLORREF Color;
+
+            Size = sizeof(Text) - sizeof(WCHAR);
+            if (RegQueryValueExW(Key, DcColorNames[Index], NULL, &Type, (LPBYTE)Text,
+                                 &Size) != ERROR_SUCCESS || Type != REG_SZ)
+                continue;
+            Text[Size / sizeof(WCHAR)] = UNICODE_NULL;
+            Color = DcParseColor(Text);
+            SetSysColors(1, &Index, &Color);
+            Colors++;
+        }
+        RegCloseKey(Key);
+    }
+
+    Wallpaper[0] = UNICODE_NULL;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Control Panel\\Desktop", 0, KEY_QUERY_VALUE,
+                      &Key) == ERROR_SUCCESS)
+    {
+        Size = sizeof(Text) - sizeof(WCHAR);
+        if (RegQueryValueExW(Key, L"Wallpaper", NULL, &Type, (LPBYTE)Text,
+                             &Size) == ERROR_SUCCESS && (Type == REG_SZ || Type == REG_EXPAND_SZ))
+        {
+            Text[Size / sizeof(WCHAR)] = UNICODE_NULL;
+            if (!ExpandEnvironmentStringsW(Text, Wallpaper, ARRAYSIZE(Wallpaper)))
+                Wallpaper[0] = UNICODE_NULL;
+        }
+        RegCloseKey(Key);
+    }
+
+    /* An empty name removes the wallpaper, as userinit does without one */
+    SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Wallpaper, SPIF_SENDCHANGE);
+    DcPrint("dcwin32: user settings applied, %lu colors, wallpaper \"%ls\", %lu KB free\r\n",
+            Colors, Wallpaper, DcFreeKb());
+}
+
+/*
  * The named pipe file system (npfs.sys), which COM between apartments and
  * processes and local RPC need. A card registry made before npfs.sys was
  * built has no Npfs service: add it (system start, so later boots load it
@@ -1730,6 +1824,7 @@ DcRunShell(VOID)
     ULONG QuickExits = 0;
 
     DcSetProfileEnvironment();
+    DcSetUserSettings();
     DcLoadNamedPipes();
     DcRegisterShell();
     DcMakeShortcuts();
