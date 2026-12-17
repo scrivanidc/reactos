@@ -422,9 +422,11 @@ function(sh4_pe_module NAME)
     if("sh4_um_cpprt" IN_LIST M_LIBRARIES)
         list(APPEND _undefined --undefined=___cxa_pure_virtual)
     endif()
-    # The entry point may come from the archive (sh4_um_crtinit)
+    # The entry point may come from the archive (sh4_um_crtinit). It must
+    # exist: ld otherwise only warns and starts the image at its first
+    # code byte (an import thunk, for a DLL without DllMain)
     if(M_ENTRY AND NOT M_ENTRY STREQUAL "0")
-        list(APPEND _undefined --undefined=${M_ENTRY})
+        list(APPEND _undefined --undefined=${M_ENTRY} --require-defined=${M_ENTRY})
     endif()
 
     set(_pe ${_bin}/${M_FILE})

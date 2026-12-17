@@ -165,6 +165,9 @@ add_subdirectory(com)
 add_subdirectory(shell)
 # Control Panel, applets and accessories (ROADMAP-SH4.md)
 add_subdirectory(apps)
+# The imaging stack (gdiplus, windowscodecs and codecs), Paint and the
+# image viewer (ROADMAP-SH4.md stage 3)
+add_subdirectory(imaging)
 set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     advapi32 gdi32 user32 winsrv framebuf kbdus ntdll_vista kernel32_vista
     msvcrt cmd msimg32 version usp10 imm32 uxtheme comctl32 dcatl
@@ -174,7 +177,8 @@ set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     console access intl input getuname
     notepad calc charmap winver regedit taskmgr write magnify fontview clipbrd
     cards sol spider riched20 riched32 msftedit wordpad
-    browseui explorer)
+    libpng libjpeg libtiff propsys mlang windowscodecs gdiplus shimgvw mspaint
+    browseui explorer mpr atl100)
 set(DC_SDCARD_DRIVERS null dcvideo dcmaple)
 
 # Fonts (win32k loads what \SystemRoot\Fonts holds): the user interface

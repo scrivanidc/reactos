@@ -1067,8 +1067,10 @@ DcSetProfileEnvironment(VOID)
 typedef HRESULT (WINAPI *PDC_CO_INITIALIZE)(LPVOID);
 typedef HRESULT (WINAPI *PDC_DLL_REGISTER_SERVER)(VOID);
 
-/* The shell DLLs whose COM classes the shell needs registered */
-static const PCSTR DcShellDlls[] = { "shell32.dll", "shdocvw.dll" /* 1 */, "browseui.dll" };
+/* The shell DLLs whose COM classes the shell needs registered, and
+   windowscodecs, whose decoder and encoder lists live in the registry */
+static const PCSTR DcShellDlls[] = { "shell32.dll", "shdocvw.dll" /* 1 */, "browseui.dll",
+                                     "windowscodecs.dll" };
 
 /* Where dcwin32 notes what the registration was made from */
 #define DC_PORT_KEY             "SOFTWARE\\ReactOS-DC"
@@ -1194,8 +1196,10 @@ DcRegisterServers(VOID)
         Result = Register ? Register() : E_NOTIMPL;
         DcPrint("dcwin32: %s DllRegisterServer 0x%08lx, %lu ms, %lu KB free\r\n",
                 DcShellDlls[Index], (ULONG)Result, GetTickCount() - Start, DcFreeKb());
-        /* shdocvw registers its own classes, then the Wine ones, which
-           need atl100 (not built): E_NOINTERFACE, the shell works */
+        /* shdocvw registers its own classes, then the Wine ones through
+           atl100's registrar; without atl100.dll on the card that gives
+           E_NOINTERFACE, and the shell still works (windowscodecs does
+           not: its codec lists come after the registrar) */
         if (FAILED(Result) &&
             !(Index == 1 && Result == E_NOINTERFACE))
         {

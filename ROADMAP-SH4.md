@@ -62,7 +62,47 @@ PORTING-SH4.md, history in `git log`):
   black screen in between; a button or a key at power-on or during the
   countdown gives the diagnostic screen and the kernel text. The kernel
   resources cost 21.5 KB.
-* Next: stage 3.
+* Stage 3, WordPad (63f262fd: riched32, msftedit, wordpad.exe on the
+  card): the Start menu shortcut appears by itself, WordPad edits and
+  saves RTF and plain text, write.exe starts it. Open: once, after "Save
+  as" plain text and the formatting warning, explorer restarted (before
+  the serial log was on; not reproduced); memory was down to 436-600 KB
+  free with WordPad, its file dialog and explorer.
+* Stage 3, imaging (console-confirmed): zlib, libpng, libjpeg, libtiff,
+  propsys, mlang, windowscodecs, gdiplus, shimgvw, mspaint, plus mpr and
+  atl100. Paint draws with every tool (text included), saves and opens
+  BMP and PNG; a picture opened from explorer shows in the image viewer.
+  atl100's registrar also lets shdocvw's Wine classes register (it failed
+  with E_NOINTERFACE since stage 1).
+* Named pipes (built, under test): npfs.sys on the card, loaded by
+  dcwin32 before the shell (open issue 3).
+* Next: stage 3, desk.cpl, fontext, zipfldr.
+
+### Open issues (found in the stage 3 tests)
+
+1. Explorer died with an unhandled 0xC06D007E (delay load: mpr.dll not
+   found) while browsing; shlwapi, shell32 and browseui delay-load mpr.
+   Probably also the explorer restart after WordPad's "Save as". Fixed:
+   mpr.dll on the card (console-confirmed).
+2. Paint: "Failed to save the bitmap" for BMP and PNG. windowscodecs'
+   DllRegisterServer failed with E_NOINTERFACE: its WINE_REGISTRY script
+   needs atl100's registrar (AtlCreateRegistrar), so the codec lists never
+   reached the registry (shdocvw's Wine classes failed the same way since
+   stage 1). Fixed: atl100.dll on the card (console-confirmed). Before that,
+   propsys and mlang had no DllMain but were linked with `_DllMain` as
+   entry: ld only warned and started them at an import thunk
+   (CoTaskMemAlloc(hInstance), a 1.9 GB allocation), so windowscodecs
+   failed to load; sh4_pe_module now links with --require-defined.
+3. A folder window of explorer froze while browsing folders; the rest of
+   the system kept running (1.8 MB free afterwards). Its last log line was
+   CoCreateInstance of CLSID_NULL ("class {00000000-...} not registered").
+   Suspects: a cross-thread COM call that never returns (every boot logs
+   "Couldn't register endpoint \pipe\OLE_..." and "pipe listen error
+   c0000024": the COM RPC endpoint is never listening), memory pressure
+   (down to 900 KB free, heavy paging). Not reproduced yet. npfs.sys, the
+   named pipe file system, was never built: \Device\NamedPipe did not
+   exist, so every pipe listen failed (42 times in one session's log).
+   Fix built: npfs.sys (to confirm).
 
 ## Stage 1: Control Panel and System Properties
 

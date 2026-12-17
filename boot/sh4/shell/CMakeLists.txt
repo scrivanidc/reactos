@@ -331,7 +331,7 @@ sh4_pe_module(shdocvw
     RC_DEPENDS ${SHDOCVW_GEN}/shdocvw_v1.tlb)
 
 #
-# browseui.dll (mpr, network drives, is delay-loaded: not built)
+# browseui.dll (mpr, network drives, is delay-loaded)
 #
 sh4_sources_from(BROWSEUI_SOURCE ${BROWSEUI_DIR}/CMakeLists.txt CXX)
 sh4_sources_from(BROWSEUI_SKIP_SOURCE ${BROWSEUI_DIR}/CMakeLists.txt LIST PCH_SKIP_SOURCE)
@@ -443,3 +443,60 @@ sh4_pe_module(explorer
     OLDNAMES
     DELAY_IMPORTS setupapi psapi
     RESOURCES ${EXPLORER_DIR}/explorer.rc)
+
+#
+# mpr.dll (WNet: network drives and connections). shlwapi, shell32 and
+# browseui delay-load it; without it a call raised an unhandled
+# ERROR_MOD_NOT_FOUND and took explorer down. With no network provider
+# installed, its functions report that there is no network.
+#
+set(MPR_DIR ${WIN32_DIR}/mpr)
+sh4_sources_from(MPR_SOURCE ${MPR_DIR}/CMakeLists.txt)
+add_library(sh4_mpr_objs OBJECT ${MPR_SOURCE})
+target_compile_definitions(sh4_mpr_objs PRIVATE _CRT_NON_CONFORMING_SWPRINTFS _WINE __WINESRC__)
+target_include_directories(sh4_mpr_objs BEFORE PRIVATE ${WINE_INCLUDE} ${WINE_BINARY_INCLUDE})
+target_include_directories(sh4_mpr_objs PRIVATE ${MPR_DIR} ${PSEH_INCLUDE})
+set_target_properties(sh4_mpr_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_mpr_objs psdk xdk wineheaders)
+
+sh4_pe_module(mpr
+    DLL
+    FILE mpr.dll
+    BASE 0x7a860000
+    ENTRY _DllMain
+    SUBSYSTEM windows
+    SPEC ${MPR_DIR}/mpr.spec
+    OBJECTS sh4_mpr_objs
+    LIBRARIES sh4_um_wine
+    IMPORTS advapi32 user32 msvcrt kernel32 ntdll
+    OLDNAMES
+    RESOURCES ${MPR_DIR}/mpr.rc)
+
+#
+# atl100.dll: the registrar (AtlCreateRegistrar) that registers the Wine
+# modules' WINE_REGISTRY scripts (__wine_register_resources). Only the
+# "register" child of dcwin32 loads it. The type library of ATL itself
+# is not registered.
+#
+set(ATL100_DIR ${WIN32_DIR}/atl100)
+set(ATLDLL_DIR ${WIN32_DIR}/atl)
+add_library(sh4_atl100_objs OBJECT
+    ${ATLDLL_DIR}/atl.c ${ATLDLL_DIR}/atl_ax.c ${ATLDLL_DIR}/registrar.c)
+target_compile_definitions(sh4_atl100_objs PRIVATE _ATL_VER=_ATL_VER_100 _WINE __WINESRC__)
+target_compile_options(sh4_atl100_objs PRIVATE -U_WIN32_WINNT -D_WIN32_WINNT=0x600)
+target_include_directories(sh4_atl100_objs BEFORE PRIVATE ${WINE_INCLUDE} ${WINE_BINARY_INCLUDE})
+target_include_directories(sh4_atl100_objs PRIVATE ${ATL100_DIR} ${ATLDLL_DIR} ${PSEH_INCLUDE})
+set_target_properties(sh4_atl100_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_atl100_objs psdk xdk wineheaders)
+
+sh4_pe_module(atl100
+    DLL
+    FILE atl100.dll
+    BASE 0x79150000
+    ENTRY _DllMain
+    SUBSYSTEM windows
+    SPEC ${ATL100_DIR}/atl100.spec
+    OBJECTS sh4_atl100_objs
+    LIBRARIES sh4_um_wine sh4_um_uuid
+    IMPORTS ole32 oleaut32 user32 gdi32 advapi32 advapi32_vista shlwapi msvcrt kernel32 ntdll
+    OLDNAMES)
