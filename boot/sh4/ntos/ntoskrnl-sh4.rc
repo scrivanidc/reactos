@@ -1,0 +1,33 @@
+/*
+ * PROJECT:     ReactOS SH-4 (Sega Dreamcast) port
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Kernel resources for the Dreamcast
+ * COPYRIGHT:   Copyright 2026 ReactOS SH-4 port contributors
+ *
+ * The kernel image is resident in the console's 16 MB of RAM, so this is a
+ * trimmed ntoskrnl/ntoskrnl.rc: version data and only the bitmaps the boot
+ * logo screen and the shutdown screen draw. Left out: the SOS header and
+ * footer (the diagnostic boot keeps its plain text screen), the server and
+ * Christmas logos, and the bug check message table.
+ */
+
+#include <winver.h>
+#include <ntverp.h>
+
+/* Version Data */
+#define VER_FILETYPE             VFT_DRV
+#define VER_FILESUBTYPE          VFT2_DRV_SYSTEM
+#define VER_FILEDESCRIPTION_STR  "NT Kernel & System"
+#define VER_INTERNALNAME_STR     "ntoskrnl.exe"
+#define VER_ORIGINALFILENAME_STR "ntoskrnl.exe"
+#define VER_LANGNEUTRAL
+#include "common.ver"
+
+#include "include/resource.h"
+
+/* Boot Theme Resources */
+IDB_SHUTDOWN_MSG    BITMAP "inbv/resources/shutdown.bmp"
+IDB_LOGO_DEFAULT    BITMAP "inbv/resources/logo.bmp"
+IDB_ROTATING_LINE   BITMAP "inbv/resources/line.bmp"
+IDB_PROGRESS_BAR    BITMAP "inbv/resources/progress.bmp"
+IDB_COPYRIGHT       BITMAP "inbv/resources/copyright.bmp"

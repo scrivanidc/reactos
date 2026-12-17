@@ -2009,6 +2009,7 @@ SSI_DEF(SystemExtendServiceTableInformation)
 #if defined(_M_SH)
     /* SH-4 bring-up: what win32k costs of the 16 MB */
     DPRINT1("win32k: %lu KB available before loading\n", MmAvailablePages * (PAGE_SIZE / 1024));
+    InbvBootMilestone();
 #endif
 
     /* Load the image */
@@ -2051,6 +2052,7 @@ SSI_DEF(SystemExtendServiceTableInformation)
 #if defined(_M_SH)
     DPRINT1("win32k: %lu KB available after DriverEntry (0x%lx)\n",
             MmAvailablePages * (PAGE_SIZE / 1024), Status);
+    InbvBootMilestone();
 #endif
 
     /* Unload if we failed */

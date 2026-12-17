@@ -102,6 +102,37 @@ set(KERNEL_GUID_LIBS poguid wdmguid ioevent)
 set(KERNEL_LIBS rtl rtl_vista libcntpr cmlib cportlib arbiter csq
     ntoskrnl_vista ntlsalib sdbread_km setjmp pseh)
 
+# Resources: version data and the boot logo bitmaps (ntoskrnl-sh4.rc),
+# compiled like the user-mode modules' resources in sh4pe.cmake
+set(KERNEL_RC ${CMAKE_CURRENT_SOURCE_DIR}/ntoskrnl-sh4.rc)
+set(KERNEL_RES ${CMAKE_CURRENT_BINARY_DIR}/ntoskrnl-res.obj)
+set(_rc_includes $<TARGET_PROPERTY:sh4_ntos_full,INCLUDE_DIRECTORIES>)
+set(_rc_definitions $<TARGET_PROPERTY:sh4_ntos_full,COMPILE_DEFINITIONS>)
+add_custom_command(
+    OUTPUT ${KERNEL_RES}
+    COMMAND ${SH4_PE_WINDRES} -O coff
+        --preprocessor=${CMAKE_C_COMPILER}
+        --preprocessor-arg=-E
+        --preprocessor-arg=-nostdinc
+        --preprocessor-arg=-xc-header
+        --preprocessor-arg=-include
+        --preprocessor-arg=${REACTOS_SOURCE_DIR}/sdk/include/reactos/sh4/sh4gcc.h
+        -I${REACTOS_SOURCE_DIR}/ntoskrnl
+        "$<$<BOOL:${_rc_includes}>:-I$<JOIN:${_rc_includes},;-I>>"
+        -DRC_INVOKED -D__WIN32__=1 -D__FLAT__=1 -DLANGUAGE_EN_US
+        "$<$<BOOL:${_rc_definitions}>:-D$<JOIN:${_rc_definitions},;-D>>"
+        ${KERNEL_RC} ${KERNEL_RES}
+    DEPENDS ${KERNEL_RC}
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/include/resource.h
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/inbv/resources/shutdown.bmp
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/inbv/resources/logo.bmp
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/inbv/resources/line.bmp
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/inbv/resources/progress.bmp
+        ${REACTOS_SOURCE_DIR}/ntoskrnl/inbv/resources/copyright.bmp
+    COMMAND_EXPAND_LISTS
+    VERBATIM
+    COMMENT "Compiling resources of ntoskrnl.exe")
+
 set(NTOSKRNL_PE ${CMAKE_CURRENT_BINARY_DIR}/ntoskrnl.exe)
 set(NTOSKRNL_PE_STRIPPED ${CMAKE_CURRENT_BINARY_DIR}/ntoskrnl.stripped.exe)
 set(NTOSKRNL_PE_STRIPPED ${NTOSKRNL_PE_STRIPPED} PARENT_SCOPE)
@@ -126,6 +157,7 @@ add_custom_command(
         --dynamicbase
         -Map ${CMAKE_CURRENT_BINARY_DIR}/ntoskrnl.map
         -o ${NTOSKRNL_PE}
+        ${KERNEL_RES}
         -b elf32-shl
         $<TARGET_OBJECTS:sh4_kernel_exports>
         $<TARGET_OBJECTS:sh4_ntos_full>
@@ -140,6 +172,7 @@ add_custom_command(
         ${NTOSKRNL_PE} ${NTOSKRNL_PE_STRIPPED}
     DEPENDS
         ${SH4_PE_LDSCRIPT}
+        ${KERNEL_RES}
         $<TARGET_OBJECTS:sh4_kernel_exports>
         $<TARGET_OBJECTS:sh4_ntos_full>
         $<TARGET_OBJECTS:sh4_hal>

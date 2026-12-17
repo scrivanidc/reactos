@@ -15,6 +15,7 @@ static uint32_t ConColumn;
 static uint32_t ConRow;
 static uint32_t ConForeground;
 static uint32_t ConBackground;
+static int ConQuiet;
 
 void DcConInit(const DC_VIDEO_MODE *Mode, uint32_t Foreground, uint32_t Background)
 {
@@ -104,8 +105,18 @@ static void DcConNewLine(void)
     }
 }
 
+/* The clean boot screen: the console prints nothing (the kernel gets no
+   early console then either) */
+void DcConSetQuiet(int Quiet)
+{
+    ConQuiet = Quiet;
+}
+
 void DcConPutChar(char Character)
 {
+    if (ConQuiet)
+        return;
+
     switch (Character)
     {
         case '\n':
@@ -129,6 +140,97 @@ void DcConPutChar(char Character)
                 DcConNewLine();
             return;
     }
+}
+
+static uint32_t DcLe32(const uint8_t *Bytes)
+{
+    return Bytes[0] | (Bytes[1] << 8) | (Bytes[2] << 16) | ((uint32_t)Bytes[3] << 24);
+}
+
+/*
+ * A 4-bit bitmap file (BI_RGB or BI_RLE4, bottom-up, as the kernel's boot
+ * logo) with its upper left corner at X, Y.
+ */
+void DcConDrawBitmap(const uint8_t *File, uint32_t X, uint32_t Y)
+{
+    const uint8_t *Info = File + 14;
+    const uint8_t *Bits = File + DcLe32(File + 10);
+    const uint8_t *Palette = Info + DcLe32(Info);
+    int32_t Width = (int32_t)DcLe32(Info + 4);
+    int32_t Height = (int32_t)DcLe32(Info + 8);
+    uint32_t BitCount = Info[14] | (Info[15] << 8);
+    uint32_t Compression = DcLe32(Info + 16);
+    uint32_t Colors[16];
+    int32_t Column = 0, Row;
+    unsigned i;
+
+    if (File[0] != 'B' || File[1] != 'M' || BitCount != 4 || Width <= 0 || Height <= 0 ||
+        X + Width > ConPitchPixels || Y + Height > ConRows * DC_FONT_HEIGHT)
+    {
+        return;
+    }
+    for (i = 0; i < 16; i++)
+        Colors[i] = DC_RGB(Palette[i * 4 + 2], Palette[i * 4 + 1], Palette[i * 4]);
+
+#define DC_BMP_PIXEL(Index)                                                       \
+    do {                                                                          \
+        if (Column < Width && Row >= 0)                                           \
+            ConFrame[(Y + Row) * ConPitchPixels + X + Column] = Colors[(Index) & 15]; \
+        Column++;                                                                 \
+    } while (0)
+
+    Row = Height - 1;
+    if (Compression == 0)
+    {
+        uint32_t Stride = ((Width * 4 + 31) / 32) * 4;
+
+        for (; Row >= 0; Row--, Bits += Stride)
+        {
+            for (Column = 0; Column < Width;)
+            {
+                uint8_t Pair = Bits[Column / 2];
+                DC_BMP_PIXEL((Column & 1) ? Pair : (Pair >> 4));
+            }
+        }
+        return;
+    }
+    if (Compression != 2)
+        return;
+
+    /* RLE4: runs of two alternating pixels, or escapes */
+    while (Row >= 0)
+    {
+        uint8_t Count = *Bits++;
+        uint8_t Value = *Bits++;
+
+        if (Count)
+        {
+            for (i = 0; i < Count; i++)
+                DC_BMP_PIXEL((i & 1) ? Value : (Value >> 4));
+        }
+        else if (Value == 0)            /* End of line */
+        {
+            Row--;
+            Column = 0;
+        }
+        else if (Value == 1)            /* End of bitmap */
+        {
+            break;
+        }
+        else if (Value == 2)            /* Delta */
+        {
+            Column += Bits[0];
+            Row -= Bits[1];
+            Bits += 2;
+        }
+        else                            /* Absolute: Value pixels, word aligned */
+        {
+            for (i = 0; i < Value; i++)
+                DC_BMP_PIXEL((i & 1) ? Bits[i / 2] : (Bits[i / 2] >> 4));
+            Bits += (((Value + 1) / 2) + 1) & ~1u;
+        }
+    }
+#undef DC_BMP_PIXEL
 }
 
 void DcConPuts(const char *String)

@@ -103,6 +103,16 @@ InbvUpdateProgressBar(
     _In_ ULONG Percentage
 );
 
+#ifdef _M_SH
+VOID
+NTAPI
+InbvEndPhase1Progress(VOID);
+
+VOID
+NTAPI
+InbvBootMilestone(VOID);
+#endif
+
 //
 // Headless Terminal Support Functions
 //

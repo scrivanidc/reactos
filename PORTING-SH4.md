@@ -746,6 +746,29 @@ each area borrows from the closest existing design:
   (KiUnlinkThread from the clock interrupt). On a PC the paged pool is
   rarely paged out and the upstream bug stays hidden. The lookaside list
   is nonpaged now; every other dispatcher object of win32k already was.
+* **Boot presentation** (`boot/sh4/dcldr.c`, `maple.c`, `fbcon.c`,
+  `loader.c`; `ntoskrnl/inbv`). The stub draws a clean screen by default:
+  the kernel's logo.bmp (built into the stub, `logo.S` with `.incbin`) at
+  the place the kernel will draw it, the version from buildno.h, the RAM
+  and the SD card, with its own text quiet. It stays up 5 seconds, with
+  a countdown, and polls the Maple bus meanwhile (GETCOND of the
+  controller and keyboard functions on every port, by DMA): a button or a
+  key, held at power-on or pressed then, gives the old diagnostic screen.
+  Logo mode passes `DEBUG DEBUGPORT=COM1` without `SOS` and
+  `DEBUGPORT=SCREEN` and no early console echo, so bootanim draws its
+  logo; the serial log is the same in both modes. The kernel's resources
+  come from `boot/sh4/ntos/ntoskrnl-sh4.rc`, a trimmed ntoskrnl.rc (version
+  data, logo, bar, copyright, rotating line, shutdown message: 21.5 KB
+  resident; no SOS header and footer, no bug check message table),
+  compiled with sh-pe-windres. Upstream clears the logo at the end of
+  phase 1; on the Dreamcast that came seconds before the display driver
+  takes the screen (smss, win32k, csrss, dcwin32), a long black screen.
+  So on SH `FinalizeBootLogo` keeps the logo, the bar and the rotating
+  line, drops the display string filter (INIT code, freed), and phase 1
+  fills only 40% of the bar: each process created and win32k loaded and
+  initialized add 10% (`InbvBootMilestone`, up to 95%) until dcvideo
+  takes the display. The rotating line's thread checks the display state
+  again under the lock, so it never draws over the display driver.
 * **Callbacks and the user-mode exception list.** As on x86,
   `KeUserModeCallback` saves the TEB's exception list before the callback
   and puts it back afterwards: frames a callback left registered would

@@ -1,16 +1,20 @@
 /*
  * PROJECT:     ReactOS SH-4 (Sega Dreamcast) port
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Boot stub main: hardware takeover and diagnostic screen
+ * PURPOSE:     Boot stub main: hardware takeover and the boot screen
  * COPYRIGHT:   Copyright 2026 ReactOS SH-4 port contributors
  *
- * Phase 1a: bring the machine to a known state, set up the 640x480x32
- * framebuffer and print a diagnostic report. Phase 1b will build a
- * LOADER_PARAMETER_BLOCK here and hand off to KiSystemStartup.
+ * Bring the machine to a known state, set up the 640x480x32 framebuffer,
+ * find the SD card and hand off to KiSystemStartup (loader.c). A plain
+ * boot shows a clean screen (the boot logo, the version, the memory and
+ * the card) and the kernel shows its logo and progress bar; with a
+ * controller button or a key held at power-on, the stub shows its
+ * hardware report and the kernel its text console, as during bring-up.
  */
 
 #include "dcldr.h"
 #include "sdspi.h"
+#include <buildno.h>
 
 #define COLOR_TEXT      DC_RGB(0xC0, 0xC0, 0xC0)
 #define COLOR_LABEL     DC_RGB(0x80, 0xC0, 0xFF)
@@ -18,6 +22,17 @@
 #define COLOR_OK        DC_RGB(0x60, 0xE0, 0x60)
 #define COLOR_BACK      DC_RGB(0x00, 0x00, 0x00)
 #define COLOR_BAR       DC_RGB(0x00, 0x30, 0x80)
+#define COLOR_DIM       DC_RGB(0x70, 0x70, 0x70)
+
+/* Where the kernel draws its boot logo (bootanim.c: centered, 34 pixels
+   up), so that the stub's logo is in the same place */
+#define LOGO_X          225
+#define LOGO_Y          94
+
+/* What the SD card setup found, for the clean screen */
+static int DcSdFound;
+static int DcSdOnScif;
+static uint32_t DcSdMegabytes;
 
 static uint32_t DcReadSr(void)
 {
@@ -149,11 +164,14 @@ static void DcReportSdSpeed(void)
    the SCI (the order DOSBox DC uses). Report it and, if it holds an MBR
    partition table, make it the boot disk. A card on the SCIF takes the
    serial port: the kernel then sends no debug output there. */
-static void DcReportSdCard(void)
+static void DcReportSdCard(int SpeedTest)
 {
     static uint8_t Mbr[512] __attribute__((aligned(4)));
     uint32_t Sectors;
     unsigned i;
+
+    DcSdFound = 0;
+    DcSdMegabytes = 0;
 
     DcSdSelectPort(DC_SD_PORT_SCIF);
     if (DcSdInit() == 0)
@@ -171,9 +189,14 @@ static void DcReportSdCard(void)
         }
     }
     DcLdrSetSdPort(DcSdGetPort());
+    DcSdFound = 1;
+    DcSdOnScif = (DcSdGetPort() == DC_SD_PORT_SCIF);
     DcPrintf("%s", DcSdStatus());
     if (DcSdReadCapacity(&Sectors) == 0)
-        DcPrintf(", %u MB", Sectors / 2048);
+    {
+        DcSdMegabytes = Sectors / 2048;
+        DcPrintf(", %u MB", DcSdMegabytes);
+    }
     DcPrintf("\n");
 
     DcLabel("SD sector 0");
@@ -197,7 +220,8 @@ static void DcReportSdCard(void)
         DcPrintf("%u: type %02x, start %u, %u MB\n", i + 1, Entry[4], Start, Count / 2048);
     }
 
-    DcReportSdSpeed();
+    if (SpeedTest)
+        DcReportSdSpeed();
 
     if (Mbr[510] == 0x55 && Mbr[511] == 0xAA)
         DcLdrSetBootDisk(Mbr);
@@ -210,30 +234,44 @@ static void DcReportSdCard(void)
  */
 #define DC_TMU2_HZ          48828
 #define DC_REPORT_HOLD_SEC  10
+#define DC_CLEAN_HOLD_SEC   5
 
-static void DcHoldScreen(unsigned Seconds)
+static void DcSlowTimerStart(void)
 {
     volatile uint8_t *Tstr = (volatile uint8_t *)SH4_REG_TMU_TSTR;
-    unsigned Left;
 
     *Tstr &= (uint8_t)~0x04;
     *(volatile uint16_t *)SH4_REG_TMU_TCR2 = 4; /* Pphi/1024, no interrupt */
     *(volatile uint32_t *)SH4_REG_TMU_TCOR2 = 0xFFFFFFFF;
     *(volatile uint32_t *)SH4_REG_TMU_TCNT2 = 0xFFFFFFFF;
     *Tstr |= 0x04;
+}
 
+/* Ticks of DC_TMU2_HZ since DcSlowTimerStart */
+static uint32_t DcSlowTimerTicks(void)
+{
+    return 0xFFFFFFFF - DcRead32(SH4_REG_TMU_TCNT2);
+}
+
+static void DcSlowTimerStop(void)
+{
+    *(volatile uint8_t *)SH4_REG_TMU_TSTR &= (uint8_t)~0x04;
+}
+
+static void DcHoldScreen(unsigned Seconds)
+{
+    unsigned Left;
+
+    DcSlowTimerStart();
     DcConPuts("\n  Holding this screen:");
     for (Left = Seconds; Left > 0; Left--)
     {
-        uint32_t Target = 0xFFFFFFFF - (Seconds - Left + 1) * DC_TMU2_HZ;
-
         DcPrintf(" %u", Left);
-        while (DcRead32(SH4_REG_TMU_TCNT2) > Target)
+        while (DcSlowTimerTicks() < (Seconds - Left + 1) * DC_TMU2_HZ)
             ;
     }
     DcConPuts("\n");
-
-    *Tstr &= (uint8_t)~0x04;
+    DcSlowTimerStop();
 }
 
 static void DcHeader(void)
@@ -246,19 +284,108 @@ static void DcHeader(void)
     DcConSetColors(COLOR_TEXT, COLOR_BACK);
 }
 
-void DcLdrMain(void)
+/* Text building for the clean screen */
+static char *DcAppend(char *End, const char *Text)
 {
-    DC_VIDEO_MODE Mode;
-    uint32_t Sr, MemorySize;
+    while (*Text)
+        *End++ = *Text++;
+    *End = 0;
+    return End;
+}
 
-    DcWatchdogDisable();
-    DcAsicQuiesce();
-    DcVideoInit(&Mode);
-    DcConInit(&Mode, COLOR_TEXT, COLOR_BACK);
+static char *DcAppendNumber(char *End, uint32_t Value)
+{
+    char Digits[10];
+    unsigned Count = 0;
+
+    do
+    {
+        Digits[Count++] = (char)('0' + Value % 10);
+        Value /= 10;
+    } while (Value);
+    while (Count)
+        *End++ = Digits[--Count];
+    *End = 0;
+    return End;
+}
+
+static void DcCenter(uint32_t Row, uint32_t Color, const char *Text)
+{
+    uint32_t Length = (uint32_t)strlen(Text);
+    uint32_t Columns = DcConColumns();
+
+    DcConSetColors(Color, COLOR_BACK);
+    DcConSetPosition((Length < Columns) ? (Columns - Length) / 2 : 0, Row);
+    DcConPuts(Text);
+}
+
+/* The clean screen: the logo where the kernel will draw it, then what
+   is booting, on what */
+static void DcCleanScreen(uint32_t MemorySize)
+{
+    DcConSetColors(COLOR_TEXT, COLOR_BACK);
+    DcConClear();
+    DcConDrawBitmap(DcLogoBitmap, LOGO_X, LOGO_Y);
+    DcCenter(21, COLOR_VALUE, "ReactOS for Sega Dreamcast");
+    DcCenter(22, COLOR_DIM, "Version " KERNEL_VERSION_STR ", build " KERNEL_VERSION_BUILD_STR);
+    (void)MemorySize;
+    DcCenter(28, COLOR_DIM, "Diagnostic boot: press a controller button or a key now");
+}
+
+/* The clean screen stays up for DC_CLEAN_HOLD_SEC from when it was drawn,
+   counting down; a button or a key pressed meanwhile asks for the
+   diagnostic boot */
+static int DcCleanScreenHold(void)
+{
+    char Line[32];
+    unsigned Shown = 0;
+    uint32_t Elapsed;
+
+    for (;;)
+    {
+        Elapsed = DcSlowTimerTicks();
+        if (Elapsed >= DC_CLEAN_HOLD_SEC * DC_TMU2_HZ)
+            break;
+        if (DC_CLEAN_HOLD_SEC - Elapsed / DC_TMU2_HZ != Shown)
+        {
+            Shown = DC_CLEAN_HOLD_SEC - Elapsed / DC_TMU2_HZ;
+            DcAppendNumber(DcAppend(Line, "Starting in "), Shown);
+            DcCenter(26, COLOR_OK, Line);
+        }
+        if (DcMapleInputHeld())
+            return 1;
+    }
+    return 0;
+}
+
+static void DcCleanScreenSdLine(uint32_t MemorySize)
+{
+    char Line[96];
+    char *End = Line;
+
+    End = DcAppendNumber(End, MemorySize >> 20);
+    End = DcAppend(End, " MB of RAM, ");
+    if (!DcSdFound)
+    {
+        DcAppend(End, "no SD card");
+    }
+    else
+    {
+        End = DcAppend(End, DcSdOnScif ? "SD card on the SCIF, " : "SD card on the SCI, ");
+        End = DcAppendNumber(End, DcSdMegabytes);
+        DcAppend(End, " MB");
+    }
+    DcCenter(24, COLOR_LABEL, Line);
+}
+
+/* The bring-up screen: the hardware report, the card and its speed, held
+   for a while (the kernel's text console takes the screen over next) */
+static void DcDiagnosticScreen(const DC_VIDEO_MODE *Mode, uint32_t Sr, uint32_t MemorySize)
+{
+    DcConSetQuiet(0);
+    DcConSetColors(COLOR_TEXT, COLOR_BACK);
+    DcConClear();
     DcHeader();
-
-    Sr = DcReadSr();
-    MemorySize = DcDetectMemorySize();
 
     DcConPuts("Hardware report\n\n");
 
@@ -266,11 +393,11 @@ void DcLdrMain(void)
     DcPrintf("%s %s\n", __DATE__, __TIME__);
 
     DcLabel("Video");
-    DcPrintf("%ux%u, %u bpp, %s, %s\n", Mode.Width, Mode.Height, Mode.BytesPerPixel * 8,
-             Mode.Interlaced ? "interlaced" : "progressive", DcVideoCableName(Mode.Cable));
+    DcPrintf("%ux%u, %u bpp, %s, %s\n", Mode->Width, Mode->Height, Mode->BytesPerPixel * 8,
+             Mode->Interlaced ? "interlaced" : "progressive", DcVideoCableName(Mode->Cable));
 
     DcLabel("Framebuffer");
-    DcPrintf("phys %08x, pitch %u bytes\n", Mode.FrameBufferPhys, Mode.Pitch);
+    DcPrintf("phys %08x, pitch %u bytes\n", Mode->FrameBufferPhys, Mode->Pitch);
 
     DcLabel("Holly ID / rev");
     DcPrintf("%08x / %08x\n", DcPvrRead(PVR_ID), DcPvrRead(PVR_REVISION));
@@ -308,15 +435,56 @@ void DcLdrMain(void)
     DcLabel("MMUCR");
     DcPrintf("%08x\n", DcRead32(SH4_REG_MMUCR));
 
-    DcReportSdCard();
+    DcReportSdCard(1);
     DcHoldScreen(DC_REPORT_HOLD_SEC);
 
     DcConPuts("\n");
     DcConSetColors(COLOR_OK, COLOR_BACK);
     DcConPuts("  Starting ntoskrnl (KiSystemStartup)...\n");
     DcConSetColors(COLOR_TEXT, COLOR_BACK);
+}
+
+void DcLdrMain(void)
+{
+    DC_VIDEO_MODE Mode;
+    uint32_t Sr, MemorySize;
+    int Verbose;
+
+    DcWatchdogDisable();
+    DcAsicQuiesce();
+    DcVideoInit(&Mode);
+    DcConInit(&Mode, COLOR_TEXT, COLOR_BACK);
+
+    Sr = DcReadSr();
+    MemorySize = DcDetectMemorySize();
+
+    /* A button or a key held at power-on, or pressed while the clean
+       screen is up */
+    Verbose = DcMapleInputHeld();
+    if (!Verbose)
+    {
+        DcCleanScreen(MemorySize);
+        DcSlowTimerStart();
+        DcConSetQuiet(1);
+        DcReportSdCard(0);
+        DcConSetQuiet(0);
+        DcCleanScreenSdLine(MemorySize);
+        Verbose = DcCleanScreenHold();
+        DcSlowTimerStop();
+    }
+
+    if (Verbose)
+    {
+        DcDiagnosticScreen(&Mode, Sr, MemorySize);
+    }
+    else
+    {
+        DcCenter(26, COLOR_OK, "  Loading...  ");
+        DcConSetQuiet(1);
+    }
 
     /* Describe the machine to the kernel and jump to it; never returns */
+    DcLdrSetVerbose(Verbose);
     DcLdrStartKernel(&Mode, MemorySize, DcReadVbr());
 
     /* Interrupts stay masked: sleep until reset */

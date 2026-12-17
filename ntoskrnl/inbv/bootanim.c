@@ -384,6 +384,16 @@ InbvRotationThread(
             break;
         }
 
+#ifdef _M_SH
+        /* The display driver may have taken the screen while we waited
+           for the lock: draw nothing over it */
+        if (InbvGetDisplayState() != INBV_DISPLAY_STATE_OWNED)
+        {
+            InbvReleaseLock();
+            break;
+        }
+#endif
+
         if (RotBarSelection == RB_SQUARE_CELLS)
         {
             Delay.QuadPart = -800000LL; // 80 ms
@@ -798,6 +808,18 @@ VOID
 NTAPI
 FinalizeBootLogo(VOID)
 {
+#ifdef _M_SH
+    /*
+     * The Dreamcast: keep the logo, the bar and the rotating line up until
+     * the display driver takes the screen (see InbvBootMilestone). The text
+     * filter is INIT code, freed with it: drop it, so a later display string
+     * is drawn as plain text.
+     */
+    InbvInstallDisplayStringFilter(NULL);
+    InbvEndPhase1Progress();
+    return;
+#endif
+
     /* Acquire lock and check the display state */
     InbvAcquireLock();
     if (InbvGetDisplayState() == INBV_DISPLAY_STATE_OWNED)

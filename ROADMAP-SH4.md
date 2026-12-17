@@ -56,7 +56,13 @@ PORTING-SH4.md, history in `git log`):
   narrower cards (56 pixels); a sent message's KEVENT is in nonpaged
   memory now (win32k stopped on a page fault at DISPATCH_LEVEL with four
   programs open; the same load ran without a stop afterwards).
-* Next: the boot presentation (after stage 2), then stage 3.
+* Boot presentation done (CDI reactos20261216_2102): a default boot shows
+  the clean stub screen for 5 seconds (logo, version, RAM, SD card, a
+  countdown), then the kernel's logo with its bar up to the desktop, no
+  black screen in between; a button or a key at power-on or during the
+  countdown gives the diagnostic screen and the kernel text. The kernel
+  resources cost 21.5 KB.
+* Next: stage 3.
 
 ## Stage 1: Control Panel and System Properties
 
@@ -114,6 +120,9 @@ like a released system instead of a bring-up board.
 Acceptance: a default boot shows the clean stub screen, then the logo
 with the moving bar, then the desktop; holding the button shows the
 diagnostic screen and the kernel text, as today.
+
+Done 2026-12-16 (CDI reactos20261216_2102). Left for later: the bug check
+message table (14 KB of kernel resources) for text on a bug check screen.
 
 ## Stage 3: Rich text and images
 

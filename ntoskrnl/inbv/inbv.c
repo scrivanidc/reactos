@@ -691,6 +691,21 @@ InbvSetProgressBarSubset(
  *
  * @return None.
  **/
+#ifdef _M_SH
+/*
+ * The Dreamcast: phase 1 is over in a few seconds, and the display driver
+ * takes the screen much later (smss, win32k, csrss, then the first desktop).
+ * So phase 1 fills only the first part of the bar, the logo stays up after
+ * it, and each step of the boot up to the display driver fills some more.
+ */
+#define INBV_SH4_PHASE1_SHARE   40
+#define INBV_SH4_MILESTONE_STEP 10
+#define INBV_SH4_MILESTONE_MAX  95
+
+static BOOLEAN InbvPhase1Done = FALSE;
+static LONG InbvMilestoneProgress = INBV_SH4_PHASE1_SHARE;
+#endif
+
 VOID
 NTAPI
 InbvUpdateProgressBar(
@@ -706,10 +721,43 @@ InbvUpdateProgressBar(
         /* Compute the total progress and tick the progress bar */
         TotalProgress = InbvProgressState.Floor + (Percentage * InbvProgressState.Bias);
         // TotalProgress /= (100 * 100);
+#ifdef _M_SH
+        if (!InbvPhase1Done)
+            TotalProgress = TotalProgress / 100 * INBV_SH4_PHASE1_SHARE;
+#endif
 
         BootAnimTickProgressBar(TotalProgress);
     }
 }
+
+#ifdef _M_SH
+/* Phase 1 is over: from now on the bar follows InbvBootMilestone */
+VOID
+NTAPI
+InbvEndPhase1Progress(VOID)
+{
+    InbvSetProgressBarSubset(0, 100);
+    InbvPhase1Done = TRUE;
+}
+
+/* One more step of the boot done (a process created, win32k loaded or
+   initialized): fill some more of the bar, while the boot logo is up */
+VOID
+NTAPI
+InbvBootMilestone(VOID)
+{
+    LONG Progress;
+
+    if (!InbvPhase1Done)
+        return;
+
+    Progress = InterlockedExchangeAdd(&InbvMilestoneProgress, INBV_SH4_MILESTONE_STEP) +
+               INBV_SH4_MILESTONE_STEP;
+    if (Progress > INBV_SH4_MILESTONE_MAX)
+        Progress = INBV_SH4_MILESTONE_MAX;
+    InbvUpdateProgressBar((ULONG)Progress);
+}
+#endif
 
 NTSTATUS
 NTAPI

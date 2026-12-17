@@ -909,6 +909,11 @@ PspCreateProcess(OUT PHANDLE ProcessHandle,
     /* Run the Notification Routines */
     PspRunCreateProcessNotifyRoutines(Process, TRUE);
 
+#ifdef _M_SH
+    /* The Dreamcast's boot progress bar: smss, csrss, the first desktop */
+    InbvBootMilestone();
+#endif
+
     /* If 12 processes have been created, enough of user-mode is ready */
     if (++ProcessCount == 12) Ki386PerfEnd();
 

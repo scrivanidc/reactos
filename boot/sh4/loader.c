@@ -117,6 +117,12 @@ static CHAR DcLoadOptions[] = "DEBUG DEBUGPORT=SCREEN DEBUGPORT=COM1 BAUDRATE=57
 static CHAR DcLoadOptionsNoSerial[] = "DEBUG DEBUGPORT=SCREEN SOS";
 static CHAR DcLoadOptionsVolatile[] = "DEBUG DEBUGPORT=SCREEN DEBUGPORT=COM1 BAUDRATE=57600 SOS MININT";
 static CHAR DcLoadOptionsVolatileNoSerial[] = "DEBUG DEBUGPORT=SCREEN SOS MININT";
+/* A plain boot: the kernel's boot logo and progress bar, debug output on
+   the SCIF only (with the card on the SCIF, the text console stays: the
+   screen is the only debug output then) */
+static CHAR DcLoadOptionsLogo[] = "DEBUG DEBUGPORT=COM1 BAUDRATE=57600";
+static CHAR DcLoadOptionsLogoVolatile[] = "DEBUG DEBUGPORT=COM1 BAUDRATE=57600 MININT";
+static int DcVerbose = 1;
 static ULONG DcSdPort;
 /* First sector of the boot partition, 0 if none */
 static ULONG DcBootPartitionStart;
@@ -145,6 +151,7 @@ VOID
 DcFatal(
     _In_z_ PCSTR Message)
 {
+    DcConSetQuiet(0);
     DcConSetColors(DC_RGB(255, 255, 255), DC_RGB(160, 0, 0));
     DcPrintf("\nBoot loader error: %s\n", Message);
     for (;;);
@@ -484,6 +491,11 @@ void DcLdrSetSdPort(int Port)
     DcSdPort = (ULONG)Port;
 }
 
+void DcLdrSetVerbose(int Verbose)
+{
+    DcVerbose = Verbose;
+}
+
 void DcLdrSetBootDisk(const uint8_t *MasterBootRecord)
 {
     ULONG CheckSum = 0, i;
@@ -671,11 +683,12 @@ void DcLdrStartKernel(const DC_VIDEO_MODE *Mode, uint32_t MemorySize, uint32_t B
     LoaderBlock->ArcHalDeviceName = DcArcBootDevice;
     LoaderBlock->NtBootPathName = DcNtBootPath;
     LoaderBlock->NtHalPathName = DcNtBootPath;
-    if (DcHiveFromCard)
-        LoaderBlock->LoadOptions = (DcSdPort == DC_SD_PORT_SCIF) ? DcLoadOptionsNoSerial : DcLoadOptions;
+    if (DcSdPort == DC_SD_PORT_SCIF)
+        LoaderBlock->LoadOptions = DcHiveFromCard ? DcLoadOptionsNoSerial : DcLoadOptionsVolatileNoSerial;
+    else if (DcVerbose)
+        LoaderBlock->LoadOptions = DcHiveFromCard ? DcLoadOptions : DcLoadOptionsVolatile;
     else
-        LoaderBlock->LoadOptions = (DcSdPort == DC_SD_PORT_SCIF) ? DcLoadOptionsVolatileNoSerial :
-                                                                   DcLoadOptionsVolatile;
+        LoaderBlock->LoadOptions = DcHiveFromCard ? DcLoadOptionsLogo : DcLoadOptionsLogoVolatile;
 
     DcLoaderExtension.Size = sizeof(LOADER_PARAMETER_EXTENSION);
     DcLoaderExtension.MajorVersion = 5;
@@ -698,7 +711,10 @@ void DcLdrStartKernel(const DC_VIDEO_MODE *Mode, uint32_t MemorySize, uint32_t B
     LoaderBlock->u.Sh4.VideoCable = (ULONG)Mode->Cable;
     LoaderBlock->u.Sh4.BootRomVbr = BootRomVbr;
     LoaderBlock->u.Sh4.PageDirectory = DcBuildPageDirectory();
-    LoaderBlock->u.Sh4.EarlyConsolePutChar = (ULONG)(ULONG_PTR)DcConPutChar;
+    /* The kernel echoes its phase 0 messages on the stub's console only on
+       the text screen (not over the clean one) */
+    if (DcVerbose || DcSdPort == DC_SD_PORT_SCIF)
+        LoaderBlock->u.Sh4.EarlyConsolePutChar = (ULONG)(ULONG_PTR)DcConPutChar;
     LoaderBlock->u.Sh4.SdPort = DcSdPort;
 
     DcPrintf("Starting the kernel at %p\n", DcKernelEntryPoint);

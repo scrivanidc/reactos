@@ -65,11 +65,19 @@ void DcConSetColors(uint32_t Foreground, uint32_t Background);
 void DcConClear(void);
 void DcConPutChar(char Character);
 void DcConPuts(const char *String);
+void DcConSetQuiet(int Quiet);
+void DcConDrawBitmap(const uint8_t *File, uint32_t X, uint32_t Y);
 void DcConFillLine(uint32_t Row, uint32_t Color);
 void DcConSetPosition(uint32_t Column, uint32_t Row);
 uint32_t DcConColumns(void);
 void DcPrintf(const char *Format, ...);
 void DcVPrintf(const char *Format, va_list Args);
+
+/* maple.c: a controller button or a key is held (the diagnostic boot) */
+int DcMapleInputHeld(void);
+
+/* The kernel's boot logo (ntoskrnl/inbv/resources/logo.bmp, logo.S) */
+extern const uint8_t DcLogoBitmap[];
 
 /* Font from boot/freeldr/freeldr/arch/vgafont.c (extracted at build time) */
 #define DC_FONT_WIDTH  8
@@ -89,6 +97,10 @@ void DcLdrSetBootDisk(const uint8_t *MasterBootRecord);
 
 /* The port of the boot SD card (DC_SD_PORT_*, sdspi.h) */
 void DcLdrSetSdPort(int Port);
+
+/* The kernel's display: the boot logo (0), or text with every debug
+   message (1, the diagnostic boot) */
+void DcLdrSetVerbose(int Verbose);
 
 /* loader.c: build the LOADER_PARAMETER_BLOCK and call KiSystemStartup */
 void DcLdrStartKernel(const DC_VIDEO_MODE *Mode, uint32_t MemorySize, uint32_t BootRomVbr)
