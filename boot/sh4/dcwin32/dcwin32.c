@@ -1069,10 +1069,11 @@ DcSetProfileEnvironment(VOID)
 typedef HRESULT (WINAPI *PDC_CO_INITIALIZE)(LPVOID);
 typedef HRESULT (WINAPI *PDC_DLL_REGISTER_SERVER)(VOID);
 
-/* The shell DLLs whose COM classes the shell needs registered, and
-   windowscodecs, whose decoder and encoder lists live in the registry */
+/* The shell DLLs whose COM classes the shell needs registered;
+   windowscodecs, whose decoder and encoder lists live in the registry;
+   the shell extensions (the Fonts folder, ZIP folders) */
 static const PCSTR DcShellDlls[] = { "shell32.dll", "shdocvw.dll" /* 1 */, "browseui.dll",
-                                     "windowscodecs.dll" };
+                                     "windowscodecs.dll", "fontext.dll", "zipfldr.dll" };
 
 /* Where dcwin32 notes what the registration was made from */
 #define DC_PORT_KEY             "SOFTWARE\\ReactOS-DC"

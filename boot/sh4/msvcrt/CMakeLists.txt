@@ -19,3 +19,8 @@ add_subdirectory(full)
 add_library(sh4_um_wmaincrt OBJECT wmaincrt.c)
 set_target_properties(sh4_um_wmaincrt PROPERTIES SH4_USER_MODE TRUE)
 add_dependencies(sh4_um_wmaincrt psdk xdk)
+
+# The entry point of the ANSI main programs (sort.exe)
+add_library(sh4_um_maincrt OBJECT maincrt.c)
+set_target_properties(sh4_um_maincrt PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_um_maincrt psdk xdk)

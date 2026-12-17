@@ -78,7 +78,22 @@ PORTING-SH4.md, history in `git log`):
   service; dcwin32 adds the service to a card registry made before it
   and loads it before the shell. Explorer's Back no longer freezes
   (open issue 3).
-* Next: stage 3, desk.cpl, fontext, zipfldr.
+* Stage 3, the rest (console-confirmed): desk.cpl (Display Properties:
+  a BMP background centered or tiled, the screen saver preview,
+  Appearance, Settings), fontext (the Fonts folder lists the fonts, a
+  double click opens fontview) and zipfldr (Send To > Compressed folder,
+  Extract All), the two extensions registered by dcwin32 with the shell
+  DLLs. desk.cpl asks for themeui.dll (visual styles), not built; its tabs
+  work without it. Still to check: the background after a restart.
+* Ahead of their stages (console-confirmed): main.cpl (Mouse, Keyboard;
+  its Hardware tabs stay empty until devmgr), regsvr32, the logon.scr
+  screen saver, and the command-line utilities attrib, chcp, clip, comp,
+  doskey, fc, find, help, hostname, mode, more, reg, replace, sort,
+  taskkill, tasklist, timeout, tree, where and xcopy (boot/sh4/cmdutils;
+  sort is an ANSI main program: boot/sh4/msvcrt/maincrt.c). All of it on
+  the card, loaded only when used. With npfs, cmd's pipes work
+  (dir | sort, dir | find, dir | more); xcopy, where and regsvr32 checked.
+* Next: stage 4.
 
 ### Open issues (found in the stage 3 tests)
 

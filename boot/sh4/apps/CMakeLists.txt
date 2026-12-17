@@ -502,3 +502,60 @@ sh4_accessory(wordpad ${APPS_DIR}/wordpad _WinMainCRTStartup
     LIBRARIES sh4_um_winmaincrt sh4_um_wine sh4_um_uuid
     IMPORTS comdlg32 ole32 shell32 user32 gdi32 advapi32 comctl32 msvcrt kernel32 ntdll)
 target_include_directories(sh4_wordpad_objs PRIVATE ${REACTOS_SOURCE_DIR}/sdk/include)
+
+#
+# main.cpl (Mouse, Keyboard). Its Hardware tabs need devmgr (stage 4):
+# main_sh4.c leaves them empty.
+#
+set(MAIN_DIR ${CPL_DIR}/main)
+sh4_sources_from(MAIN_SOURCE ${MAIN_DIR}/CMakeLists.txt)
+add_library(sh4_main_objs OBJECT ${MAIN_SOURCE} ${CMAKE_CURRENT_SOURCE_DIR}/main_sh4.c)
+target_compile_definitions(sh4_main_objs PRIVATE UNICODE _UNICODE)
+target_include_directories(sh4_main_objs PRIVATE ${MAIN_DIR} ${PSEH_INCLUDE})
+set_target_properties(sh4_main_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_main_objs psdk xdk)
+
+sh4_pe_module(main
+    DLL
+    FILE main.cpl
+    BASE 0x73e40000
+    ENTRY _DllMain
+    SUBSYSTEM windows
+    SPEC ${MAIN_DIR}/main.spec
+    OBJECTS sh4_main_objs
+    LIBRARIES sh4_um_uuid
+    IMPORTS advapi32 user32 comctl32 comdlg32 shell32 gdi32 msvcrt kernel32
+    RESOURCES ${MAIN_DIR}/main.rc)
+
+#
+# regsvr32.exe (registers and unregisters COM DLLs)
+#
+set(REGSVR32_DIR ${REACTOS_SOURCE_DIR}/base/system/regsvr32)
+sh4_accessory(regsvr32 ${REGSVR32_DIR} _wWinMainCRTStartup
+    SOURCES ${REGSVR32_DIR}/regsvr32.c
+    DEFINITIONS UNICODE _UNICODE
+    IMPORTS user32 shell32 ole32 msvcrt kernel32 ntdll
+    RC ${REGSVR32_DIR}/regsvr32.rc)
+
+#
+# logon.scr, the ReactOS logo screen saver, with the scrnsave library
+# (Display Properties > Screen Saver lists and previews it; 3dtext needs
+# OpenGL)
+#
+set(LOGON_DIR ${APPS_DIR}/screensavers/logon)
+add_library(sh4_logon_objs OBJECT ${LOGON_DIR}/logon.c
+    ${REACTOS_SOURCE_DIR}/sdk/lib/scrnsave/scrnsave.c)
+target_compile_definitions(sh4_logon_objs PRIVATE UNICODE _UNICODE)
+target_include_directories(sh4_logon_objs PRIVATE ${LOGON_DIR} ${PSEH_INCLUDE})
+set_target_properties(sh4_logon_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_logon_objs psdk xdk)
+
+sh4_pe_module(logon
+    FILE logon.scr
+    BASE 0x01000000
+    ENTRY _wWinMainCRTStartup
+    SUBSYSTEM windows
+    OBJECTS sh4_logon_objs
+    LIBRARIES sh4_um_crtinit
+    IMPORTS user32 gdi32 msvcrt kernel32
+    RESOURCES ${LOGON_DIR}/logon.rc)
