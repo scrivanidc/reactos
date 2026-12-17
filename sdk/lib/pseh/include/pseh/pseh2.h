@@ -304,8 +304,9 @@ static inline __attribute__((always_inline)) __attribute__((returns_twice)) void
 	static __attribute__((unused)) _SEH2Frame_t * const _SEH2FrameP = 0; \
 	static __attribute__((unused)) _SEH2TryLevel_t * const _SEH2TryLevelP = 0;
 
+/* A block, not a loop: a break or continue that _SEH2_YIELD passes on
+   must reach the loop or switch around the try (see _SEH2_YIELD) */
 #define __SEH_BEGIN_SCOPE \
-	for(;;) \
 	{ \
 		const int _SEHTopTryLevel = (_SEH2ScopeKind != 0); \
 		_SEH2Frame_t * const _SEHCurFrameP = _SEH2FrameP; \
@@ -340,8 +341,6 @@ static inline __attribute__((always_inline)) __attribute__((returns_twice)) void
 
 #define __SEH_END_SCOPE \
 		} \
- \
-		break; \
 	}
 
 #define __SEH_SCOPE_LOCALS \
@@ -485,8 +484,17 @@ static inline __attribute__((always_inline)) __attribute__((returns_twice)) void
 #define _exception_info() ((void *)_SEH2_GetExceptionInformation())
 #define _abnormal_termination() _SEH2_AbnormalTermination()
 
+/*
+ * Leave the try (or except) block through STMT_: _SEH2Return runs the
+ * __finally blocks and pops the frame, then STMT_ leaves. STMT_ may be a
+ * return, or a break or continue of the loop or switch around the try, as
+ * with MSVC and PSEH3 (_SEH2_YIELD(break) in NtListenPort, and in the
+ * except blocks of many system services). The block and the try's scope
+ * are no loops: a break caught by one of them went on after _SEH2_YIELD
+ * and popped the frame a second time at _SEH2_END (in a system thread,
+ * with no outer frame, _SEH2LeaveFrame then read EXCEPTION_CHAIN_END).
+ */
 #define _SEH2_YIELD(STMT_) \
-	for(;;) \
 	{ \
 		if(!_SEH2ScopeKind) \
 			_SEH2Return(); \

@@ -20,6 +20,7 @@
 #include <windef.h>
 #include <winbase.h>
 #include <winreg.h>
+#include <userenv.h>
 
 #define UE_PROFILE_LIST L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList"
 
@@ -206,6 +207,53 @@ ExpandEnvironmentStringsForUserA(
         return FALSE;
     }
     return Length != 0;
+}
+
+/*
+ * A user's profile, as the service control manager loads it for a service
+ * running under an account: every user has the Default profile here, whose
+ * registry is the .DEFAULT hive (HKEY_USERS\.DEFAULT, the current user of
+ * every process), so loading it opens that key.
+ */
+BOOL
+WINAPI
+LoadUserProfileW(
+    _In_ HANDLE Token,
+    _Inout_ LPPROFILEINFOW ProfileInfo)
+{
+    HKEY Key;
+    LONG Error;
+
+    UNREFERENCED_PARAMETER(Token);
+    if (!ProfileInfo || ProfileInfo->dwSize != sizeof(*ProfileInfo) || !ProfileInfo->lpUserName)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    Error = RegOpenKeyExW(HKEY_USERS, L".DEFAULT", 0, KEY_ALL_ACCESS, &Key);
+    if (Error != ERROR_SUCCESS)
+    {
+        SetLastError(Error);
+        return FALSE;
+    }
+    ProfileInfo->hProfile = (HANDLE)Key;
+    return TRUE;
+}
+
+BOOL
+WINAPI
+UnloadUserProfile(
+    _In_ HANDLE Token,
+    _In_ HANDLE Profile)
+{
+    UNREFERENCED_PARAMETER(Token);
+    if (!Profile)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    RegCloseKey((HKEY)Profile);
+    return TRUE;
 }
 
 BOOL

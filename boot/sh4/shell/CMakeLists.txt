@@ -36,9 +36,9 @@ sh4_pe_declare_import(mlang mlang.dll ${WIN32_DIR}/mlang/mlang.spec)
 sh4_pe_declare_import(shell32 shell32.dll ${SHELL32_DIR}/shell32.spec)
 
 # userenv.dll: the profile directories and environment blocks shell32 and
-# shlwapi use (userenv_sh4.c)
+# shlwapi use, and the profile loading of services.exe (userenv_sh4.c)
 file(STRINGS ${WIN32_DIR}/userenv/userenv.spec _userenv_lines
-     REGEX "^[0-9]+ stdcall (CreateEnvironmentBlock|DestroyEnvironmentBlock|ExpandEnvironmentStringsForUser[AW]|Get(AllUsers|DefaultUser|User)ProfileDirectoryW)\\(")
+     REGEX "^[0-9]+ stdcall (CreateEnvironmentBlock|DestroyEnvironmentBlock|ExpandEnvironmentStringsForUser[AW]|Get(AllUsers|DefaultUser|User)ProfileDirectoryW|LoadUserProfileW|UnloadUserProfile)\\(")
 set(USERENV_SH4_SPEC ${CMAKE_CURRENT_BINARY_DIR}/userenv_sh4.spec)
 string(REPLACE ";" "\n" _userenv_spec "${_userenv_lines}")
 file(WRITE ${USERENV_SH4_SPEC} "${_userenv_spec}\n")

@@ -1755,6 +1755,81 @@ DcSetUserSettings(VOID)
 }
 
 /*
+ * The service control manager and the local security authority, started
+ * as winlogon's StartServicesManager and StartLsass do: services.exe first
+ * (it waits for the LSA before it reads its database), then lsass.exe,
+ * then the wait for the LSA's RPC server. services.exe starts the
+ * auto-start services (rpcss, eventlog). Without services.exe on the card
+ * nothing is started; lsass.exe is a critical process (the system stops
+ * if it ends), so it is started only with services.exe. The shell waits
+ * until the service control manager answers.
+ */
+#define DC_SERVICES_PATH        L"C:\\ReactOS\\System32\\services.exe"
+#define DC_LSASS_PATH           L"C:\\ReactOS\\System32\\lsass.exe"
+#define DC_SCM_START_EVENT      L"SvcctrlStartEvent_A3752DX"
+#define DC_LSA_ACTIVE_EVENT     L"LSA_RPC_SERVER_ACTIVE"
+#define DC_SERVICES_WAIT        120000  /* ms */
+
+static
+BOOL
+DcStartDetached(
+    _In_ PCWSTR Path)
+{
+    STARTUPINFOW StartupInfo = { sizeof(StartupInfo) };
+    PROCESS_INFORMATION ProcessInformation;
+
+    if (!CreateProcessW(Path, NULL, NULL, NULL, FALSE, DETACHED_PROCESS, NULL,
+                        L"C:\\ReactOS\\System32", &StartupInfo, &ProcessInformation))
+    {
+        DcPrint("dcwin32: cannot start %ls, error %lu\r\n", Path, GetLastError());
+        return FALSE;
+    }
+    DcPrint("dcwin32: started %ls, process %lu\r\n", Path, ProcessInformation.dwProcessId);
+    CloseHandle(ProcessInformation.hThread);
+    CloseHandle(ProcessInformation.hProcess);
+    return TRUE;
+}
+
+static
+VOID
+DcStartServices(VOID)
+{
+    HANDLE LsaEvent, ScmEvent;
+    DWORD Start, Wait;
+
+    if (GetFileAttributesW(DC_SERVICES_PATH) == INVALID_FILE_ATTRIBUTES ||
+        GetFileAttributesW(DC_LSASS_PATH) == INVALID_FILE_ATTRIBUTES)
+    {
+        DcPrint("dcwin32: no services.exe or lsass.exe, services not started\r\n");
+        return;
+    }
+
+    /* Both events are made here, unsignaled, as winlogon and advapi32 do:
+       the processes open them and set them when they are ready */
+    LsaEvent = CreateEventW(NULL, TRUE, FALSE, DC_LSA_ACTIVE_EVENT);
+    ScmEvent = CreateEventW(NULL, TRUE, FALSE, DC_SCM_START_EVENT);
+
+    Start = GetTickCount();
+    if (!DcStartDetached(DC_SERVICES_PATH) || !DcStartDetached(DC_LSASS_PATH))
+        goto Done;
+
+    Wait = LsaEvent ? WaitForSingleObject(LsaEvent, DC_SERVICES_WAIT) : WAIT_FAILED;
+    DcPrint("dcwin32: LSA %s after %lu ms, %lu KB free\r\n",
+            Wait == WAIT_OBJECT_0 ? "running" : "not answering", GetTickCount() - Start,
+            DcFreeKb());
+    Wait = ScmEvent ? WaitForSingleObject(ScmEvent, DC_SERVICES_WAIT) : WAIT_FAILED;
+    DcPrint("dcwin32: service control manager %s after %lu ms, %lu KB free\r\n",
+            Wait == WAIT_OBJECT_0 ? "running" : "not answering", GetTickCount() - Start,
+            DcFreeKb());
+
+Done:
+    if (LsaEvent)
+        CloseHandle(LsaEvent);
+    if (ScmEvent)
+        CloseHandle(ScmEvent);
+}
+
+/*
  * The named pipe file system (npfs.sys), which COM between apartments and
  * processes and local RPC need. A card registry made before npfs.sys was
  * built has no Npfs service: add it (system start, so later boots load it
@@ -1826,6 +1901,7 @@ DcRunShell(VOID)
     DcSetProfileEnvironment();
     DcSetUserSettings();
     DcLoadNamedPipes();
+    DcStartServices();
     DcRegisterShell();
     DcMakeShortcuts();
 

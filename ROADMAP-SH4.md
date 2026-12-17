@@ -96,7 +96,32 @@ PORTING-SH4.md, history in `git log`):
   sort is an ANSI main program: boot/sh4/msvcrt/maincrt.c). All of it on
   the card, loaded only when used. With npfs, cmd's pipes work
   (dir | sort, dir | find, dir | more); xcopy, where and regsvr32 checked.
-* Next: stage 4.
+* Stage 4, batch A (console-confirmed): the services layer. lsass
+  (lsasrv, samsrv, msv1_0), services.exe, rpcss and eventlog on the card
+  (boot/sh4/services); dcwin32 starts services.exe and lsass.exe as
+  winlogon does and waits for LSA_RPC_SERVER_ACTIVE and the SCM start
+  event (LSA up in 2.2 s, SCM in 2.5 s). tasklist shows the four
+  processes; the auto-start services that are not built (DcomLaunch,
+  Themes, Spooler, ...) fail at once with error 2. Cost: about 1 MB of
+  free memory at start (2456 KB free before, 1464 KB after), idle desktop
+  still near 2 MB free; the user finds the system about 20% slower.
+  Deleting services.exe from the card skips the layer. Found on the way, a
+  PSEH2 bug of the SH-4 (gcchack) macros: _SEH2_YIELD(break) popped the
+  frame a second time at _SEH2_END (its break only left the macro's own
+  loop); a kernel thread with no outer frame (the SRM command port's
+  listener, NtListenPort, on lsass' connection) bugchecked with 0x1E.
+  The try scope and _SEH2_YIELD are plain blocks now, so the break leaves
+  the code's own loop or switch, as with MSVC and PSEH3; it fixes about 40
+  such uses (kernel, win32k, ntdll, smss) whose except blocks had never
+  run on the console.
+  Notes for batch B: the hive has SystemSetupInProgress=1 (services.exe
+  logs "ReactOS Setup currently in progress" and does not save the last
+  known good control set; winlogon would run "setup -newsetup"); the
+  services log "RegisterEventSourceW failed 1722" until eventlog is up;
+  CLSID_StdComponentCategoriesMgr (0002e005-...) is not registered (ole32's
+  registration).
+* Next: stage 4, batch B (winlogon, msgina, userinit replacing dcwin32 at
+  boot; auto logon; shut down and restart).
 
 ### Open issues (found in the stage 3 tests)
 

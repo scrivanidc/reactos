@@ -172,6 +172,8 @@ add_subdirectory(imaging)
 add_subdirectory(shellext)
 # The command-line utilities (attrib, find, more, sort, xcopy...)
 add_subdirectory(cmdutils)
+# lsass, services.exe, rpcss and eventlog (ROADMAP-SH4.md stage 4)
+add_subdirectory(services)
 set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     advapi32 gdi32 user32 winsrv framebuf kbdus ntdll_vista kernel32_vista
     msvcrt cmd msimg32 version usp10 imm32 uxtheme comctl32 dcatl
@@ -184,7 +186,8 @@ set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     libpng libjpeg libtiff propsys mlang windowscodecs gdiplus shimgvw mspaint
     browseui explorer mpr atl100 desk fontext zipfldr main regsvr32 logon
     attrib chcp clip comp doskey fc find cmd_help hostname mode more reg replace sort
-    taskkill tasklist timeout tree where xcopy)
+    taskkill tasklist timeout tree where xcopy
+    samsrv lsasrv msv1_0 lsass services rpcss eventlog)
 set(DC_SDCARD_DRIVERS null dcvideo dcmaple npfs)
 
 # Fonts (win32k loads what \SystemRoot\Fonts holds): the user interface
