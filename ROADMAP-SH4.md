@@ -237,6 +237,33 @@ PORTING-SH4.md, history in `git log`):
   - Left: the disc's files in E: (to check), writes and the paging file on
     the disk, format/chkdsk, the system on the disk (no SD card). With the
     disk and the CD drive opening My Computer pages a lot.
+* Stage 5, second part (console-confirmed, build 1732: E: lists the
+  dcload-serial disc; D: lists and opens files; with writes on, the paging
+  file on D: and a folder made in Explorer, found on a PC afterwards):
+  - GD-ROM reads: the drive pauses between the data blocks of a read with
+    neither BSY nor DRQ; the read stopped after 4 KB and the drive kept the
+    G1 bus, so every disk command failed after it. A packet command now
+    ends on the interrupt reason (command, to the host) or with all its
+    bytes; a drive still offering data is drained before a device change.
+  - FastFAT: the first scan of a large FAT32 volume (more than 65536
+    clusters: one free count per window) reads the FAT from the disk in
+    32 KB pieces instead of through the cache, which held the whole FAT
+    (14 MB for the 111 GB SSD) and ran the memory out at boot. A create
+    that would write on a write-protected fixed disk fails without the
+    verify (another whole FAT scan) and without the pop-up.
+  - Paging file: the bitmap marks the pages between the current size and
+    the maximum used, so no write goes past the end of the file (FastFAT
+    bugchecked FAT_FILE_SYSTEM 0x23 opening a PNG).
+  - Services\DcG1 PagingFile = 1 (with WriteEnabled = 1): dcwin32 writes
+    PagingFiles for the G1 disk's letter, from the next boot on; with 0,
+    or without the disk, the paging file stays on C:, so a boot from the
+    SD card alone keeps paging on the card. The disk's write cache is
+    flushed every 2 s while it holds unwritten data, and at shut down.
+  - Page writer: 490 to 1000 KB/s on the SSD, 270 to 400 KB/s on the SD
+    card; the system still pages all the time (0.5 to 1.5 MB free), so
+    the gain felt is small: memory is the limit now.
+  - Left: format/chkdsk (fmifs, vfatlib), the system on the disk (no SD
+    card), less memory used.
 
 ### Open issues (found in the stage 3 tests)
 
