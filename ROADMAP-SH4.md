@@ -264,6 +264,29 @@ PORTING-SH4.md, history in `git log`):
     the gain felt is small: memory is the limit now.
   - Left: format/chkdsk (fmifs, vfatlib), the system on the disk (no SD
     card), less memory used.
+* STAGE 5 DONE (console-confirmed, build 1822, tag
+  console-ok-stage5-g1-boot): the system boots from the G1 ATA disk, with
+  or without an SD card.
+  - The boot stub looks for \ReactOS\System32\Config\SYSTEM (or
+    SYSTEM.ALT) on the first partition of the G1 disk; when it is there,
+    that disk is the boot disk, before the card, and its hive is read by
+    programmed I/O (dcfat.c reads through a sector reader: card or disk).
+    Otherwise the card boots as before. The clean screen says where the
+    system is. To boot from the card with both present: rename the disk's
+    \ReactOS (or take the disk out).
+  - The kernel keeps the boot disk's signature and checksum from the
+    loader block; dcg1 takes writes on the system's disk without
+    Services\DcG1 WriteEnabled. C: is the disk, then the card if present,
+    then the GD-ROM drive.
+  - Setting up: copy \ReactOS (with its Config) from the card to the
+    disk's first partition; the first boot from the disk may still page
+    where the card's registry said, dcwin32 puts PagingFiles on C: for
+    the next one.
+  - Numbers: the shell is up 27 s after the kernel starts (45 to 54 s
+    from the card); the page writer moves 2 to 3 MB/s to the paging file
+    on the SSD (270 to 400 KB/s to the card).
+  - Deferred by choice: format/chkdsk (fmifs, vfatlib). Next: less memory
+    used (the system pages all the time with 16 MB).
 
 ### Open issues (found in the stage 3 tests)
 
@@ -392,7 +415,7 @@ devices; Task Manager's Applications tab works.
 
 * G1 ATA hard disk driver (DMA only), the paging file on the disk
 * GD-ROM drive (GDEMU) as a CD drive: cdfs, read-only files from the disc
-* fmifs, vfatlib/ufat: format and chkdsk of FAT volumes
+* fmifs, vfatlib/ufat: format and chkdsk of FAT volumes (deferred)
 
 Acceptance: ReactOS boots with the system on the hard disk (the SD card
 for the boot stub only, or not at all), paging is faster than on the
