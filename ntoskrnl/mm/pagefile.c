@@ -997,6 +997,20 @@ EarlyQuit:
                         (PULONG)(PagingFile->Bitmap + 1),
                         (ULONG)(PagingFile->MaximumSize));
     RtlClearAllBits(PagingFile->Bitmap);
+#if defined(_M_SH)
+    /* The file is Size pages long and is never extended (bit N is page
+       N + 1, page 0 being the header): the bits past its end stay set. The
+       map covers MaximumSize, and a run of free pages looked for over the
+       whole map (MiSh4AllocatePageFileRun) once the start of the file is
+       fragmented was found past the end and written there: FastFAT has no
+       clusters for it and bugchecks (FAT_FILE_SYSTEM 0x23, deviosup.c). */
+    if (PagingFile->MaximumSize > PagingFile->Size - 1)
+    {
+        RtlSetBits(PagingFile->Bitmap,
+                   (ULONG)(PagingFile->Size - 1),
+                   (ULONG)(PagingFile->MaximumSize - (PagingFile->Size - 1)));
+    }
+#endif
 
     /* Insert the new paging file information into the list */
     KeAcquireGuardedMutex(&MmPageFileCreationLock);

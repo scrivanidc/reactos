@@ -203,12 +203,45 @@ static int DcG1WaitIdle(unsigned TimeoutUs)
     }
 }
 
+/* A packet command that ended early leaves the drive offering the rest of
+   its data, and the drive keeps the bus (DRQ) until that is read: read it
+   and drop it, a data block at a time. Only for the drive: a disk asking
+   for DMA is not served by reading its data register. */
+static void DcG1GdDrain(void)
+{
+    unsigned Blocks, Block, i;
+    int Status;
+
+    if (IN8(G1_DEVICE) & 0x10)
+        return;
+    for (Blocks = 0; Blocks < 256; Blocks++)
+    {
+        DcG1Settle();
+        Status = DcG1WaitNotBusy(1000000);
+        if (Status < 0 || !(Status & SR_DRQ))
+            break;
+        Block = IN8(G1_LBA_MID) | (IN8(G1_LBA_HIGH) << 8);
+        if (!Block)
+            Block = 2;
+        for (i = 0; i < Block; i += 2)
+            (void)IN16(G1_DATA);
+    }
+    (void)IN8(G1_STATUS);
+}
+
 /* Select a device. Changing it while the current one is busy or moving
    data has no defined result (ATA), so wait for that first. */
 static int DcG1Select(uint8_t Device, unsigned TimeoutUs)
 {
     if (DcG1WaitIdle(TimeoutUs) < 0)
-        return DcG1Fail("bus busy before the device change");
+    {
+        /* The drive still offering data from a command that ended early */
+        if (!(IN8(G1_ALTSTATUS) & SR_DRQ))
+            return DcG1Fail("bus busy before the device change");
+        DcG1GdDrain();
+        if (DcG1WaitIdle(TimeoutUs) < 0)
+            return DcG1Fail("bus busy before the device change");
+    }
     OUT8(G1_DEVICE, Device);
     DcG1Settle();
     return 0;
@@ -663,7 +696,24 @@ int DcG1GdPacket(const uint8_t Packet[12], DC_G1_SINK Sink, void *Context,
             return -1;
         }
         if (!(Status & SR_DRQ))
+        {
+            /* Neither busy nor offering data: the command is over, or the
+               drive has not taken up its next block yet (the GD-ROM drive
+               shows this between the blocks of a read). The end shows in
+               the interrupt reason: command, to the host. */
+            if (Done >= Length || (IN8(G1_COUNT) & 3) == 3)
+                break;
+            for (i = 0; i < TimeoutMs * 1000u; i++)
+            {
+                Status = IN8(G1_ALTSTATUS);
+                if ((Status & (SR_BSY | SR_DRQ | SR_ERR)) || (IN8(G1_COUNT) & 3) == 3)
+                    break;
+                DcG1Delay(1);
+            }
+            if (Status & (SR_BSY | SR_DRQ | SR_ERR))
+                continue;
             break;
+        }
 
         Block = IN8(G1_LBA_MID) | (IN8(G1_LBA_HIGH) << 8);
         if (!Block)

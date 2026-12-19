@@ -2804,6 +2804,136 @@ DcRegSetMultiString(
     return Written;
 }
 
+/* The drive letter of the G1 ATA disk's first partition with one (its
+   partitions are \Device\HarddiskN\PartitionM, the disk \Device\DcG1Disk
+   -> \Device\HarddiskN\DRN); 0 when there is none */
+static
+WCHAR
+DcG1DiskLetter(VOID)
+{
+    WCHAR Prefix[64], Target[MAX_PATH], Drive[3] = L"C:";
+    UNICODE_STRING String;
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Handle;
+    NTSTATUS Status;
+    int Length, i;
+
+    RtlInitUnicodeString(&String, L"\\Device\\DcG1Disk");
+    InitializeObjectAttributes(&Attributes, &String, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(NtOpenSymbolicLinkObject(&Handle, SYMBOLIC_LINK_QUERY, &Attributes)))
+        return 0;
+    String.Buffer = Prefix;
+    String.Length = 0;
+    String.MaximumLength = sizeof(Prefix) - 16 * sizeof(WCHAR);
+    Status = NtQuerySymbolicLinkObject(Handle, &String, NULL);
+    NtClose(Handle);
+    if (!NT_SUCCESS(Status))
+        return 0;
+
+    /* \Device\HarddiskN\DRN -> \Device\HarddiskN\Partition */
+    Length = String.Length / sizeof(WCHAR);
+    while (Length > 0 && Prefix[Length - 1] != L'\\')
+        Length--;
+    if (!Length)
+        return 0;
+    Prefix[Length] = UNICODE_NULL;
+    lstrcatW(Prefix, L"Partition");
+    Length = lstrlenW(Prefix);
+
+    for (; Drive[0] <= L'Z'; Drive[0]++)
+    {
+        if (!QueryDosDeviceW(Drive, Target, ARRAYSIZE(Target)))
+            continue;
+        for (i = 0; i < Length && Target[i] == Prefix[i]; i++)
+            ;
+        if (i == Length)
+            return Drive[0];
+    }
+    return 0;
+}
+
+/*
+ * Where smss makes the paging file at the next boot (Session Manager,
+ * Memory Management, PagingFiles): C:, the boot partition (the SD card, or
+ * the G1 ATA disk once the system lives there), unless Services\DcG1 has
+ * PagingFile = 1 and WriteEnabled = 1: then the G1 ATA disk's partition (a
+ * system that boots from the SD card pages to the faster disk). smss reads
+ * the value before dcwin32 runs, so a change counts from the next boot.
+ */
+#define DC_MEMORY_KEY   L"SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management"
+
+static
+BOOL
+DcPreparePagingFile(VOID)
+{
+    WCHAR Wanted[MAX_PATH], Current[MAX_PATH + 2];
+    DWORD WriteEnabled = 0, PagingFile = 0, Size, Type;
+    WCHAR Letter = L'C', G1Letter;
+    BOOL Written = FALSE;
+    HKEY Key;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, DC_SERVICES_KEY L"\\DcG1", 0,
+                      KEY_QUERY_VALUE | KEY_SET_VALUE, &Key) == ERROR_SUCCESS)
+    {
+        Size = sizeof(WriteEnabled);
+        RegQueryValueExW(Key, L"WriteEnabled", NULL, NULL, (LPBYTE)&WriteEnabled, &Size);
+        Size = sizeof(PagingFile);
+        if (RegQueryValueExW(Key, L"PagingFile", NULL, NULL, (LPBYTE)&PagingFile, &Size) !=
+            ERROR_SUCCESS)
+        {
+            PagingFile = 0;
+            RegSetValueExW(Key, L"PagingFile", 0, REG_DWORD, (const BYTE *)&PagingFile,
+                           sizeof(PagingFile));
+            Written = TRUE;
+        }
+        RegCloseKey(Key);
+    }
+
+    if (PagingFile)
+    {
+        G1Letter = DcG1DiskLetter();
+        if (!WriteEnabled)
+            DcPrint("dcwin32: paging file on the G1 ATA disk asked, but its writes are off "
+                    "(Services\\DcG1 WriteEnabled = 0)\r\n");
+        else if (!G1Letter)
+            DcPrint("dcwin32: paging file on the G1 ATA disk asked, but it has no drive letter\r\n");
+        else
+            Letter = G1Letter;
+    }
+
+    Wanted[0] = Letter;
+    lstrcpyW(Wanted + 1, L":\\pagefile.sys 16 32");
+
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, DC_MEMORY_KEY, 0, NULL, 0,
+                        KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &Key, NULL) != ERROR_SUCCESS)
+    {
+        return Written;
+    }
+    Size = sizeof(Current) - 2 * sizeof(WCHAR);
+    ZeroMemory(Current, sizeof(Current));
+    if (RegQueryValueExW(Key, L"PagingFiles", NULL, &Type, (LPBYTE)Current, &Size) !=
+            ERROR_SUCCESS ||
+        Type != REG_MULTI_SZ || lstrcmpiW(Current, Wanted) != 0)
+    {
+        Size = lstrlenW(Wanted);
+        Wanted[Size + 1] = UNICODE_NULL;
+        if (RegSetValueExW(Key, L"PagingFiles", 0, REG_MULTI_SZ, (const BYTE *)Wanted,
+                           (Size + 2) * sizeof(WCHAR)) == ERROR_SUCCESS)
+        {
+            DcPrint("dcwin32: paging file from the next boot on: %ls%s\r\n", Wanted,
+                    (Letter == L'C') ? "" : " (G1 ATA disk)");
+            Written = TRUE;
+        }
+    }
+    else
+    {
+        DcPrint("dcwin32: paging file %ls%s\r\n", Current,
+                (Letter == L'C') ? "" : " (G1 ATA disk)");
+    }
+    RegCloseKey(Key);
+    return Written;
+}
+
 /*
  * The filters of a device class (UpperFilters, LowerFilters of its class
  * key) are loaded on every device of the class, and a filter that cannot be
@@ -3046,6 +3176,7 @@ DcPrepareLogon(VOID)
     /* winlogon starts services.exe */
     Changed |= DcPrepareServices();
     Changed |= DcPrepareDevices();
+    Changed |= DcPreparePagingFile();
 
     if (Changed)
     {

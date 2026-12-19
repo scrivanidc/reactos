@@ -876,10 +876,14 @@ Return Value:
             //  in case the user put the correct media back in.
             //
 
+#if defined(_M_SH)
+            FatSh4WriteProtectedCreate( IrpContext, Vcb );
+#else
             IoSetHardErrorOrVerifyDevice( IrpContext->OriginatingIrp,
                                           Vcb->Vpb->RealDevice );
 
             SetFlag(Vcb->Vpb->RealDevice->Flags, DO_VERIFY_VOLUME);
+#endif
 
             FatRaiseStatus( IrpContext, STATUS_MEDIA_WRITE_PROTECTED );
         }
@@ -1877,10 +1881,14 @@ Return Value:
                 //
 
 
+#if defined(_M_SH)
+                FatSh4WriteProtectedCreate( IrpContext, Vcb );
+#else
                 IoSetHardErrorOrVerifyDevice( IrpContext->OriginatingIrp,
                                               Vcb->Vpb->RealDevice );
 
                 SetFlag(Vcb->Vpb->RealDevice->Flags, DO_VERIFY_VOLUME);
+#endif
 
                 FatRaiseStatus( IrpContext, STATUS_MEDIA_WRITE_PROTECTED );
             }
@@ -1935,10 +1943,14 @@ Return Value:
             //
 
 
+#if defined(_M_SH)
+            FatSh4WriteProtectedCreate( IrpContext, Vcb );
+#else
             IoSetHardErrorOrVerifyDevice( IrpContext->OriginatingIrp,
                                           Vcb->Vpb->RealDevice );
 
             SetFlag(Vcb->Vpb->RealDevice->Flags, DO_VERIFY_VOLUME);
+#endif
 
             FatRaiseStatus( IrpContext, STATUS_MEDIA_WRITE_PROTECTED );
         }
@@ -3430,10 +3442,14 @@ Return Value:
                 //  in case the user put the correct media back in.
                 //
 
+#if defined(_M_SH)
+                FatSh4WriteProtectedCreate( IrpContext, Vcb );
+#else
                 IoSetHardErrorOrVerifyDevice( IrpContext->OriginatingIrp,
                                               Vcb->Vpb->RealDevice );
 
                 SetFlag(Vcb->Vpb->RealDevice->Flags, DO_VERIFY_VOLUME);
+#endif
 
                 FatRaiseStatus( IrpContext, STATUS_MEDIA_WRITE_PROTECTED );
             }
@@ -4610,10 +4626,14 @@ Return Value:
                 //
 
 
+#if defined(_M_SH)
+                FatSh4WriteProtectedCreate( IrpContext, Vcb );
+#else
                 IoSetHardErrorOrVerifyDevice( IrpContext->OriginatingIrp,
                                               Vcb->Vpb->RealDevice );
 
                 SetFlag(Vcb->Vpb->RealDevice->Flags, DO_VERIFY_VOLUME);
+#endif
 
                 FatRaiseStatus( IrpContext, STATUS_MEDIA_WRITE_PROTECTED );
             }

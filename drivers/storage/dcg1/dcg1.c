@@ -313,7 +313,16 @@ DcG1DiskReadWrite(
     NTSTATUS Status;
 
     if (Write && !DcG1WriteEnabled)
+    {
+        static ULONG Refused;
+
+        if (Refused++ < 4)
+        {
+            DPRINT1("DcG1: write of %lu bytes at %I64u of partition %lu refused (writes off)\n",
+                    Length, Offset, Extension->PartitionNumber);
+        }
         return DcG1Complete(Irp, STATUS_MEDIA_WRITE_PROTECTED, 0);
+    }
     if ((Offset | Length) & (DCG1_SECTOR_SIZE - 1))
         return DcG1Complete(Irp, STATUS_INVALID_PARAMETER, 0);
     if ((Offset >> DCG1_SECTOR_SHIFT) >= Extension->SectorCount)
@@ -441,6 +450,63 @@ DcG1DiskFlushNow(VOID)
     }
     KeReleaseGuardedMutex(&DcG1Lock);
     return Status;
+}
+
+/*
+ * The disk's write cache is flushed at the latest 2 s after a write (the
+ * paging file writes often, so not after each one): a console switched off
+ * at the desktop, without Shut Down, keeps what the file systems wrote. A
+ * timer looks every 2 s; the flush itself runs in a system worker thread
+ * (it waits on the disk, and takes the bus lock).
+ */
+#define DCG1_FLUSH_PERIOD_MS    2000
+
+static KTIMER DcG1FlushTimer;
+static KDPC DcG1FlushDpc;
+static WORK_QUEUE_ITEM DcG1FlushItem;
+static LONG DcG1FlushQueued;
+
+static
+VOID
+NTAPI
+DcG1FlushWorker(
+    _In_ PVOID Context)
+{
+    UNREFERENCED_PARAMETER(Context);
+
+    DcG1DiskFlushNow();
+    InterlockedExchange(&DcG1FlushQueued, 0);
+}
+
+static
+VOID
+NTAPI
+DcG1FlushTimerDpc(
+    _In_ PKDPC Dpc,
+    _In_opt_ PVOID Context,
+    _In_opt_ PVOID Argument1,
+    _In_opt_ PVOID Argument2)
+{
+    UNREFERENCED_PARAMETER(Dpc);
+    UNREFERENCED_PARAMETER(Context);
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+
+    if (DcG1Dirty && InterlockedCompareExchange(&DcG1FlushQueued, 1, 0) == 0)
+        ExQueueWorkItem(&DcG1FlushItem, DelayedWorkQueue);
+}
+
+static
+VOID
+DcG1StartFlushTimer(VOID)
+{
+    LARGE_INTEGER Due;
+
+    ExInitializeWorkItem(&DcG1FlushItem, DcG1FlushWorker, NULL);
+    KeInitializeDpc(&DcG1FlushDpc, DcG1FlushTimerDpc, NULL);
+    KeInitializeTimerEx(&DcG1FlushTimer, NotificationTimer);
+    Due.QuadPart = -(LONGLONG)DCG1_FLUSH_PERIOD_MS * 10000;
+    KeSetTimerEx(&DcG1FlushTimer, Due, DCG1_FLUSH_PERIOD_MS, &DcG1FlushDpc);
 }
 
 /* ------------------------------------------------------------------------
@@ -681,6 +747,7 @@ DcG1GdRead(
     unsigned Got, Piece;
     PUCHAR Target;
     UCHAR Key, Code;
+    const char *Reason;
 
     Sink.Page = MmGetMdlPfnArray(Mdl);
     Sink.Offset = MmGetMdlByteOffset(Mdl);
@@ -728,11 +795,13 @@ DcG1GdRead(
             {
                 break;
             }
+            /* The reason first: the sense command sets its own */
+            Reason = (Got == Bytes) ? DcG1Status() : (Got ? "the drive ended the data early" : DcG1Status());
             DcG1GdSense(&Key, &Code);
             if (++DcG1Failures <= 16)
             {
                 DPRINT1("DcG1: GD-ROM sectors %lu-%lu: %s, %u of %lu bytes (sense key %x, code %02x)\n",
-                        Lba, Lba + Count - 1, DcG1Status(), Got, Bytes, Key, Code);
+                        Lba, Lba + Count - 1, Reason, Got, Bytes, Key, Code);
             }
         }
         if (Try == 2)
@@ -1289,6 +1358,8 @@ DcG1StartDisk(
             DcG1Disk.Model, DcG1Disk.Firmware, DcG1Disk.Sectors / 2048,
             DcG1Disk.Lba48 ? "48-bit LBA" : "28-bit LBA", &Name,
             DcG1WriteEnabled ? "allowed" : "refused (Services\\DcG1 WriteEnabled)");
+    if (DcG1WriteEnabled)
+        DcG1StartFlushTimer();
 
     if (Mbr[510] != 0x55 || Mbr[511] != 0xAA)
     {

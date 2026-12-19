@@ -2155,6 +2155,45 @@ typedef union _UCHAR4 {
     *((UNALIGNED UCHAR4 *)(Dst)) = *((UCHAR4 *)(Src));      \
     }
 
+#if defined(_M_SH)
+//
+//  SH-4: a create that would write on write-protected media marks the
+//  device for a verify (the user may have put other media in) and asks for
+//  a pop-up. A fixed disk that is write-protected (the G1 ATA disk while
+//  its writes are off) has no media to change, and the verify of a large
+//  FAT32 volume reads its whole FAT again and purges its cached data: the
+//  create just fails, without the verify and without the pop-up.
+//
+
+static
+INLINE
+VOID
+FatSh4WriteProtectedCreate (
+    IN PIRP_CONTEXT IrpContext,
+    IN PVCB Vcb
+    )
+{
+    static ULONG Reports;
+
+    if (FlagOn( Vcb->Vpb->RealDevice->Characteristics, FILE_REMOVABLE_MEDIA )) {
+
+        IoSetHardErrorOrVerifyDevice( IrpContext->OriginatingIrp,
+                                      Vcb->Vpb->RealDevice );
+
+        SetFlag( Vcb->Vpb->RealDevice->Flags, DO_VERIFY_VOLUME );
+
+    } else {
+
+        if (Reports++ < 4) {
+
+            DbgPrint( "FastFAT: write-protected disk, a create that writes is refused\n" );
+        }
+
+        SetFlag( IrpContext->Flags, IRP_CONTEXT_FLAG_DISABLE_POPUPS );
+    }
+}
+#endif
+
 //
 //  VOID
 //  FatNotifyReportChange (

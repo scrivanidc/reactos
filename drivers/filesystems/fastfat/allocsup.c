@@ -252,6 +252,134 @@ FatLogOf(
 
 #define FatWindowOfCluster(C)           (((C) - 2) / MAX_CLUSTER_BITMAP_SIZE)
 
+#if defined(_M_SH)
+/* fsctrl.c */
+BOOLEAN
+FatPerformVerifyDiskRead (
+    IN PIRP_CONTEXT IrpContext,
+    IN PVCB Vcb,
+    IN PVOID Buffer,
+    IN LBO Lbo,
+    IN ULONG NumberOfBytesToRead,
+    IN BOOLEAN ReturnOnError
+    );
+
+//
+//  SH-4 (Sega Dreamcast, 16 MB of memory): the first scan of a FAT32
+//  volume, which counts the free clusters of each window, reads the whole
+//  FAT. Through the volume file's cache, as FatExamineFatEntries does, the
+//  FAT of a large disk (14 MB for 111 GB in 32 KB clusters) fills the
+//  memory while the volume mounts, at boot before there is a paging file.
+//  Here the FAT comes straight from the disk into a 32 KB buffer, and the
+//  windows get what FatExamineFatEntries (SetupWindows) gives them: window
+//  N covers the clusters from 2 + N * MAX_CLUSTER_BITMAP_SIZE, the last one
+//  ends at the volume's last cluster, the free clusters are counted per
+//  window and for the volume, and the bad ones go to the bad block MCB.
+//
+
+#define FAT_SH4_SCAN_BYTES              (32 * 1024)
+
+static
+VOID
+FatSh4SetupWindows (
+    IN PIRP_CONTEXT IrpContext,
+    IN PVCB Vcb
+    )
+{
+    ULONG LastIndex = Vcb->AllocationSupport.NumberOfClusters + 2 - 1;
+    ULONG ClusterSize = 1 << Vcb->AllocationSupport.LogOfBytesPerCluster;
+    ULONG Remaining = (LastIndex + 1) * sizeof(ULONG);
+    ULONG FatIndex = 0, Window, Chunk, Entries, i;
+    LBO Lbo = FatReservedBytes( &Vcb->Bpb );
+    VBO BadClusterVbo = 0;
+    FAT_ENTRY FatEntry;
+    PFAT_WINDOW CurrentWindow;
+    PULONG Buffer;
+
+    PAGED_CODE();
+
+    for (Window = 0; Window < Vcb->NumberOfWindows; Window++) {
+
+        CurrentWindow = &Vcb->Windows[Window];
+        CurrentWindow->FirstCluster = 2 + Window * MAX_CLUSTER_BITMAP_SIZE;
+        CurrentWindow->LastCluster = min( CurrentWindow->FirstCluster + MAX_CLUSTER_BITMAP_SIZE - 1,
+                                          LastIndex );
+        CurrentWindow->ClustersFree = 0;
+    }
+
+    Buffer = FsRtlAllocatePoolWithTag( PagedPool, FAT_SH4_SCAN_BYTES, TAG_FAT_BITMAP );
+
+    _SEH2_TRY {
+
+        while (Remaining != 0) {
+
+            //
+            //  The last piece is read up to a whole sector
+            //
+
+            Chunk = min( Remaining, FAT_SH4_SCAN_BYTES );
+
+            //
+            //  (It raises on an error, but returns FALSE for
+            //  STATUS_INVALID_PARAMETER.)
+            //
+
+            if (!FatPerformVerifyDiskRead( IrpContext,
+                                           Vcb,
+                                           Buffer,
+                                           Lbo,
+                                           ALIGN_UP_BY( Chunk, Vcb->Bpb.BytesPerSector ),
+                                           FALSE )) {
+
+                FatRaiseStatus( IrpContext, STATUS_UNEXPECTED_IO_ERROR );
+            }
+
+            Entries = Chunk / sizeof(ULONG);
+
+            for (i = 0; i < Entries; i++, FatIndex++) {
+
+                if (FatIndex < 2) {
+
+                    continue;
+                }
+
+                FatEntry = Buffer[i] & FAT32_ENTRY_MASK;
+
+                if (FatEntry == FAT_CLUSTER_AVAILABLE) {
+
+                    Vcb->Windows[FatWindowOfCluster( FatIndex )].ClustersFree++;
+                    Vcb->AllocationSupport.NumberOfFreeClusters++;
+
+                } else if (FatInterpretClusterType( Vcb, FatEntry ) == FatClusterBad) {
+
+                    FatAddMcbEntry( Vcb,
+                                    &Vcb->BadBlockMcb,
+                                    BadClusterVbo,
+                                    FatGetLboFromIndex( Vcb, FatIndex ),
+                                    ClusterSize );
+                    BadClusterVbo += ClusterSize;
+                }
+            }
+
+            Lbo += Chunk;
+            Remaining -= Chunk;
+        }
+
+        SetFlag( Vcb->VcbState, VCB_STATE_FLAG_BAD_BLOCKS_POPULATED );
+
+        DbgPrint( "FastFAT: FAT32 volume of %lu clusters of %lu KB, %lu free, %lu windows, "
+                  "FAT read from the disk\n",
+                  Vcb->AllocationSupport.NumberOfClusters, ClusterSize / 1024,
+                  Vcb->AllocationSupport.NumberOfFreeClusters, Vcb->NumberOfWindows );
+
+    } _SEH2_FINALLY {
+
+        ExFreePool( Buffer );
+
+    } _SEH2_END;
+}
+#endif
+
 #ifdef ALLOC_PRAGMA
 #pragma alloc_text(PAGE, FatAddFileAllocation)
 #pragma alloc_text(PAGE, FatAllocateDiskSpace)
@@ -481,12 +609,16 @@ Arguments:
             //  entries in the FAT.
             //
 
+#if defined(_M_SH)
+            FatSh4SetupWindows( IrpContext, Vcb );
+#else
             FatExamineFatEntries( IrpContext, Vcb,
                                   2,
                                   Vcb->AllocationSupport.NumberOfClusters + 2 - 1,
                                   TRUE,
                                   NULL,
                                   NULL);
+#endif
 
 
             //
