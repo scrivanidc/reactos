@@ -113,6 +113,12 @@ static DC_G1_DISK DcG1Disk;
 static BOOLEAN DcG1HaveDisk;
 static BOOLEAN DcG1WriteEnabled;
 static BOOLEAN DcG1BootDisk;           /* The system boots from this disk */
+/* Services\DcG1 DmaPieces (1 unless 0): one command for pages that are not
+   contiguous, the DMA engine started again for each run of them */
+static BOOLEAN DcG1DmaPieces;
+static ULONG DcG1PieceCommands;
+/* Under DcG1Lock: a request of DCG1_RUN_SECTORS spans at most one page more */
+static DC_G1_PIECE DcG1Pieces[DCG1_RUN_SECTORS * DCG1_SECTOR_SIZE / PAGE_SIZE + 1];
 static BOOLEAN DcG1Dirty;              /* Written since the last flush */
 static ULONG DcG1DiskNumber;
 static ULONG DcG1Failures;
@@ -157,17 +163,19 @@ DcG1Complete(
    ones in full) */
 static
 NTSTATUS
-DcG1DiskDmaRetry(
+DcG1DiskPiecesRetry(
     _In_ ULONGLONG Sector,
     _In_ ULONG Count,
-    _In_ ULONG Physical,
+    _In_reads_(PieceCount) const DC_G1_PIECE *Pieces,
+    _In_ ULONG PieceCount,
     _In_ BOOLEAN Write)
 {
-    ULONG Try;
+    ULONG Try, Physical = Pieces[0].Physical;
 
     for (Try = 0; Try < 2; Try++)
     {
-        if (DcG1DiskDma(&DcG1Disk, Sector, Count, Physical, Write, DCG1_DMA_TIMEOUT_MS) == 0)
+        if (DcG1DiskDmaPieces(&DcG1Disk, Sector, Count, Pieces, PieceCount, Write,
+                              DCG1_DMA_TIMEOUT_MS) == 0)
         {
             if (Try)
                 DPRINT1("DcG1: sectors %I64u-%I64u went through the second time\n",
@@ -176,13 +184,28 @@ DcG1DiskDmaRetry(
         }
         if (++DcG1Failures <= 16)
         {
-            DPRINT1("DcG1: %s sectors %I64u-%I64u to %08lx: %s (status %02x, error %02x, "
-                    "%lu bytes moved)\n", Write ? "writing" : "reading", Sector,
-                    Sector + Count - 1, Physical, DcG1Status(), DcG1LastStatus(),
+            DPRINT1("DcG1: %s sectors %I64u-%I64u to %08lx (%lu pieces): %s (status %02x, "
+                    "error %02x, %lu bytes moved)\n", Write ? "writing" : "reading", Sector,
+                    Sector + Count - 1, Physical, PieceCount, DcG1Status(), DcG1LastStatus(),
                     DcG1LastError(), DcG1LastDmaCount());
         }
     }
     return STATUS_IO_DEVICE_ERROR;
+}
+
+static
+NTSTATUS
+DcG1DiskDmaRetry(
+    _In_ ULONGLONG Sector,
+    _In_ ULONG Count,
+    _In_ ULONG Physical,
+    _In_ BOOLEAN Write)
+{
+    DC_G1_PIECE Piece;
+
+    Piece.Physical = Physical;
+    Piece.Bytes = Count << DCG1_SECTOR_SHIFT;
+    return DcG1DiskPiecesRetry(Sector, Count, &Piece, 1, Write);
 }
 
 /* Copy between the one-page buffer and the bytes of an MDL from byte Done
@@ -222,7 +245,7 @@ DcG1DiskTransfer(
 {
     PPFN_NUMBER Page = MmGetMdlPfnArray(Mdl);
     ULONG Offset = MmGetMdlByteOffset(Mdl);
-    ULONG Done, Run, Position, Physical, FirstPage, Next;
+    ULONG Done, Run, Position, Physical, FirstPage, Next, PieceCount, Piece, Room, Here;
     NTSTATUS Status = STATUS_SUCCESS;
 
     /* Write the data back to memory; before a read, drop the lines too */
@@ -233,6 +256,51 @@ DcG1DiskTransfer(
         Position = Offset + Done;
         FirstPage = Position >> PAGE_SHIFT;
         Physical = (Page[FirstPage] << PAGE_SHIFT) + (Position & (PAGE_SIZE - 1));
+
+        if (DcG1DmaPieces && !(Position & 31))
+        {
+            /* One command for up to DCG1_RUN_SECTORS, its data in the
+               request's pages wherever they are: a piece for each run of
+               contiguous pages (the paging file's pages are scattered) */
+            Room = min(Length - Done, DCG1_RUN_SECTORS * DCG1_SECTOR_SIZE);
+            PieceCount = 0;
+            for (Run = 0; Run < Room; Run += Here)
+            {
+                Next = Position + Run;
+                Here = min(PAGE_SIZE - (Next & (PAGE_SIZE - 1)), Room - Run);
+                Physical = (Page[Next >> PAGE_SHIFT] << PAGE_SHIFT) + (Next & (PAGE_SIZE - 1));
+                if (PieceCount &&
+                    DcG1Pieces[PieceCount - 1].Physical + DcG1Pieces[PieceCount - 1].Bytes == Physical)
+                {
+                    DcG1Pieces[PieceCount - 1].Bytes += Here;
+                }
+                else
+                {
+                    DcG1Pieces[PieceCount].Physical = Physical;
+                    DcG1Pieces[PieceCount].Bytes = Here;
+                    PieceCount++;
+                }
+            }
+
+            Status = DcG1DiskPiecesRetry(Sector, Run >> DCG1_SECTOR_SHIFT, DcG1Pieces, PieceCount, Write);
+            if (!NT_SUCCESS(Status))
+                break;
+            if (PieceCount > 1 && DcG1PieceCommands++ == 0)
+            {
+                DPRINT1("DcG1: first %s in %lu separate pieces of memory went through "
+                        "(sectors %I64u-%I64u)\n", Write ? "write" : "read", PieceCount,
+                        Sector, Sector + (Run >> DCG1_SECTOR_SHIFT) - 1);
+            }
+            if (!Write)
+            {
+                for (Piece = 0; Piece < PieceCount; Piece++)
+                {
+                    KiSh4FlushDcacheRange(DCG1_P1(DcG1Pieces[Piece].Physical),
+                                          DcG1Pieces[Piece].Bytes, FALSE, TRUE);
+                }
+            }
+            continue;
+        }
 
         /* How far the pages stay physically contiguous */
         Run = PAGE_SIZE - (Position & (PAGE_SIZE - 1));
@@ -1226,23 +1294,30 @@ DcG1CreateDevice(
     return STATUS_SUCCESS;
 }
 
-/* Services\DcG1: WriteEnabled */
+/* Services\DcG1: WriteEnabled, DmaPieces */
 static
 VOID
 DcG1ReadSettings(VOID)
 {
-    RTL_QUERY_REGISTRY_TABLE Table[2];
-    ULONG WriteEnabled = 0, Default = 0;
+    RTL_QUERY_REGISTRY_TABLE Table[3];
+    ULONG WriteEnabled = 0, Off = 0, DmaPieces = 1, On = 1;
 
     RtlZeroMemory(Table, sizeof(Table));
     Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT;
     Table[0].Name = L"WriteEnabled";
     Table[0].EntryContext = &WriteEnabled;
     Table[0].DefaultType = REG_DWORD;
-    Table[0].DefaultData = &Default;
+    Table[0].DefaultData = &Off;
     Table[0].DefaultLength = sizeof(ULONG);
+    Table[1].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    Table[1].Name = L"DmaPieces";
+    Table[1].EntryContext = &DmaPieces;
+    Table[1].DefaultType = REG_DWORD;
+    Table[1].DefaultData = &On;
+    Table[1].DefaultLength = sizeof(ULONG);
     RtlQueryRegistryValues(RTL_REGISTRY_SERVICES, L"DcG1", Table, NULL, NULL);
     DcG1WriteEnabled = (WriteEnabled != 0);
+    DcG1DmaPieces = (DmaPieces != 0);
 }
 
 /* A link for dcwin32, which writes the device nodes of what is there */
@@ -1276,6 +1351,77 @@ DcG1IsBootDisk(
     return (Signature == KiSh4BootDiskSignature && CheckSum + KiSh4BootDiskCheckSum == 0);
 }
 
+/* Sum of a page, to compare what two reads of the same sectors gave */
+static
+ULONG
+DcG1PageSum(
+    _In_ PVOID Page)
+{
+    const ULONG *Words = Page;
+    ULONG Sum = 0, i;
+
+    for (i = 0; i < PAGE_SIZE / sizeof(ULONG); i++)
+        Sum = (Sum << 1 | Sum >> 31) ^ Words[i];
+    return Sum;
+}
+
+/* The reads in pieces against the plain ones: the last 64 KB of the speed
+   test again, its 16 pages taken in the opposite order (16 pieces in one
+   command), also timed over the same 1 MB. Data that differs turns the
+   pieces off before anything is written that way. */
+static
+VOID
+DcG1DiskPiecesCheck(
+    _In_ PVOID Buffer,
+    _In_ ULONG Physical)
+{
+    DC_G1_PIECE Pieces[16];
+    ULONG Sums[16], Sector, Microseconds, i;
+    LARGE_INTEGER Start, End, Frequency;
+    PUCHAR Pages = DCG1_P1(Physical);
+
+    /* The buffer holds sectors 1920-2047, read in one piece */
+    for (i = 0; i < 16; i++)
+        Sums[i] = DcG1PageSum(Pages + i * PAGE_SIZE);
+    for (i = 0; i < 16; i++)
+    {
+        Pieces[i].Physical = Physical + (15 - i) * PAGE_SIZE;
+        Pieces[i].Bytes = PAGE_SIZE;
+    }
+
+    Start = KeQueryPerformanceCounter(&Frequency);
+    for (Sector = 0; Sector < 2048; Sector += 128)
+    {
+        KiSh4FlushDcacheRange(Pages, 64 * 1024, TRUE, TRUE);
+        if (!NT_SUCCESS(DcG1DiskPiecesRetry(Sector, 128, Pieces, 16, FALSE)))
+            break;
+    }
+    End = KeQueryPerformanceCounter(NULL);
+    KiSh4FlushDcacheRange(Pages, 64 * 1024, FALSE, TRUE);
+
+    if (Sector < 2048)
+    {
+        DcG1DmaPieces = FALSE;
+        DPRINT1("DcG1: DMA in pieces failed: turned off\n");
+        return;
+    }
+    for (i = 0; i < 16; i++)
+    {
+        if (DcG1PageSum(Pages + (15 - i) * PAGE_SIZE) != Sums[i])
+        {
+            DcG1DmaPieces = FALSE;
+            DPRINT1("DcG1: DMA in pieces gave other data (page %lu): turned off\n", i);
+            return;
+        }
+    }
+
+    Microseconds = (ULONG)(((End.QuadPart - Start.QuadPart) * 1000000) / Frequency.QuadPart);
+    if (!Microseconds)
+        Microseconds = 1;
+    DPRINT1("DcG1: disk read 1024 KB by DMA in 16 pieces a command in %lu ms (%lu KB/s), "
+            "same data\n", Microseconds / 1000, (ULONG)((1024ULL * 1000000) / Microseconds));
+}
+
 /* How fast the disk reads: 1 MB from its start, 64 KB per command, into
    contiguous memory taken for the test */
 static
@@ -1306,15 +1452,21 @@ DcG1DiskSpeed(VOID)
             break;
     }
     End = KeQueryPerformanceCounter(NULL);
-    MmFreeContiguousMemory(Buffer);
 
     if (Sector < 2048)
+    {
+        MmFreeContiguousMemory(Buffer);
         return;
+    }
     Microseconds = (ULONG)(((End.QuadPart - Start.QuadPart) * 1000000) / Frequency.QuadPart);
     if (!Microseconds)
         Microseconds = 1;
     DPRINT1("DcG1: disk read 1024 KB by DMA in %lu ms (%lu KB/s)\n",
             Microseconds / 1000, (ULONG)((1024ULL * 1000000) / Microseconds));
+
+    if (DcG1DmaPieces)
+        DcG1DiskPiecesCheck(Buffer, Physical.LowPart);
+    MmFreeContiguousMemory(Buffer);
 }
 
 static
@@ -1384,6 +1536,8 @@ DcG1StartDisk(
             DcG1Disk.Lba48 ? "48-bit LBA" : "28-bit LBA", &Name,
             DcG1BootDisk ? "allowed (the system's disk)" :
             DcG1WriteEnabled ? "allowed" : "refused (Services\\DcG1 WriteEnabled)");
+    DPRINT1("DcG1: DMA across separate pages %s (Services\\DcG1 DmaPieces)\n",
+            DcG1DmaPieces ? "in one command" : "a command per piece");
     if (DcG1WriteEnabled)
         DcG1StartFlushTimer();
 

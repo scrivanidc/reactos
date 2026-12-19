@@ -51,6 +51,21 @@ int DcG1DiskReadPio(const DC_G1_DISK *Disk, uint64_t Sector, unsigned Count, voi
 int DcG1DiskDma(const DC_G1_DISK *Disk, uint64_t Sector, unsigned Count,
                 uint32_t Physical, int Write, unsigned TimeoutMs);
 
+/* A piece of physical memory of one DMA command: 32-byte aligned, a
+   multiple of 32 bytes */
+typedef struct _DC_G1_PIECE
+{
+    uint32_t Physical;
+    uint32_t Bytes;
+} DC_G1_PIECE;
+
+/* The same with the sectors in separate pieces of memory, in order: one
+   ATA command, the G1 DMA engine started again for each piece (as
+   DreamShell's partial DMA reads do). The pieces add up to Count sectors. */
+int DcG1DiskDmaPieces(const DC_G1_DISK *Disk, uint64_t Sector, unsigned Count,
+                      const DC_G1_PIECE *Pieces, unsigned PieceCount, int Write,
+                      unsigned TimeoutMs);
+
 /* Have the disk store its write cache; 0 on success */
 int DcG1DiskFlush(const DC_G1_DISK *Disk);
 

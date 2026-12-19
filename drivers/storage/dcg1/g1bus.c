@@ -527,8 +527,20 @@ int DcG1DiskReadPio(const DC_G1_DISK *Disk, uint64_t Sector, unsigned Count, voi
 int DcG1DiskDma(const DC_G1_DISK *Disk, uint64_t Sector, unsigned Count,
                 uint32_t Physical, int Write, unsigned TimeoutMs)
 {
+    DC_G1_PIECE Piece;
+
+    Piece.Physical = Physical;
+    Piece.Bytes = Count * 512;
+    return DcG1DiskDmaPieces(Disk, Sector, Count, &Piece, 1, Write, TimeoutMs);
+}
+
+int DcG1DiskDmaPieces(const DC_G1_DISK *Disk, uint64_t Sector, unsigned Count,
+                      const DC_G1_PIECE *Pieces, unsigned PieceCount, int Write,
+                      unsigned TimeoutMs)
+{
     int Lba48 = DcG1UseLba48(Disk, Sector, Count);
-    uint32_t Waited = 0, Limit = TimeoutMs * 1000u;
+    uint32_t Waited = 0, Limit = TimeoutMs * 1000u, Total = 0, Moved = 0;
+    unsigned Piece;
     int Status;
     uint8_t Command;
 
@@ -537,8 +549,19 @@ int DcG1DiskDma(const DC_G1_DISK *Disk, uint64_t Sector, unsigned Count,
         return DcG1Fail("no DMA set up");
     if (!Count || Count > 256 || Sector + Count > Disk->Sectors)
         return DcG1Fail("sectors out of range");
-    if ((Physical & 31) || (Physical & 0xE0000000))
-        return DcG1Fail("DMA buffer not 32-byte aligned physical memory");
+    if (!PieceCount)
+        return DcG1Fail("no memory for the DMA");
+    for (Piece = 0; Piece < PieceCount; Piece++)
+    {
+        if ((Pieces[Piece].Physical & 31) || (Pieces[Piece].Physical & 0xE0000000) ||
+            !Pieces[Piece].Bytes || (Pieces[Piece].Bytes & 31))
+        {
+            return DcG1Fail("DMA buffer not 32-byte aligned physical memory");
+        }
+        Total += Pieces[Piece].Bytes;
+    }
+    if (Total != Count * 512)
+        return DcG1Fail("DMA pieces do not add up to the sectors");
     if (!Lba48 && Sector + Count > 0x0FFFFFFF)
         return DcG1Fail("sectors beyond 128 GB on a 28-bit disk");
 
@@ -548,8 +571,8 @@ int DcG1DiskDma(const DC_G1_DISK *Disk, uint64_t Sector, unsigned Count,
     DcG1SetSectors(Sector, Count, Lba48);
 
     OUT32(G1_DMA_PROTECTION, G1_DMA_UNLOCK_ALL);
-    OUT32(G1_DMA_ADDRESS, Physical);
-    OUT32(G1_DMA_LENGTH, Count * 512);
+    OUT32(G1_DMA_ADDRESS, Pieces[0].Physical);
+    OUT32(G1_DMA_LENGTH, Pieces[0].Bytes);
     OUT32(G1_DMA_DIRECTION, Write ? G1_DMA_TO_DEVICE : G1_DMA_TO_MEMORY);
     OUT32(G1_DMA_ENABLE, 1);
 
@@ -573,23 +596,37 @@ int DcG1DiskDma(const DC_G1_DISK *Disk, uint64_t Sector, unsigned Count,
     else
         Command = Lba48 ? ATA_READ_DMA_EXT : ATA_READ_DMA;
     OUT8(G1_COMMAND, Command);
-    OUT32(G1_DMA_START, 1);
 
-    for (Waited = 0; IN32(G1_DMA_START) != 0; Waited++)
+    /* The device keeps asking for the rest of the command's data while the
+       engine is set up for the next piece */
+    Waited = 0;
+    for (Piece = 0; Piece < PieceCount; Piece++)
     {
-        if (Waited >= Limit)
+        if (Piece)
         {
-            DcG1DmaMoved = IN32(G1_DMA_MOVED);
-            OUT32(G1_DMA_ENABLE, 0);
-            OUT32(ASIC_ACK_A, ASIC_A_GD_DMA_DONE);
-            DcG1Fail("DMA did not end");
-            DcG1Release();
-            return -1;
+            OUT32(G1_DMA_ADDRESS, Pieces[Piece].Physical);
+            OUT32(G1_DMA_LENGTH, Pieces[Piece].Bytes);
         }
-        DcG1Delay(1);
+        OUT32(G1_DMA_START, 1);
+
+        for (; IN32(G1_DMA_START) != 0; Waited++)
+        {
+            if (Waited >= Limit)
+            {
+                DcG1DmaMoved = Moved + IN32(G1_DMA_MOVED);
+                OUT32(G1_DMA_ENABLE, 0);
+                OUT32(ASIC_ACK_A, ASIC_A_GD_DMA_DONE);
+                DcG1Fail("DMA did not end");
+                DcG1Release();
+                return -1;
+            }
+            DcG1Delay(1);
+        }
+        Moved += IN32(G1_DMA_MOVED);
+        OUT32(ASIC_ACK_A, ASIC_A_GD_DMA_DONE);
     }
 
-    DcG1DmaMoved = IN32(G1_DMA_MOVED);
+    DcG1DmaMoved = Moved;
     OUT32(G1_DMA_ENABLE, 0);
     OUT32(ASIC_ACK_A, ASIC_A_GD_DMA_DONE);
 

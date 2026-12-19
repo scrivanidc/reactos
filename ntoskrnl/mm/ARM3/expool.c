@@ -846,6 +846,65 @@ ExpRemovePoolTracker(IN ULONG Key,
     DPRINT1("Out of pool tag space, ignoring...\n");
 }
 
+
+#if defined(_M_SH)
+/* SH-4 memory census: the tags that hold the most nonpaged, then paged
+   pool, from the pool tracker */
+#define ExpSh4Printable(Tag)    ((Tag) >= 0x20 && (Tag) <= 0x7E)
+VOID
+NTAPI
+ExpSh4PoolCensus(IN ULONG Top)
+{
+    ULONG Best[16], Count, Type, i, j;
+    SIZE_T Bytes, Other;
+    PPOOL_TRACKER_TABLE Entry;
+
+    Top = min(Top, RTL_NUMBER_OF(Best));
+    for (Type = 0; Type < 2; Type++)
+    {
+        Count = 0;
+        for (i = 0; i < PoolTrackTableSize; i++)
+        {
+            Entry = &PoolTrackTable[i];
+            Bytes = Type ? Entry->PagedBytes : Entry->NonPagedBytes;
+            if (!Entry->Key || !Bytes)
+                continue;
+
+            /* Insertion into the sorted list of the largest */
+            for (j = Count; j > 0; j--)
+            {
+                Other = Type ? PoolTrackTable[Best[j - 1]].PagedBytes
+                             : PoolTrackTable[Best[j - 1]].NonPagedBytes;
+                if (Other >= Bytes)
+                    break;
+                if (j < Top)
+                    Best[j] = Best[j - 1];
+            }
+            if (j < Top)
+            {
+                Best[j] = i;
+                if (Count < Top)
+                    Count++;
+            }
+        }
+
+        for (j = 0; j < Count; j++)
+        {
+            Entry = &PoolTrackTable[Best[j]];
+            DPRINT1("Memory:   %s pool tag '%c%c%c%c': %lu KB in %ld allocations\n",
+                    Type ? "paged" : "nonpaged",
+                    ExpSh4Printable((CHAR)(Entry->Key & 0xFF)) ? (CHAR)(Entry->Key & 0xFF) : '?',
+                    ExpSh4Printable((CHAR)(Entry->Key >> 8 & 0xFF)) ? (CHAR)(Entry->Key >> 8 & 0xFF) : '?',
+                    ExpSh4Printable((CHAR)(Entry->Key >> 16 & 0xFF)) ? (CHAR)(Entry->Key >> 16 & 0xFF) : '?',
+                    ExpSh4Printable((CHAR)(Entry->Key >> 24 & 0xFF)) ? (CHAR)(Entry->Key >> 24 & 0xFF) : '?',
+                    (ULONG)((Type ? Entry->PagedBytes : Entry->NonPagedBytes) / 1024),
+                    Type ? (LONG)(Entry->PagedAllocs - Entry->PagedFrees)
+                         : (LONG)(Entry->NonPagedAllocs - Entry->NonPagedFrees));
+        }
+    }
+}
+#endif
+
 VOID
 NTAPI
 ExpInsertPoolTracker(IN ULONG Key,

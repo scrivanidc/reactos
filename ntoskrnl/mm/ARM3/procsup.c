@@ -265,6 +265,17 @@ MmDeleteTeb(IN PEPROCESS Process,
 static SLIST_HEADER MiSh4DeadGuiStackSListHead;
 static BOOLEAN MiSh4GuiStackReserved;
 
+/* For the memory census: the stacks kept for reuse */
+VOID
+NTAPI
+MiSh4StackCaches(
+    OUT PULONG Small,
+    OUT PULONG Large)
+{
+    *Small = ExQueryDepthSList(&MmDeadStackSListHead);
+    *Large = ExQueryDepthSList(&MiSh4DeadGuiStackSListHead);
+}
+
 FORCEINLINE
 PFN_COUNT
 MiSh4KernelStackPages(

@@ -529,12 +529,77 @@ static const PCSTR MiSh4CensusNames[MiSh4CensusMax] =
 /* "Other mapped" pages by 1 MB region of the address they map */
 #define MI_SH4_CENSUS_REGIONS   8
 
+/* Page table pages by the page directory they belong to (their PteFrame),
+   matched to the processes */
+#define MI_SH4_CENSUS_DIRECTORIES   32
+
+VOID NTAPI MiSh4StackCaches(OUT PULONG Small, OUT PULONG Large);
+VOID NTAPI ExpSh4PoolCensus(IN ULONG Top);
+
+/* Each process: its threads (those with a large, GUI stack) and its page
+   tables; then all the kernel stacks, which live in P1 */
+static
+VOID
+MiSh4CensusProcesses(
+    _In_reads_(MI_SH4_CENSUS_DIRECTORIES) const ULONG *DirectoryFrame,
+    _In_reads_(MI_SH4_CENSUS_DIRECTORIES) const ULONG *DirectoryCount)
+{
+    PEPROCESS Process;
+    PETHREAD Thread;
+    ULONG Small, Large, AllSmall = 0, AllLarge = 0, Directory, Tables, Matched = 0, All = 0;
+    ULONG DeadSmall, DeadLarge, SmallKb, LargeKb, j;
+
+    for (Process = PsGetNextProcess(NULL); Process; Process = PsGetNextProcess(Process))
+    {
+        Small = Large = 0;
+        for (Thread = PsGetNextProcessThread(Process, NULL);
+             Thread;
+             Thread = PsGetNextProcessThread(Process, Thread))
+        {
+            if (Thread->Tcb.LargeStack)
+                Large++;
+            else
+                Small++;
+        }
+
+        Directory = (ULONG)((Process->Pcb.DirectoryTableBase[0] & 0x1FFFFFFF) >> PAGE_SHIFT);
+        Tables = 0;
+        for (j = 0; j < MI_SH4_CENSUS_DIRECTORIES; j++)
+        {
+            if (DirectoryCount[j] && DirectoryFrame[j] == Directory)
+                Tables = DirectoryCount[j];
+        }
+        Matched += Tables;
+
+        DPRINT1("Memory:   process %4lu %-15.15s %2lu threads (%lu GUI), page tables %lu KB\n",
+                HandleToUlong(Process->UniqueProcessId), (PCHAR)Process->ImageFileName,
+                Small + Large, Large, Tables * 4);
+        AllSmall += Small;
+        AllLarge += Large;
+    }
+
+    for (j = 0; j < MI_SH4_CENSUS_DIRECTORIES; j++)
+        All += DirectoryCount[j];
+    if (All != Matched)
+        DPRINT1("Memory:   page tables of no process found: %lu KB\n", (All - Matched) * 4);
+
+    MiSh4StackCaches(&DeadSmall, &DeadLarge);
+    SmallKb = KERNEL_STACK_SIZE / 1024;
+    LargeKb = (ULONG)(MmLargeStackSize / 1024);
+    DPRINT1("Memory:   kernel stacks: %lu small of %lu KB and %lu large of %lu KB in use, "
+            "%lu small and %lu large kept for reuse: %lu KB\n",
+            AllSmall, SmallKb, AllLarge, LargeKb, DeadSmall, DeadLarge,
+            (AllSmall + DeadSmall) * SmallKb + (AllLarge + DeadLarge) * LargeKb);
+}
+
 VOID
 NTAPI
 MiSh4MemoryCensus(VOID)
 {
     ULONG Counts[MiSh4CensusMax] = { 0 };
     ULONG RegionBase[MI_SH4_CENSUS_REGIONS] = { 0 }, RegionCount[MI_SH4_CENSUS_REGIONS] = { 0 };
+    ULONG DirectoryFrame[MI_SH4_CENSUS_DIRECTORIES] = { 0 };
+    ULONG DirectoryCount[MI_SH4_CENSUS_DIRECTORIES] = { 0 };
     ULONG Region, j;
     ULONG Free = 0, Zeroed = 0, Standby = 0, Modified = 0, OtherList = 0;
     PFN_NUMBER Page;
@@ -600,6 +665,19 @@ MiSh4MemoryCensus(VOID)
             Kind = MiSh4OtherMapped;
         Counts[Kind]++;
 
+        if (Kind == MiSh4PageTables)
+        {
+            for (j = 0; j < MI_SH4_CENSUS_DIRECTORIES; j++)
+            {
+                if (!DirectoryCount[j] || (DirectoryFrame[j] == Pfn->u4.PteFrame))
+                {
+                    DirectoryFrame[j] = (ULONG)Pfn->u4.PteFrame;
+                    DirectoryCount[j]++;
+                    break;
+                }
+            }
+        }
+
         if (Kind == MiSh4OtherMapped)
         {
             Region = (ULONG)(Address >> 20);
@@ -630,6 +708,10 @@ MiSh4MemoryCensus(VOID)
         if (RegionCount[j])
             DPRINT1("Memory:   other mapped at %08lx: %lu KB\n", RegionBase[j] << 20, RegionCount[j] * 4);
     }
+
+    /* At passive level (the caller is NtQuerySystemInformation) */
+    MiSh4CensusProcesses(DirectoryFrame, DirectoryCount);
+    ExpSh4PoolCensus(10);
 }
 
 /* EOF */
