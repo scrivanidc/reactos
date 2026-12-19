@@ -43,6 +43,7 @@
 #include <ndk/psfuncs.h>
 #include <ndk/iofuncs.h>
 #include <ndk/cmfuncs.h>
+#include <ndk/obfuncs.h>
 #include <ndk/setypes.h>
 
 /* From ntdll.dll */
@@ -1911,6 +1912,65 @@ DcLoadNamedPipes(VOID)
         DcPrint("dcwin32: npfs.sys loaded now, status 0x%08lx\r\n", (ULONG)Status);
 }
 
+/*
+ * The CD file system (cdfs.sys), for the disc in the GD-ROM drive. With no
+ * file system recognizer on the card, nothing would load it on demand:
+ * load it when the drive is there (its service stays demand-start).
+ */
+#define DC_CDFS_SERVICE_KEY     L"SYSTEM\\CurrentControlSet\\Services\\Cdfs"
+
+static BOOL DcLinkExists(_In_ PCWSTR Name);
+
+static
+VOID
+DcLoadCdfs(VOID)
+{
+    UNICODE_STRING Service =
+        RTL_CONSTANT_STRING(L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\Cdfs");
+    static const WCHAR Group[] = L"File System";
+    static const WCHAR ImagePath[] = L"system32\\drivers\\cdfs.sys";
+    DWORD Disposition, Type = SERVICE_FILE_SYSTEM_DRIVER, Start = SERVICE_DEMAND_START;
+    DWORD ErrorControl = SERVICE_ERROR_NORMAL;
+    WCHAR Path[MAX_PATH];
+    BOOLEAN WasEnabled;
+    NTSTATUS Status;
+    HKEY Key;
+
+    if (!DcLinkExists(L"\\Device\\DcGdRom"))
+        return;
+    if (!GetSystemDirectoryW(Path, MAX_PATH - 32))
+        return;
+    lstrcatW(Path, L"\\drivers\\cdfs.sys");
+    if (GetFileAttributesW(Path) == INVALID_FILE_ATTRIBUTES)
+    {
+        DcPrint("dcwin32: GD-ROM drive, but no cdfs.sys on the card\r\n");
+        return;
+    }
+
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, DC_CDFS_SERVICE_KEY, 0, NULL, 0, KEY_SET_VALUE,
+                        NULL, &Key, &Disposition) != ERROR_SUCCESS)
+    {
+        DcPrint("dcwin32: cannot open the Cdfs service key\r\n");
+        return;
+    }
+    if (Disposition == REG_CREATED_NEW_KEY)
+    {
+        RegSetValueExW(Key, L"Type", 0, REG_DWORD, (const BYTE *)&Type, sizeof(Type));
+        RegSetValueExW(Key, L"Start", 0, REG_DWORD, (const BYTE *)&Start, sizeof(Start));
+        RegSetValueExW(Key, L"ErrorControl", 0, REG_DWORD, (const BYTE *)&ErrorControl,
+                       sizeof(ErrorControl));
+        RegSetValueExW(Key, L"Group", 0, REG_SZ, (const BYTE *)Group, sizeof(Group));
+        RegSetValueExW(Key, L"ImagePath", 0, REG_EXPAND_SZ, (const BYTE *)ImagePath,
+                       sizeof(ImagePath));
+        DcPrint("dcwin32: Cdfs service added\r\n");
+    }
+    RegCloseKey(Key);
+
+    RtlAdjustPrivilege(SE_LOAD_DRIVER_PRIVILEGE, TRUE, FALSE, &WasEnabled);
+    Status = NtLoadDriver(&Service);
+    DcPrint("dcwin32: cdfs.sys loaded, status 0x%08lx\r\n", (ULONG)Status);
+}
+
 #define DC_SHELL_PATH           L"C:\\ReactOS\\System32\\explorer.exe"
 #define DC_SHELL_QUICK_EXIT     60000   /* ms: an exit this early counts */
 #define DC_SHELL_QUICK_EXITS    3       /* in a row: not started again */
@@ -1988,6 +2048,7 @@ DcRunShell(VOID)
     DcSetProfileEnvironment();
     DcSetUserSettings();
     DcLoadNamedPipes();
+    DcLoadCdfs();
     if (DcPrepareServices())
         DcPrint("dcwin32: services prepared, flushed, error %ld\r\n", RegFlushKey(HKEY_LOCAL_MACHINE));
     DcStartServices();
@@ -2641,23 +2702,73 @@ typedef struct _DC_DEVICE_NODE
     PCWSTR Class;
     PCWSTR ClassGuid;
     PCWSTR Description;
+    PCWSTR Link;            /* The device is there when this link is; NULL: always */
 } DC_DEVICE_NODE;
 
 static const DC_DEVICE_NODE DcDeviceNodes[] =
 {
     { L"HTREE\\ROOT\\0", NULL, NULL, L"Computer",
-      L"{4D36E966-E325-11CE-BFC1-08002BE10318}", L"Sega Dreamcast (Hitachi SH-4)" },
+      L"{4D36E966-E325-11CE-BFC1-08002BE10318}", L"Sega Dreamcast (Hitachi SH-4)", NULL },
     { L"Root\\DC_VIDEO\\0000", L"DREAMCAST\\PowerVR2", L"dcvideo", L"Display",
-      L"{4D36E968-E325-11CE-BFC1-08002BE10318}", L"Dreamcast PowerVR2 frame buffer" },
+      L"{4D36E968-E325-11CE-BFC1-08002BE10318}", L"Dreamcast PowerVR2 frame buffer", NULL },
     { L"Root\\DC_KEYBOARD\\0000", L"DREAMCAST\\MapleKeyboard", L"dcmaple", L"Keyboard",
-      L"{4D36E96B-E325-11CE-BFC1-08002BE10318}", L"Dreamcast keyboard (Maple bus)" },
+      L"{4D36E96B-E325-11CE-BFC1-08002BE10318}", L"Dreamcast keyboard (Maple bus)", NULL },
     { L"Root\\DC_MOUSE\\0000", L"DREAMCAST\\MapleMouse", L"dcmaple", L"Mouse",
-      L"{4D36E96F-E325-11CE-BFC1-08002BE10318}", L"Dreamcast mouse (Maple bus)" },
+      L"{4D36E96F-E325-11CE-BFC1-08002BE10318}", L"Dreamcast mouse (Maple bus)", NULL },
     { L"Root\\DC_CONTROLLER\\0000", L"DREAMCAST\\MapleController", L"dcmaple", L"HIDClass",
-      L"{745A17A0-74D3-11D0-B6FE-00A0C90F57DA}", L"Dreamcast controller (Maple bus)" },
+      L"{745A17A0-74D3-11D0-B6FE-00A0C90F57DA}", L"Dreamcast controller (Maple bus)", NULL },
     { L"Root\\DC_SDCARD\\0000", L"DREAMCAST\\SdCard", L"DcSd", L"DiskDrive",
-      L"{4D36E967-E325-11CE-BFC1-08002BE10318}", L"SD card on the serial port (SPI mode)" },
+      L"{4D36E967-E325-11CE-BFC1-08002BE10318}", L"SD card on the serial port (SPI mode)", NULL },
+    /* The G1 bus driver links these names when it finds the devices */
+    { L"Root\\DC_G1DISK\\0000", L"DREAMCAST\\G1AtaDisk", L"DcG1", L"DiskDrive",
+      L"{4D36E967-E325-11CE-BFC1-08002BE10318}", L"Disk on the G1 ATA bus",
+      L"\\Device\\DcG1Disk" },
+    { L"Root\\DC_GDROM\\0000", L"DREAMCAST\\GdRom", L"DcG1", L"CDROM",
+      L"{4D36E965-E325-11CE-BFC1-08002BE10318}", L"GD-ROM drive (G1 ATA bus)",
+      L"\\Device\\DcGdRom" },
 };
+
+/* Deletes a key with all its subkeys (RegDeleteTreeW is 0x600+, this build
+   is 0x502). TRUE if the key was there and is gone. */
+static BOOL
+DcRegDeleteTree(HKEY Root, PCWSTR KeyName)
+{
+    WCHAR Child[MAX_PATH];
+    HKEY Key;
+
+    if (RegOpenKeyExW(Root, KeyName, 0, KEY_ENUMERATE_SUB_KEYS | DELETE, &Key) != ERROR_SUCCESS)
+        return FALSE;
+    for (;;)
+    {
+        DWORD Length = ARRAYSIZE(Child);
+
+        /* Always index 0: each pass deletes the first subkey */
+        if (RegEnumKeyExW(Key, 0, Child, &Length, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+            break;
+        if (!DcRegDeleteTree(Key, Child))
+            break;
+    }
+    RegCloseKey(Key);
+    return RegDeleteKeyW(Root, KeyName) == ERROR_SUCCESS;
+}
+
+/* Whether a kernel object directory entry (a symbolic link) exists */
+static
+BOOL
+DcLinkExists(
+    _In_ PCWSTR Name)
+{
+    UNICODE_STRING String;
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE Handle;
+
+    RtlInitUnicodeString(&String, Name);
+    InitializeObjectAttributes(&Attributes, &String, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (!NT_SUCCESS(NtOpenSymbolicLinkObject(&Handle, SYMBOLIC_LINK_QUERY, &Attributes)))
+        return FALSE;
+    NtClose(Handle);
+    return TRUE;
+}
 
 /* A REG_MULTI_SZ of one string, written when it is missing */
 static
@@ -2785,12 +2896,54 @@ DcPrepareDevices(VOID)
     Changed |= DcRegSetDword(HKEY_LOCAL_MACHINE, DC_SERVICES_KEY L"\\DcSd", L"ErrorControl",
                              SERVICE_ERROR_IGNORE);
 
+    /* The same for the built-in G1 bus driver (\Driver\DcG1). Writing to
+       the G1 ATA disk stays off until WriteEnabled is set to 1 */
+    Changed |= DcRegSetDword(HKEY_LOCAL_MACHINE, DC_SERVICES_KEY L"\\DcG1", L"Type",
+                             SERVICE_KERNEL_DRIVER);
+    Changed |= DcRegSetDword(HKEY_LOCAL_MACHINE, DC_SERVICES_KEY L"\\DcG1", L"Start",
+                             SERVICE_BOOT_START);
+    Changed |= DcRegSetDword(HKEY_LOCAL_MACHINE, DC_SERVICES_KEY L"\\DcG1", L"ErrorControl",
+                             SERVICE_ERROR_IGNORE);
+    {
+        DWORD WriteEnabled = 0;
+        HKEY Service;
+
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, DC_SERVICES_KEY L"\\DcG1", 0,
+                          KEY_QUERY_VALUE | KEY_SET_VALUE, &Service) == ERROR_SUCCESS)
+        {
+            if (RegQueryValueExW(Service, L"WriteEnabled", NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+            {
+                RegSetValueExW(Service, L"WriteEnabled", 0, REG_DWORD, (const BYTE *)&WriteEnabled,
+                               sizeof(WriteEnabled));
+                DcPrint("dcwin32: G1 ATA disk writes off (Services\\DcG1 WriteEnabled = 0)\r\n");
+                Changed = TRUE;
+            }
+            RegCloseKey(Service);
+        }
+    }
+
     for (Index = 0; Index < ARRAYSIZE(DcDeviceNodes); Index++)
     {
         const DC_DEVICE_NODE *Node = &DcDeviceNodes[Index];
 
         lstrcpyW(Key, DC_ENUM_KEY L"\\");
         lstrcatW(Key, Node->Instance);
+
+        /* A device that is not there (any more): no node */
+        if (Node->Link && !DcLinkExists(Node->Link))
+        {
+            PWSTR Last = Key + lstrlenW(Key);
+
+            while (Last > Key && *Last != L'\\')
+                Last--;
+            *Last = UNICODE_NULL;
+            if (DcRegDeleteTree(HKEY_LOCAL_MACHINE, Key))
+            {
+                DcPrint("dcwin32: %ls removed (no device)\r\n", Key);
+                Changed = TRUE;
+            }
+            continue;
+        }
         if (Node->HardwareId)
             Changed |= DcRegSetMultiString(HKEY_LOCAL_MACHINE, Key, L"HardwareID", Node->HardwareId);
         if (Node->Service)
@@ -3127,6 +3280,7 @@ DcRunLogon(VOID)
     DcSetSystemEnvironment();
     DcPrepareLogon();
     DcLoadNamedPipes();
+    DcLoadCdfs();
     DcMarkPhase("registry prepared");
 
     /* Made here, unsignaled, as for the session of dcwin32 alone: winlogon

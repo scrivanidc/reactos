@@ -14,6 +14,7 @@
 
 #include "dcldr.h"
 #include "sdspi.h"
+#include "g1bus.h"
 #include <buildno.h>
 
 #define COLOR_TEXT      DC_RGB(0xC0, 0xC0, 0xC0)
@@ -33,6 +34,81 @@
 static int DcSdFound;
 static int DcSdOnScif;
 static uint32_t DcSdMegabytes;
+
+static void DcLabel(const char *Label);
+
+/* What the G1 bus probe found */
+static int DcG1DiskFound;
+static uint32_t DcG1DiskGigabytes;
+static uint8_t DcG1CheckBefore, DcG1CheckAfter, DcG1BusStatus;
+
+/* g1bus.c's delay: about a microsecond per 50 loops at 200 MHz (at least
+   that much; only timeouts depend on it) */
+void DcG1Delay(unsigned Microseconds)
+{
+    volatile unsigned Count = Microseconds * 50;
+
+    while (Count--)
+        ;
+}
+
+/*
+ * The disk on the G1 ATA mod, by programmed I/O: its identity, whether it
+ * can do multiword DMA mode 2 (the kernel driver uses it only then) and
+ * its partition table. The kernel does not depend on it yet: the system
+ * still comes from the SD card.
+ */
+static void DcReportG1Disk(void)
+{
+    static DC_G1_DISK Disk;
+    static uint8_t Mbr[512] __attribute__((aligned(4)));
+    unsigned i;
+
+    uint8_t Device;
+
+    DcG1DiskFound = 0;
+    DcG1Init();
+    DcG1BusState(&DcG1CheckBefore, &DcG1CheckAfter, &DcG1BusStatus, &Device);
+
+    DcLabel("G1 bus");
+    DcPrintf("boot ROM check %u -> %u (3: passed), status %02x, device %02x\n",
+             DcG1CheckBefore, DcG1CheckAfter, DcG1BusStatus, Device);
+
+    DcLabel("G1 ATA disk");
+    if (DcG1DiskProbe(&Disk) != 0)
+    {
+        DcPrintf("%s\n", DcG1Status());
+        return;
+    }
+    DcG1DiskFound = 1;
+    DcG1DiskGigabytes = (uint32_t)(Disk.Sectors / (2 * 1024 * 1024));
+    DcPrintf("%s, %u MB, %s LBA, %s\n", Disk.Model, (unsigned)(Disk.Sectors / 2048),
+             Disk.Lba48 ? "48-bit" : "28-bit",
+             Disk.DmaCapable ? "multiword DMA 2" : "no multiword DMA 2 (not used)");
+
+    DcLabel("G1 ATA sector 0");
+    if (DcG1DiskReadPio(&Disk, 0, 1, Mbr) != 0)
+    {
+        DcPrintf("%s (status %02x, error %02x)\n", DcG1Status(), DcG1LastStatus(), DcG1LastError());
+        return;
+    }
+    DcPrintf("signature %02x%02x%02x%02x, boot mark %02x%02x\n",
+             Mbr[443], Mbr[442], Mbr[441], Mbr[440], Mbr[510], Mbr[511]);
+    if (Mbr[510] != 0x55 || Mbr[511] != 0xAA)
+        return;
+
+    for (i = 0; i < 4; i++)
+    {
+        const uint8_t *Entry = &Mbr[446 + i * 16];
+        uint32_t Start = Entry[8] | (Entry[9] << 8) | (Entry[10] << 16) | ((uint32_t)Entry[11] << 24);
+        uint32_t Count = Entry[12] | (Entry[13] << 8) | (Entry[14] << 16) | ((uint32_t)Entry[15] << 24);
+
+        if (!Entry[4])
+            continue;
+        DcLabel("G1 ATA partition");
+        DcPrintf("%u: type %02x, start %u, %u MB\n", i + 1, Entry[4], Start, Count / 2048);
+    }
+}
 
 static uint32_t DcReadSr(void)
 {
@@ -367,13 +443,33 @@ static void DcCleanScreenSdLine(uint32_t MemorySize)
     End = DcAppend(End, " MB of RAM, ");
     if (!DcSdFound)
     {
-        DcAppend(End, "no SD card");
+        End = DcAppend(End, "no SD card");
     }
     else
     {
         End = DcAppend(End, DcSdOnScif ? "SD card on the SCIF, " : "SD card on the SCI, ");
         End = DcAppendNumber(End, DcSdMegabytes);
-        DcAppend(End, " MB");
+        End = DcAppend(End, " MB");
+    }
+    if (DcG1DiskFound)
+    {
+        End = DcAppend(End, ", G1 ATA disk, ");
+        End = DcAppendNumber(End, DcG1DiskGigabytes);
+        DcAppend(End, " GB");
+    }
+    else
+    {
+        /* Why not, in short: the bus check states and the status */
+        static const char Hex[] = "0123456789abcdef";
+        char Status[3] = { Hex[DcG1BusStatus >> 4], Hex[DcG1BusStatus & 15], 0 };
+
+        End = DcAppend(End, ", no G1 disk (bus ");
+        End = DcAppendNumber(End, DcG1CheckBefore);
+        End = DcAppend(End, ">");
+        End = DcAppendNumber(End, DcG1CheckAfter);
+        End = DcAppend(End, ", st ");
+        End = DcAppend(End, Status);
+        DcAppend(End, ")");
     }
     DcCenter(24, COLOR_LABEL, Line);
 }
@@ -436,6 +532,7 @@ static void DcDiagnosticScreen(const DC_VIDEO_MODE *Mode, uint32_t Sr, uint32_t 
     DcPrintf("%08x\n", DcRead32(SH4_REG_MMUCR));
 
     DcReportSdCard(1);
+    DcReportG1Disk();
     DcHoldScreen(DC_REPORT_HOLD_SEC);
 
     DcConPuts("\n");
@@ -467,6 +564,7 @@ void DcLdrMain(void)
         DcSlowTimerStart();
         DcConSetQuiet(1);
         DcReportSdCard(0);
+        DcReportG1Disk();
         DcConSetQuiet(0);
         DcCleanScreenSdLine(MemorySize);
         Verbose = DcCleanScreenHold();

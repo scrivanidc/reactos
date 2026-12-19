@@ -75,3 +75,27 @@ sh4_pe_module(npfs
     ARCHIVES pseh
     IMPORTS ntoskrnl hal
     RESOURCES ${NPFS_DIR}/npfs.rc)
+
+# cdfs.sys: the CD file system (drivers/filesystems/cdfs, unchanged), for the
+# disc in the GD-ROM drive; dcwin32 loads it when the drive is there. The
+# kernel exports no memcmp on SH-4: the CRT's own goes in.
+set(CDFS_DIR ${REACTOS_SOURCE_DIR}/drivers/filesystems/cdfs)
+sh4_sources_from(CDFS_SOURCE ${CDFS_DIR}/CMakeLists.txt)
+add_library(sh4_cdfs_objs OBJECT ${CDFS_SOURCE}
+    ${REACTOS_SOURCE_DIR}/sdk/lib/crt/mem/memcmp.c)
+# cdfs has non-static __inline functions (gnu89 semantics, as ReactOS builds it)
+target_compile_options(sh4_cdfs_objs PRIVATE ${SH4_KERNEL_OPTIONS} -fgnu89-inline)
+target_include_directories(sh4_cdfs_objs PRIVATE ${CDFS_DIR}
+    ${REACTOS_SOURCE_DIR}/sdk/lib/pseh/include)
+add_dependencies(sh4_cdfs_objs xdk psdk)
+
+sh4_pe_module(cdfs
+    KERNEL
+    FILE cdfs.sys
+    BASE 0x00010000
+    ENTRY _DriverEntry
+    SUBSYSTEM native
+    OBJECTS sh4_cdfs_objs
+    ARCHIVES pseh
+    IMPORTS ntoskrnl hal
+    RESOURCES ${CDFS_DIR}/cdfs.rc)

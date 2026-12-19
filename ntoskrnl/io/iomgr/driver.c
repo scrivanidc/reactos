@@ -1066,6 +1066,7 @@ IopInitializeBootDrivers(VOID)
            drivers are linked into the kernel image. No SD card is not fatal,
            the boot device check reports it. */
         extern DRIVER_INITIALIZE DcSdDriverEntry;
+        extern DRIVER_INITIALIZE DcG1DriverEntry;
         extern DRIVER_INITIALIZE FatDriverEntry;
 
         RtlInitUnicodeString(&DriverName, L"\\FileSystem\\FastFat");
@@ -1077,6 +1078,13 @@ IopInitializeBootDrivers(VOID)
         Status = IoCreateDriver(&DriverName, DcSdDriverEntry);
         if (!NT_SUCCESS(Status))
             DPRINT1("SD card driver: 0x%lx\n", Status);
+
+        /* The G1 bus: the disk on the G1 ATA mod (after the SD card) and
+           the GD-ROM drive */
+        RtlInitUnicodeString(&DriverName, L"\\Driver\\DcG1");
+        Status = IoCreateDriver(&DriverName, DcG1DriverEntry);
+        if (!NT_SUCCESS(Status))
+            DPRINT1("G1 bus driver: 0x%lx\n", Status);
     }
 #endif
 

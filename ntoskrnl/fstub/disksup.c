@@ -339,6 +339,12 @@ IopComputeHarddiskDerangements(
     /* Now, we'll query all the disks */
     for (i = 0; i < DiskCount; ++i)
     {
+        /* Not known until the query below works (a disk without an ARC
+           name, such as one the boot firmware did not report, kept the
+           pool's leftovers here, which the loop after it takes for a disk
+           number) */
+        Devices[i] = (ULONG)-1;
+
         /* Using their ARC name */
         _swprintf(Buffer, L"\\ArcName\\multi(0)disk(0)rdisk(%d)", i);
         RtlInitUnicodeString(&ArcName, Buffer);
@@ -629,6 +635,16 @@ HalpNextDriveLetter(
     /* SH-4 (Dreamcast): no mount manager yet, so the boot disk (a fixed
        disk) is linked manually below, like a removable device */
     UNREFERENCED_PARAMETER(IsRemovable);
+
+    /* The boot partition has C: already (xHalIoAssignDriveLetters) */
+    if (NT_SUCCESS(RtlAnsiStringToUnicodeString(&NtDeviceNameU, NtDeviceName, TRUE)))
+    {
+        BOOLEAN IsBoot = RtlEqualUnicodeString(&NtDeviceNameU, DeviceName, TRUE);
+
+        RtlFreeUnicodeString(&NtDeviceNameU);
+        if (IsBoot && *NtSystemPath == 'C')
+            return 'C';
+    }
 #endif
 
     /* The removable device might be a floppy or CD-ROM */
@@ -1042,6 +1058,25 @@ xHalIoAssignDriveLetters(IN PLOADER_PARAMETER_BLOCK LoaderBlock,
 
         RtlFreeUnicodeString(&DeviceName);
     }
+
+#if defined(_M_SH)
+    /* SH-4 (Dreamcast): the boot partition is C:, whichever disk holds it
+       (the SD card or the G1 ATA disk) and whatever other disks are there.
+       Without a mount manager the letters below go in disk order, and a
+       second fixed disk would take C: first. HalpNextDriveLetter skips the
+       boot partition afterwards. */
+    if (NT_SUCCESS(RtlAnsiStringToUnicodeString(&DeviceName, NtDeviceName, TRUE)))
+    {
+        UNICODE_STRING DosDevice = RTL_CONSTANT_STRING(L"\\DosDevices\\C:");
+
+        if (NT_SUCCESS(IoCreateSymbolicLink(&DosDevice, &DeviceName)))
+        {
+            DPRINT1("Drive C: is %wZ (the boot device)\n", &DeviceName);
+            *NtSystemPath = 'C';
+        }
+        RtlFreeUnicodeString(&DeviceName);
+    }
+#endif
 
     /* Compute the disks derangements */
     DiskCount -= Increment;

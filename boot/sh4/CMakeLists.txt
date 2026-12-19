@@ -78,10 +78,13 @@ target_compile_options(sh4_bootvid PRIVATE ${SH4_KERNEL_OPTIONS})
 add_dependencies(sh4_bootvid xdk psdk bugcodes)
 
 # Boot disk drivers, linked into the kernel image and started as built-in
-# drivers (IoCreateDriver): the SD card on the SCI port
+# drivers (IoCreateDriver): the SD card on the SCI port, the G1 bus (G1 ATA
+# disk and GD-ROM drive)
 add_library(sh4_drivers OBJECT
     ${REACTOS_SOURCE_DIR}/drivers/storage/dcsd/dcsd.c
-    ${REACTOS_SOURCE_DIR}/drivers/storage/dcsd/sdspi.c)
+    ${REACTOS_SOURCE_DIR}/drivers/storage/dcsd/sdspi.c
+    ${REACTOS_SOURCE_DIR}/drivers/storage/dcg1/dcg1.c
+    ${REACTOS_SOURCE_DIR}/drivers/storage/dcg1/g1bus.c)
 target_compile_options(sh4_drivers PRIVATE ${SH4_KERNEL_OPTIONS})
 add_dependencies(sh4_drivers xdk psdk bugcodes)
 
@@ -195,7 +198,7 @@ set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     secur32 msgina winlogon userinit ntmarta
     svchost dcomlaunch umpnpmgr newdev devmgr iernonce devmgmt servman eventvwr msconfig runonce
     powercfg hdwwiz)
-set(DC_SDCARD_DRIVERS null dcvideo dcmaple npfs)
+set(DC_SDCARD_DRIVERS null dcvideo dcmaple npfs cdfs)
 
 # Fonts (win32k loads what \SystemRoot\Fonts holds): the user interface
 # font, the window button symbols, the bitmap MS Sans Serif and the
@@ -291,6 +294,7 @@ add_executable(dcldr
     maple.c
     "${CMAKE_CURRENT_BINARY_DIR}/logo.S"
     ${REACTOS_SOURCE_DIR}/drivers/storage/dcsd/sdspi.c
+    ${REACTOS_SOURCE_DIR}/drivers/storage/dcg1/g1bus.c
     "${CMAKE_CURRENT_BINARY_DIR}/vgafont_data.c"
     "${CMAKE_CURRENT_BINARY_DIR}/payload.S")
 add_dependencies(dcldr xdk psdk bugcodes ntoskrnl_pe dc_boot_data)
@@ -300,11 +304,13 @@ set_target_properties(dcldr PROPERTIES SUFFIX ".elf")
 target_include_directories(dcldr PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}"
     "${REACTOS_BINARY_DIR}/sdk/include/reactos"
-    "${REACTOS_SOURCE_DIR}/drivers/storage/dcsd")
+    "${REACTOS_SOURCE_DIR}/drivers/storage/dcsd"
+    "${REACTOS_SOURCE_DIR}/drivers/storage/dcg1")
 
 # The stub needs no SEH and calls its own freestanding runtime
 set_source_files_properties(startup.S dcldr.c video.c fbcon.c rtl.c dcfat.c maple.c
     ${REACTOS_SOURCE_DIR}/drivers/storage/dcsd/sdspi.c
+    ${REACTOS_SOURCE_DIR}/drivers/storage/dcg1/g1bus.c
     PROPERTIES COMPILE_OPTIONS "-ffreestanding;-fno-tree-loop-distribute-patterns")
 
 target_compile_options(dcldr PRIVATE ${SH4_IMAGE_OPTIONS} -fno-ident)

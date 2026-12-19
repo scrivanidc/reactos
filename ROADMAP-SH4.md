@@ -208,6 +208,35 @@ PORTING-SH4.md, history in `git log`):
     registry flush of the diagnosis); the census stays. Memory 2 minutes
     after winlogon starts: 876 KB zeroed and 932 KB standby (stage 4
     adds services, lsass and winlogon: about 1.8 MB free, from 2 MB).
+* Stage 5, first part (console-confirmed: a 120 GB SATA SSD on the G1 ATA
+  mod through an IDE adapter, loaded by dcload-serial; My Computer shows
+  C: the SD card, D: the SSD's FAT32 partition with its files, E: the
+  GD-ROM drive):
+  - drivers/storage/dcg1: g1bus.c (freestanding, shared with the boot
+    stub) drives the G1 ATA bus: the disk (device 1) by multiword DMA 2
+    only, the GD-ROM drive (device 0) by Sega packet commands and
+    programmed I/O. Device scan and DMA sequence follow DreamShell's
+    isoldr (dev/ide/ide.c, GPL-2). dcg1.c, built into the kernel (it can
+    become the boot disk): \Device\HarddiskN with its primary partitions,
+    \Device\CdRom0 with the TOC, sessions and CD_READ; DMA straight into
+    the request's pages when they are aligned and contiguous, else through
+    a one-page buffer. The disk is read-only until Services\DcG1
+    WriteEnabled = 1. First numbers: 1 MB read by DMA in 77 ms (13 MB/s).
+  - A program started by dcload-serial can find the G1 bus closed (every
+    register reads 0xFF): the Holly opens it only after watching the boot
+    ROM cross the bus. DcG1Init redoes that check when it has not passed
+    (as KallistiOS cdrom_init() does); the stub reports the state.
+  - The boot stub probes the disk by programmed I/O and shows it on the
+    clean screen ("G1 ATA disk, 111 GB"), the start of a boot without SD.
+  - Drive letters: the boot partition gets C: before any other disk (a
+    second fixed disk took C: first); IopComputeHarddiskDerangements left
+    pool leftovers for a disk without an ARC name (the G1 disk), read as
+    disk 0: the SD card got C: and D:, the SSD none.
+  - cdfs.sys on the card, loaded by dcwin32 when \Device\DcGdRom exists
+    (built with -fgnu89-inline: cdfs has non-static __inline functions).
+  - Left: the disc's files in E: (to check), writes and the paging file on
+    the disk, format/chkdsk, the system on the disk (no SD card). With the
+    disk and the CD drive opening My Computer pages a lot.
 
 ### Open issues (found in the stage 3 tests)
 
