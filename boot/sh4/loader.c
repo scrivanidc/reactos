@@ -22,11 +22,12 @@
  *   ...         SYSTEM hive                        LoaderRegistryData
  *   ...         free                               LoaderFree
  *
- * The SYSTEM hive comes from the card (\ReactOS\System32\Config\SYSTEM,
- * or SYSTEM.ALT when the last write of SYSTEM did not complete), and the
- * kernel then keeps every hive on the card up to date. Without a card or a
- * valid hive there, the stub boots with the copy it carries, MININT: the
- * hives stay in memory and every change is lost (the LiveCD way).
+ * The SYSTEM hive comes from the boot disk, the SD card or the G1 ATA disk
+ * (\ReactOS\System32\Config\SYSTEM, or SYSTEM.ALT when the last write of
+ * SYSTEM did not complete), and the kernel then keeps every hive on that
+ * disk up to date. Without a boot disk or a valid hive there, the stub
+ * boots with the copy it carries, MININT: the hives stay in memory and
+ * every change is lost (the LiveCD way).
  */
 
 #include <ntifs.h>
@@ -102,7 +103,9 @@ static MMPTE DcPageDirectory[PAGE_SIZE / sizeof(MMPTE)] __attribute__((aligned(4
 static CHAR DcSystemIdentifier[] = "Sega Dreamcast";
 static CHAR DcDisplayIdentifier[] = "PowerVR2 (Holly) framebuffer";
 static CHAR DcArcCdromDevice[] = "multi(0)disk(0)cdrom(0)";
-/* The SD card on the SCI: the first disk, booting from its first partition */
+/* The boot disk (the SD card or the G1 ATA disk), booting from its first
+   partition; the kernel finds the disk by the signature and checksum of
+   its first sector */
 static CHAR DcArcBootDisk[] = "multi(0)disk(0)rdisk(0)";
 static CHAR DcArcBootPartition[] = "multi(0)disk(0)rdisk(0)partition(1)";
 static PCHAR DcArcBootDevice = DcArcCdromDevice;
@@ -126,7 +129,10 @@ static int DcVerbose = 1;
 static ULONG DcSdPort;
 /* First sector of the boot partition, 0 if none */
 static ULONG DcBootPartitionStart;
-/* The SYSTEM hive came from the card */
+/* Reads the boot disk; what it is, for the messages */
+static DC_FAT_READ DcBootRead;
+static const char *DcBootDiskName = "no disk";
+/* The SYSTEM hive came from the boot disk */
 static BOOLEAN DcHiveFromCard;
 
 static WCHAR DcKernelFullName[] = L"\\SystemRoot\\system32\\ntoskrnl.exe";
@@ -353,7 +359,7 @@ DcCheckHive(
     return DC_HIVE_BLOCK_SIZE + Length;
 }
 
-/* Read one hive file of the card to Destination; its size, 0 if it is
+/* Read one hive file of the boot disk to Destination; its size, 0 if it is
    missing or not a complete primary hive. Only the hive is read: the file
    can be much larger (the kernel never makes a hive file smaller), and
    only the hive has to fit below Limit. */
@@ -403,7 +409,7 @@ DcReadCardHive(
 }
 
 /*
- * The SYSTEM hive of the card. The kernel writes SYSTEM, then SYSTEM.ALT
+ * The SYSTEM hive of the boot disk. The kernel writes SYSTEM, then SYSTEM.ALT
  * (its copy), so when SYSTEM was left half written, SYSTEM.ALT holds the
  * state before; the kernel is then told to write SYSTEM out in full (it
  * does that for a hive the loader recovered).
@@ -416,9 +422,9 @@ DcLoadCardHive(
 {
     ULONG Size;
 
-    if (!DcBootPartitionStart)
+    if (!DcBootPartitionStart || !DcBootRead)
         return 0;
-    if (DcFatMount(DcBootPartitionStart) != 0)
+    if (DcFatMount(DcBootRead, DcBootPartitionStart) != 0)
     {
         DcPrintf("Boot partition: %s\n", DcFatError());
         return 0;
@@ -459,7 +465,7 @@ DcLoadBootData(VOID)
     Next = DcCopyFile(Next, DcNlsCase, DcNlsCaseEnd, &DcNlsData.UnicodeCodePageData);
     DcNlsSize = (ULONG)(Next - DcNlsBase);
 
-    /* The card's hive, or the carried one; keep half of the memory free */
+    /* The boot disk's hive, or the carried one; keep half of the memory free */
     DcHiveBase = Next;
     DcHiveSize = DcLoadCardHive(Next, (PUCHAR)SH4_P1(DC_RAM_PHYS_BASE +
                                                      DcLoaderBlock.u.Sh4.PhysicalMemorySize / 2));
@@ -477,8 +483,9 @@ DcLoadBootData(VOID)
     if (Next > (PUCHAR)SH4_P1(DC_RAM_PHYS_BASE + DcLoaderBlock.u.Sh4.PhysicalMemorySize))
         DcFatal("not enough memory for the boot data");
 
-    DcPrintf("NLS tables: %u KB, SYSTEM hive: %u KB, %s\n", DcNlsSize / 1024, DcHiveSize / 1024,
-             DcHiveFromCard ? "from the card (registry kept)" : "carried (MININT, registry not kept)");
+    DcPrintf("NLS tables: %u KB, SYSTEM hive: %u KB, %s%s\n", DcNlsSize / 1024, DcHiveSize / 1024,
+             DcHiveFromCard ? "registry kept, from the " : "carried (MININT, registry not kept)",
+             DcHiveFromCard ? DcBootDiskName : "");
 
     DcLoaderBlock.NlsData = &DcNlsData;
 
@@ -504,10 +511,33 @@ void DcLdrSetVerbose(int Verbose)
     DcVerbose = Verbose;
 }
 
-void DcLdrSetBootDisk(const uint8_t *MasterBootRecord)
+/* The disk drivers (dcsd, dcg1) number the primary partitions that are in
+   use and not extended from 1, in table order: the system boots from the
+   first one */
+uint32_t DcLdrFirstPartition(const uint8_t *MasterBootRecord)
+{
+    const UCHAR *Entry;
+    ULONG i;
+
+    if (MasterBootRecord[510] != 0x55 || MasterBootRecord[511] != 0xAA)
+        return 0;
+    for (i = 0; i < 4; i++)
+    {
+        Entry = &MasterBootRecord[446 + i * 16];
+        if (Entry[4] && Entry[4] != 0x05 && Entry[4] != 0x0F && Entry[4] != 0x85)
+            return Entry[8] | (Entry[9] << 8) | (Entry[10] << 16) | ((ULONG)Entry[11] << 24);
+    }
+    return 0;
+}
+
+void DcLdrSetBootDisk(const uint8_t *MasterBootRecord, DC_FAT_READ Read, const char *Name)
 {
     ULONG CheckSum = 0, i;
-    const UCHAR *Entry;
+
+    DcBootRead = Read;
+    DcBootDiskName = Name;
+    DcArcBootDevice = DcArcCdromDevice;
+    DcBootPartitionStart = 0;
 
     /* The kernel matches the disk by its signature and by this checksum:
        the 32-bit sum of the first sector, negated */
@@ -525,19 +555,9 @@ void DcLdrSetBootDisk(const uint8_t *MasterBootRecord)
     DcBootDiskSignature.ValidPartitionTable = TRUE;
     DcHaveBootDisk = TRUE;
 
-    /* The disk driver numbers the primary partitions that are in use and
-       not extended from 1, in table order: boot from the first one */
-    for (i = 0; i < 4; i++)
-    {
-        Entry = &MasterBootRecord[446 + i * 16];
-        if (Entry[4] && Entry[4] != 0x05 && Entry[4] != 0x0F && Entry[4] != 0x85)
-        {
-            DcArcBootDevice = DcArcBootPartition;
-            DcBootPartitionStart = Entry[8] | (Entry[9] << 8) | (Entry[10] << 16) |
-                                   ((ULONG)Entry[11] << 24);
-            break;
-        }
-    }
+    DcBootPartitionStart = DcLdrFirstPartition(MasterBootRecord);
+    if (DcBootPartitionStart)
+        DcArcBootDevice = DcArcBootPartition;
 }
 
 static

@@ -5,14 +5,14 @@
  * COPYRIGHT:   Copyright 2026 ReactOS SH-4 port contributors
  *
  * Just what the stub needs to load the registry hives the system keeps on
- * the card (\ReactOS\System32\Config): the boot sector, directories and
- * cluster chains. Names are matched by their short (8.3) entry only, which
- * every component of those paths has; long names are skipped.
+ * its disk (\ReactOS\System32\Config), the SD card or the G1 ATA disk:
+ * the boot sector, directories and cluster chains. Names are matched by
+ * their short (8.3) entry only, which every component of those paths has;
+ * long names are skipped.
  */
 
 #include "dcldr.h"
 #include "dcfat.h"
-#include "sdspi.h"
 
 #define DC_FAT_SECTOR_SIZE      512
 #define DC_FAT_ENTRY_SIZE       32
@@ -23,12 +23,13 @@
 static uint8_t DcFatSector[DC_FAT_SECTOR_SIZE] __attribute__((aligned(4)));
 static uint32_t DcFatCachedSector = 0xFFFFFFFF;
 static const char *DcFatLastError = "not mounted";
+static DC_FAT_READ DcFatReadSectors;
 
 static struct
 {
     int Fat32;
     uint32_t SectorsPerCluster;
-    uint32_t FatStart;              /* Card sectors */
+    uint32_t FatStart;              /* Disk sectors */
     uint32_t RootStart;             /* FAT16: the fixed root directory */
     uint32_t RootSectors;
     uint32_t RootCluster;           /* FAT32 */
@@ -63,17 +64,18 @@ static int DcFatLoadSector(uint32_t Sector)
     if (Sector == DcFatCachedSector)
         return 0;
     DcFatCachedSector = 0xFFFFFFFF;
-    if (DcSdReadBlock(Sector, DcFatSector) != 0)
-        return DcFatFail("card read error");
+    if (DcFatReadSectors(Sector, 1, DcFatSector) != 0)
+        return DcFatFail("disk read error");
     DcFatCachedSector = Sector;
     return 0;
 }
 
-int DcFatMount(uint32_t FirstSector)
+int DcFatMount(DC_FAT_READ Read, uint32_t FirstSector)
 {
     uint32_t BytesPerSector, ReservedSectors, FatCount, RootEntries;
     uint32_t TotalSectors, FatSectors, DataSectors;
 
+    DcFatReadSectors = Read;
     DcFatCachedSector = 0xFFFFFFFF;
     if (DcFatLoadSector(FirstSector) != 0)
         return -1;
@@ -275,8 +277,8 @@ int DcFatRead(const DC_FAT_FILE *File, void *Buffer, uint32_t Size)
         /* Whole sectors straight to the buffer, a last partial one through
            the sector buffer */
         Whole = (Size >= ClusterBytes) ? DcFat.SectorsPerCluster : Size / DC_FAT_SECTOR_SIZE;
-        if (Whole && DcSdReadBlocks(DcFatClusterSector(Cluster), Whole, Out) != 0)
-            return DcFatFail("card read error");
+        if (Whole && DcFatReadSectors(DcFatClusterSector(Cluster), Whole, Out) != 0)
+            return DcFatFail("disk read error");
         Out += Whole * DC_FAT_SECTOR_SIZE;
         Size -= Whole * DC_FAT_SECTOR_SIZE;
         if (Size && Size < DC_FAT_SECTOR_SIZE)

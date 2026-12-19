@@ -42,6 +42,13 @@ static BOOLEAN KiSh4EarlyPortReady;
 /* Port of the boot SD card (u.Sh4.SdPort: 0 SCI, 1 SCIF), for dcsd */
 ULONG KiSh4BootSdPort;
 
+/* The boot disk as the loader named it (its MBR signature and the negated
+   sum of its first sector), for dcg1: the G1 ATA disk that holds the
+   system takes writes without Services\DcG1 WriteEnabled */
+ULONG KiSh4BootDiskKnown;
+ULONG KiSh4BootDiskSignature;
+ULONG KiSh4BootDiskCheckSum;
+
 /* FUNCTIONS *****************************************************************/
 
 VOID
@@ -257,6 +264,17 @@ KiInitializeSystem(
        also goes to the boot stub's screen console, see kd/sh4/kdserial.c) */
     KeLoaderBlock = LoaderBlock;
     KiSh4BootSdPort = LoaderBlock->u.Sh4.SdPort;
+    if (LoaderBlock->ArcDiskInformation &&
+        !IsListEmpty(&LoaderBlock->ArcDiskInformation->DiskSignatureListHead))
+    {
+        PARC_DISK_SIGNATURE BootDisk =
+            CONTAINING_RECORD(LoaderBlock->ArcDiskInformation->DiskSignatureListHead.Flink,
+                              ARC_DISK_SIGNATURE, ListEntry);
+
+        KiSh4BootDiskSignature = BootDisk->Signature;
+        KiSh4BootDiskCheckSum = BootDisk->CheckSum;
+        KiSh4BootDiskKnown = TRUE;
+    }
     if (KiSh4BootSdPort == 0)
     {
         KiSh4EarlyPort.BaudRate = 57600;

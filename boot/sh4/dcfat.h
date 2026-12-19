@@ -15,9 +15,13 @@ typedef struct _DC_FAT_FILE
     uint32_t Size;
 } DC_FAT_FILE;
 
-/* Mount the FAT volume that starts at this sector of the SD card; 0 on
-   success. DcFatError() tells what failed. */
-int DcFatMount(uint32_t FirstSector);
+/* Reads Count sectors of 512 bytes (at most 256) of the boot disk: the SD
+   card or the G1 ATA disk; 0 on success */
+typedef int (*DC_FAT_READ)(uint32_t Sector, unsigned Count, void *Buffer);
+
+/* Mount the FAT volume that starts at this sector of the disk Read reads;
+   0 on success. DcFatError() tells what failed. */
+int DcFatMount(DC_FAT_READ Read, uint32_t FirstSector);
 
 /* Find a file by its path from the root, "\" separated, each component a
    short (8.3) name, compared without case; 0 on success */

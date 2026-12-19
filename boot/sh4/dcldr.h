@@ -11,6 +11,7 @@
 #include <stddef.h>
 #include <stdarg.h>
 #include <sh4/dreamcast.h>
+#include "dcfat.h"
 
 #define DCLDR_VERSION_STRING "0.2 (phase 1b)"
 
@@ -91,9 +92,14 @@ void *memmove(void *Destination, const void *Source, size_t Count);
 int memcmp(const void *Buffer1, const void *Buffer2, size_t Count);
 size_t strlen(const char *String);
 
-/* loader.c: boot from the disk whose master boot record this is (its first
-   partition becomes the ARC boot device); call before DcLdrStartKernel */
-void DcLdrSetBootDisk(const uint8_t *MasterBootRecord);
+/* loader.c: the first sector of the partition the system boots from (the
+   first primary one), 0 if the table has none */
+uint32_t DcLdrFirstPartition(const uint8_t *MasterBootRecord);
+
+/* loader.c: boot from the disk whose master boot record this is, read with
+   Read (its first partition becomes the ARC boot device; Name is for the
+   messages); call before DcLdrStartKernel. A later call replaces it. */
+void DcLdrSetBootDisk(const uint8_t *MasterBootRecord, DC_FAT_READ Read, const char *Name);
 
 /* The port of the boot SD card (DC_SD_PORT_*, sdspi.h) */
 void DcLdrSetSdPort(int Port);

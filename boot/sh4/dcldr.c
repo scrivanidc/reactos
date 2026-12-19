@@ -5,7 +5,9 @@
  * COPYRIGHT:   Copyright 2026 ReactOS SH-4 port contributors
  *
  * Bring the machine to a known state, set up the 640x480x32 framebuffer,
- * find the SD card and hand off to KiSystemStartup (loader.c). A plain
+ * find the SD card and the G1 ATA disk, pick the one the system boots from
+ * (the G1 disk when it holds \ReactOS, else the card) and hand off to
+ * KiSystemStartup (loader.c). A plain
  * boot shows a clean screen (the boot logo, the version, the memory and
  * the card) and the kernel shows its logo and progress bar; with a
  * controller button or a key held at power-on, the stub shows its
@@ -38,7 +40,9 @@ static uint32_t DcSdMegabytes;
 static void DcLabel(const char *Label);
 
 /* What the G1 bus probe found */
+static DC_G1_DISK DcG1Disk;
 static int DcG1DiskFound;
+static int DcBootFromG1;
 static uint32_t DcG1DiskGigabytes;
 static uint8_t DcG1CheckBefore, DcG1CheckAfter, DcG1BusStatus;
 
@@ -53,15 +57,26 @@ void DcG1Delay(unsigned Microseconds)
 }
 
 /*
+ * The G1 ATA disk for dcfat.c (the stub reads it by programmed I/O)
+ */
+static int DcG1StubRead(uint32_t Sector, unsigned Count, void *Buffer)
+{
+    return DcG1DiskReadPio(&DcG1Disk, Sector, Count, Buffer);
+}
+
+/*
  * The disk on the G1 ATA mod, by programmed I/O: its identity, whether it
  * can do multiword DMA mode 2 (the kernel driver uses it only then) and
- * its partition table. The kernel does not depend on it yet: the system
- * still comes from the SD card.
+ * its partition table. When its first partition holds the system
+ * (\ReactOS\System32\Config\SYSTEM, or SYSTEM.ALT), it becomes the boot
+ * disk, before the SD card: a card then is just another disk.
  */
 static void DcReportG1Disk(void)
 {
-    static DC_G1_DISK Disk;
     static uint8_t Mbr[512] __attribute__((aligned(4)));
+    DC_G1_DISK *Disk = &DcG1Disk;
+    DC_FAT_FILE File;
+    uint32_t Start;
     unsigned i;
 
     uint8_t Device;
@@ -75,19 +90,19 @@ static void DcReportG1Disk(void)
              DcG1CheckBefore, DcG1CheckAfter, DcG1BusStatus, Device);
 
     DcLabel("G1 ATA disk");
-    if (DcG1DiskProbe(&Disk) != 0)
+    if (DcG1DiskProbe(Disk) != 0)
     {
         DcPrintf("%s\n", DcG1Status());
         return;
     }
     DcG1DiskFound = 1;
-    DcG1DiskGigabytes = (uint32_t)(Disk.Sectors / (2 * 1024 * 1024));
-    DcPrintf("%s, %u MB, %s LBA, %s\n", Disk.Model, (unsigned)(Disk.Sectors / 2048),
-             Disk.Lba48 ? "48-bit" : "28-bit",
-             Disk.DmaCapable ? "multiword DMA 2" : "no multiword DMA 2 (not used)");
+    DcG1DiskGigabytes = (uint32_t)(Disk->Sectors / (2 * 1024 * 1024));
+    DcPrintf("%s, %u MB, %s LBA, %s\n", Disk->Model, (unsigned)(Disk->Sectors / 2048),
+             Disk->Lba48 ? "48-bit" : "28-bit",
+             Disk->DmaCapable ? "multiword DMA 2" : "no multiword DMA 2 (not used)");
 
     DcLabel("G1 ATA sector 0");
-    if (DcG1DiskReadPio(&Disk, 0, 1, Mbr) != 0)
+    if (DcG1DiskReadPio(Disk, 0, 1, Mbr) != 0)
     {
         DcPrintf("%s (status %02x, error %02x)\n", DcG1Status(), DcG1LastStatus(), DcG1LastError());
         return;
@@ -108,6 +123,33 @@ static void DcReportG1Disk(void)
         DcLabel("G1 ATA partition");
         DcPrintf("%u: type %02x, start %u, %u MB\n", i + 1, Entry[4], Start, Count / 2048);
     }
+
+    DcLabel("G1 ATA system");
+    if (!Disk->DmaCapable)
+    {
+        DcPrintf("not looked for (the kernel needs multiword DMA 2)\n");
+        return;
+    }
+    Start = DcLdrFirstPartition(Mbr);
+    if (!Start)
+    {
+        DcPrintf("no partition to boot from\n");
+        return;
+    }
+    if (DcFatMount(DcG1StubRead, Start) != 0)
+    {
+        DcPrintf("first partition: %s\n", DcFatError());
+        return;
+    }
+    if (DcFatOpen("ReactOS\\System32\\Config\\SYSTEM", &File) != 0 &&
+        DcFatOpen("ReactOS\\System32\\Config\\SYSTEM.ALT", &File) != 0)
+    {
+        DcPrintf("none (ReactOS\\System32\\Config\\SYSTEM: %s)\n", DcFatError());
+        return;
+    }
+    DcPrintf("ReactOS on the first partition: the system boots from this disk\n");
+    DcLdrSetBootDisk(Mbr, DcG1StubRead, "G1 ATA disk");
+    DcBootFromG1 = 1;
 }
 
 static uint32_t DcReadSr(void)
@@ -300,7 +342,7 @@ static void DcReportSdCard(int SpeedTest)
         DcReportSdSpeed();
 
     if (Mbr[510] == 0x55 && Mbr[511] == 0xAA)
-        DcLdrSetBootDisk(Mbr);
+        DcLdrSetBootDisk(Mbr, DcSdReadBlocks, "SD card");
 }
 
 /*
@@ -472,6 +514,11 @@ static void DcCleanScreenSdLine(uint32_t MemorySize)
         DcAppend(End, ")");
     }
     DcCenter(24, COLOR_LABEL, Line);
+
+    if (DcBootFromG1)
+        DcCenter(25, COLOR_LABEL, "System on the G1 ATA disk");
+    else if (DcSdFound)
+        DcCenter(25, COLOR_LABEL, "System on the SD card");
 }
 
 /* The bring-up screen: the hardware report, the card and its speed, held

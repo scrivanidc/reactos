@@ -69,6 +69,11 @@
 #define DCG1_P2(Physical)       ((PUCHAR)(0xA0000000UL | (ULONG_PTR)(Physical)))
 #define DCG1_PHYSICAL(Address)  ((ULONG)(ULONG_PTR)(Address) & 0x1FFFFFFFUL)
 
+/* The boot disk as the loader named it (ke/sh4/kiinit.c) */
+extern ULONG KiSh4BootDiskKnown;
+extern ULONG KiSh4BootDiskSignature;
+extern ULONG KiSh4BootDiskCheckSum;
+
 /* Kernel cache maintenance (ke/sh4/cachea.S) */
 VOID
 NTAPI
@@ -107,6 +112,7 @@ static KGUARDED_MUTEX DcG1Lock;
 static DC_G1_DISK DcG1Disk;
 static BOOLEAN DcG1HaveDisk;
 static BOOLEAN DcG1WriteEnabled;
+static BOOLEAN DcG1BootDisk;           /* The system boots from this disk */
 static BOOLEAN DcG1Dirty;              /* Written since the last flush */
 static ULONG DcG1DiskNumber;
 static ULONG DcG1Failures;
@@ -1253,6 +1259,23 @@ DcG1Link(
     IoCreateSymbolicLink(&LinkName, &TargetName);
 }
 
+/* The loader boots from this disk: the signature and the checksum of its
+   first sector match the boot disk's (as IopCreateArcNames matches them) */
+static
+BOOLEAN
+DcG1IsBootDisk(
+    _In_reads_bytes_(512) const UCHAR *Mbr)
+{
+    ULONG CheckSum = 0, Signature, i;
+
+    if (!KiSh4BootDiskKnown)
+        return FALSE;
+    for (i = 0; i < 512; i += 4)
+        CheckSum += Mbr[i] | (Mbr[i + 1] << 8) | (Mbr[i + 2] << 16) | ((ULONG)Mbr[i + 3] << 24);
+    Signature = Mbr[440] | (Mbr[441] << 8) | (Mbr[442] << 16) | ((ULONG)Mbr[443] << 24);
+    return (Signature == KiSh4BootDiskSignature && CheckSum + KiSh4BootDiskCheckSum == 0);
+}
+
 /* How fast the disk reads: 1 MB from its start, 64 KB per command, into
    contiguous memory taken for the test */
 static
@@ -1330,6 +1353,8 @@ DcG1StartDisk(
     RtlCopyMemory(Mbr, DcG1Bounce, sizeof(Mbr));
 
     DcG1ReadSettings();
+    if (DcG1IsBootDisk(Mbr))
+        DcG1BootDisk = DcG1WriteEnabled = TRUE;
     DcG1DiskNumber = IoGetConfigurationInformation()->DiskCount;
     RtlStringCbPrintfW(Directory, sizeof(Directory), L"\\Device\\Harddisk%lu", DcG1DiskNumber);
     RtlStringCbPrintfW(DiskName, sizeof(DiskName), L"\\Device\\Harddisk%lu\\DR%lu",
@@ -1357,6 +1382,7 @@ DcG1StartDisk(
     DPRINT1("DcG1: disk %s, firmware %s, %I64u MB, %s, multiword DMA 2, %wZ, writes %s\n",
             DcG1Disk.Model, DcG1Disk.Firmware, DcG1Disk.Sectors / 2048,
             DcG1Disk.Lba48 ? "48-bit LBA" : "28-bit LBA", &Name,
+            DcG1BootDisk ? "allowed (the system's disk)" :
             DcG1WriteEnabled ? "allowed" : "refused (Services\\DcG1 WriteEnabled)");
     if (DcG1WriteEnabled)
         DcG1StartFlushTimer();

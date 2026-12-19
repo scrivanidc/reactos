@@ -104,6 +104,7 @@
 #define DEV_LBA             0x40
 
 #define ATA_READ_SECTORS    0x20
+#define ATA_READ_SECTORS_EXT 0x24
 #define ATA_READ_DMA_EXT    0x25
 #define ATA_WRITE_DMA_EXT   0x35
 #define ATA_READ_DMA        0xC8
@@ -477,28 +478,28 @@ static int DcG1UseLba48(const DC_G1_DISK *Disk, uint64_t Sector, unsigned Count)
     return Disk->Lba48 && (Sector + Count > 0x0FFFFFFF);
 }
 
-int DcG1DiskReadPio(const DC_G1_DISK *Disk, uint32_t Sector, unsigned Count, void *Buffer)
+int DcG1DiskReadPio(const DC_G1_DISK *Disk, uint64_t Sector, unsigned Count, void *Buffer)
 {
     uint8_t *Bytes = Buffer;
     unsigned i, j;
     uint16_t Word;
     int Status, Lba48 = DcG1UseLba48(Disk, Sector, Count);
 
-    if (!Count || Count > 256 || Sector + (uint64_t)Count > Disk->Sectors)
+    if (!Count || Count > 256 || Sector + Count > Disk->Sectors)
         return DcG1Fail("sectors out of range");
-    if (Lba48)
-        return DcG1Fail("sectors beyond 128 GB (programmed I/O)");
+    if (!Lba48 && Sector + Count > 0x0FFFFFFF)
+        return DcG1Fail("sectors beyond 128 GB on a 28-bit disk");
     if (DcG1Select(DEV_DISK | DEV_LBA, 1000000) != 0)
         return -1;
 
-    DcG1SetSectors(Sector, Count, 0);
+    DcG1SetSectors(Sector, Count, Lba48);
     if (DcG1WaitNotBusy(1000000) < 0)
     {
         DcG1Fail("disk busy before READ SECTORS");
         DcG1Release();
         return -1;
     }
-    OUT8(G1_COMMAND, ATA_READ_SECTORS);
+    OUT8(G1_COMMAND, Lba48 ? ATA_READ_SECTORS_EXT : ATA_READ_SECTORS);
 
     for (i = 0; i < Count; i++)
     {

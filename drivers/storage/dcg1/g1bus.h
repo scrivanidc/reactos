@@ -42,8 +42,9 @@ int DcG1DiskProbe(DC_G1_DISK *Disk);
    success (Disk->Dma set) */
 int DcG1DiskSetDma(DC_G1_DISK *Disk);
 
-/* Read sectors by programmed I/O (the boot stub); 1 to 256 sectors */
-int DcG1DiskReadPio(const DC_G1_DISK *Disk, uint32_t Sector, unsigned Count, void *Buffer);
+/* Read sectors by programmed I/O (the boot stub); 1 to 256 sectors, 48-bit
+   commands past the first 2^28 sectors on a disk that has them */
+int DcG1DiskReadPio(const DC_G1_DISK *Disk, uint64_t Sector, unsigned Count, void *Buffer);
 
 /* Move 1 to 256 sectors by DMA between the disk and physical memory
    (32-byte aligned). The caller keeps the caches coherent. */
