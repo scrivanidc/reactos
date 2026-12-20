@@ -708,6 +708,7 @@ MiSh4CensusShared(VOID)
    files), to see why the low 4 MB regions have page tables */
 #define MI_SH4_VAD_LIST_TOP     0x04000000UL
 static ULONG MiSh4VadLines;
+BOOLEAN MiSh4CensusVads = FALSE;
 
 static
 VOID
@@ -835,7 +836,7 @@ MiSh4CensusProcesses(
             MiSh4RegionList(MiSh4DirectoryRegions[Slot], Regions, sizeof(Regions));
             DPRINT1("Memory:     4 MB regions with a page table (address >> 20): %s\n", Regions);
         }
-        if (Process != PsInitialSystemProcess)
+        if (MiSh4CensusVads && (Process != PsInitialSystemProcess))
             MiSh4CensusLowVads(Process);
         AllSmall += Small;
         AllLarge += Large;

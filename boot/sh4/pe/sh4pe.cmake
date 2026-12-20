@@ -221,6 +221,12 @@ endfunction()
 #
 include(${CMAKE_CURRENT_LIST_DIR}/bases.cmake)
 
+# The user stack each thread of a program reserves (the linker default is
+# 2 MB): 512 KB keeps the stacks of a process with ten threads within two
+# 4 MB regions, and so two page tables, in place of five or six. Only a
+# few pages of it are ever committed.
+set(SH4_PE_STACK_RESERVE 0x80000 CACHE STRING "Stack reserve of the SH-4 user-mode programs")
+
 function(sh4_pe_module NAME)
     cmake_parse_arguments(M "DLL;KERNEL;OLDNAMES" "FILE;BASE;ENTRY;SUBSYSTEM;SPEC;LDSCRIPT"
                           "OBJECTS;LIBRARIES;ARCHIVES;IMPORTS;DELAY_IMPORTS;RESOURCES;RC_DEPENDS" ${ARGN})
@@ -401,8 +407,11 @@ function(sh4_pe_module NAME)
     endif()
 
     set(_dll_option)
+    set(_stack_option)
     if(M_DLL)
         set(_dll_option --dll)
+    elseif(NOT M_KERNEL)
+        set(_stack_option --stack ${SH4_PE_STACK_RESERVE})
     endif()
 
     set(_libgcc ${SH4_USER_LIBGCC})
@@ -444,6 +453,7 @@ function(sh4_pe_module NAME)
             ${_dll_option}
             --subsystem ${M_SUBSYSTEM}
             ${_version_options}
+            ${_stack_option}
             --image-base ${M_BASE}
             --section-alignment 0x1000 --file-alignment 0x200
             --entry ${M_ENTRY}

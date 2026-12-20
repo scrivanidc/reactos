@@ -164,7 +164,8 @@ IntUserHeapCreate(IN PVOID SectionObject,
     Parameters.CommitRoutine = IntUserHeapCommitRoutine;
 
     pHeap = RtlCreateHeap(
-#if DBG /* Enable checks on debug builds */
+#if DBG && !defined(_M_SH) /* Enable checks on debug builds (not on SH-4: the
+                              fill of freed blocks keeps their pages in memory) */
                           HEAP_FREE_CHECKING_ENABLED | HEAP_TAIL_CHECKING_ENABLED |
 #endif
                           HEAP_ZERO_MEMORY | HEAP_NO_SERIALIZE,

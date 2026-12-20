@@ -287,6 +287,25 @@ PORTING-SH4.md, history in `git log`):
     on the SSD (270 to 400 KB/s to the card).
   - Deferred by choice: format/chkdsk (fmifs, vfatlib). Next: less memory
     used (the system pages all the time with 16 MB).
+* Memory, first round (console-confirmed, builds 1905 to 2118, tag
+  console-ok-memory-1): about 1.7 MB of RAM back, by what the census
+  (SystemFullMemoryInformation, printed by dcwin32) showed.
+  - Section page table slices of 32 pages (was 256): 'MmPt' nonpaged
+    pool 457 -> 77 KB.
+  - The DLLs packed from 0x7CC00000 by how often they are loaded
+    (boot/sh4/pe/bases.cmake, checkbases.py) and a 512 KB user stack
+    reserve (was the linker's 2 MB): page tables 964 -> 624 KB (explorer
+    96 -> 44, services 76 -> 32).
+  - win32k (a DBG build) read the whole 1 MB GDI handle table at every
+    GUI process exit (DbgGdiHTIntegrityCheck): 1028 KB of it stayed in
+    memory, now 148 KB. Off on SH-4, with the USER heaps' free checking.
+  - Pool tag tracker of 512 entries (was 2048).
+  - Measured, kept as they are: kernel stacks (76 small of 12 KB, 20
+    large of 16 KB, 1.3 MB; the deepest small one used 6.9 KB, no guard
+    page in P1), the USER heap (324 KB), the kernel image (2.2 MB), the
+    old memory manager's areas and rmaps (~250 KB).
+  - Left for later: 8 KB kernel stacks for user threads, fewer service
+    processes and threads, a release (DBG=0) build, a pageable kernel.
 
 ### Open issues (found in the stage 3 tests)
 

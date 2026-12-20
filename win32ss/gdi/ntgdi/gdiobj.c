@@ -1616,7 +1616,9 @@ GDI_CleanupForProcess(struct _EPROCESS *Process)
         }
     }
 
-#if DBG
+#if DBG && !defined(_M_SH)
+    /* Not on SH-4 (16 MB): it reads all 65536 entries of the handle table,
+       which brings the whole 1 MB table into memory for good */
     DbgGdiHTIntegrityCheck();
 #endif
 
