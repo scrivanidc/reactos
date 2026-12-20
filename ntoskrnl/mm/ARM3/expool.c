@@ -860,6 +860,16 @@ ExpSh4PoolCensus(IN ULONG Top)
     PPOOL_TRACKER_TABLE Entry;
 
     Top = min(Top, RTL_NUMBER_OF(Best));
+
+    /* How full the tracker tables are (both sized for a large system) */
+    for (i = 0, Count = 0; i < PoolTrackTableSize; i++)
+    {
+        if (PoolTrackTable[i].Key)
+            Count++;
+    }
+    DPRINT1("Memory:   pool tag tracker: %lu of %lu entries used, %lu of %lu big page entries in use\n",
+            Count, (ULONG)PoolTrackTableSize, ExpPoolBigEntriesInUse, (ULONG)PoolBigPageTableSize);
+
     for (Type = 0; Type < 2; Type++)
     {
         Count = 0;
@@ -902,6 +912,56 @@ ExpSh4PoolCensus(IN ULONG Top)
                          : (LONG)(Entry->NonPagedAllocs - Entry->NonPagedFrees));
         }
     }
+}
+
+/* For the memory census: the pool block an address lies in (a large
+   allocation, or a small block of a pool page), with its tag and size.
+   At passive level: paged pool may have to be paged in. */
+PVOID
+NTAPI
+ExpSh4FindPoolBlock(
+    IN PVOID Address,
+    OUT PULONG Tag,
+    OUT PULONG Bytes)
+{
+    ULONG_PTR Va, Page;
+    PPOOL_HEADER Entry;
+    KIRQL OldIrql;
+    ULONG i;
+
+    *Tag = 0;
+    *Bytes = 0;
+    KeAcquireSpinLock(&ExpLargePoolTableLock, &OldIrql);
+    for (i = 0; i < PoolBigPageTableSize; i++)
+    {
+        Va = (ULONG_PTR)PoolBigPageTable[i].Va;
+        if (!Va || (Va & POOL_BIG_TABLE_ENTRY_FREE))
+            continue;
+        if (((ULONG_PTR)Address >= Va) &&
+            ((ULONG_PTR)Address < Va + ((ULONG_PTR)PoolBigPageTable[i].NumberOfPages << PAGE_SHIFT)))
+        {
+            *Tag = PoolBigPageTable[i].Key;
+            *Bytes = PoolBigPageTable[i].NumberOfPages << PAGE_SHIFT;
+            KeReleaseSpinLock(&ExpLargePoolTableLock, OldIrql);
+            return (PVOID)Va;
+        }
+    }
+    KeReleaseSpinLock(&ExpLargePoolTableLock, OldIrql);
+
+    /* The small blocks of a pool page follow each other from its start */
+    Page = (ULONG_PTR)PAGE_ALIGN(Address);
+    for (Entry = (PPOOL_HEADER)Page;
+         ((ULONG_PTR)Entry < Page + PAGE_SIZE) && Entry->BlockSize;
+         Entry = POOL_NEXT_BLOCK(Entry))
+    {
+        if ((ULONG_PTR)Address < (ULONG_PTR)POOL_NEXT_BLOCK(Entry))
+        {
+            *Tag = Entry->PoolTag;
+            *Bytes = Entry->BlockSize * POOL_BLOCK_SIZE;
+            return Entry + 1;
+        }
+    }
+    return NULL;
 }
 #endif
 
@@ -1116,7 +1176,13 @@ InitializePool(IN POOL_TYPE PoolType,
         //
         if (i == 32)
         {
+#if defined(_M_SH)
+            /* SH-4 (16 MB): about 250 tags are in use; 2048 entries were
+               56 KB of nonpaged pool */
+            PoolTrackTableSize = 512;
+#else
             PoolTrackTableSize = 2048;
+#endif
         }
         else
         {

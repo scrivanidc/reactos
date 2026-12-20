@@ -533,8 +533,232 @@ static const PCSTR MiSh4CensusNames[MiSh4CensusMax] =
    matched to the processes */
 #define MI_SH4_CENSUS_DIRECTORIES   32
 
+/* The user page tables of each directory, by the 4 MB region they map
+   (512 regions below 2 GB), and the page tables of system space */
+#define MI_SH4_USER_TABLES  512
+static ULONG MiSh4DirectoryRegions[MI_SH4_CENSUS_DIRECTORIES][MI_SH4_USER_TABLES / 32];
+static ULONG MiSh4KernelTables;
+
+/* P1 pages (no PTE) by what they are: contiguous allocations (kernel
+   stacks are runs of 3 and 4 pages) by length, old memory manager pages
+   that no PTE maps, and the others, a few of them in detail */
+#define MI_SH4_P1_SAMPLES   8
+typedef struct _MI_SH4_P1_SAMPLE
+{
+    ULONG Page;
+    ULONG PteAddress;
+    ULONG References;
+    ULONG Shares;
+    ULONG PteFrame;
+} MI_SH4_P1_SAMPLE;
+static ULONG MiSh4P1Runs[6], MiSh4P1RunPages, MiSh4P1Legacy, MiSh4P1Other, MiSh4P1SampleCount;
+static MI_SH4_P1_SAMPLE MiSh4P1Sample[MI_SH4_P1_SAMPLES];
+static ULONG MiSh4LegacyUnmapped;
+
+/* Shared pages of ARM3 sections (prototype PTE, in paged pool) by the page
+   of prototype PTEs they hang from */
+#define MI_SH4_SHARED_GROUPS    16
+typedef struct _MI_SH4_SHARED_GROUP
+{
+    ULONG Frame;
+    ULONG Pages;
+    PMMPTE Sample;
+} MI_SH4_SHARED_GROUP;
+static MI_SH4_SHARED_GROUP MiSh4Shared[MI_SH4_SHARED_GROUPS];
+static ULONG MiSh4SharedPages, MiSh4SharedLost;
+
+PVOID NTAPI ExpSh4FindPoolBlock(IN PVOID Address, OUT PULONG Tag, OUT PULONG Bytes);
+
 VOID NTAPI MiSh4StackCaches(OUT PULONG Small, OUT PULONG Large);
+ULONG NTAPI MiSh4StackUsed(IN PVOID StackBase, IN BOOLEAN GuiStack);
 VOID NTAPI ExpSh4PoolCensus(IN ULONG Top);
+extern BOOLEAN MiSh4StackWatermark;
+extern LONG KiSh4CallbackStacks;
+
+/* Under the PFN lock */
+static
+VOID
+MiSh4CensusP1(
+    _In_ PFN_NUMBER Page,
+    _In_ PMMPFN Pfn)
+{
+    PMMPFN Next;
+    ULONG Length;
+
+    if (MI_IS_ROS_PFN(Pfn))
+    {
+        MiSh4P1Legacy++;
+        return;
+    }
+
+    /* MiFindContiguousPages marks its pages so (the low bit, the deleted
+       mark, is set already) */
+    if ((ULONG_PTR)Pfn->PteAddress == (ULONG_PTR)0xBAADF00DBAADF00DULL)
+    {
+        MiSh4P1RunPages++;
+        if (Pfn->u3.e1.StartOfAllocation)
+        {
+            Length = 1;
+            Next = Pfn;
+            while (!Next->u3.e1.EndOfAllocation && (Length < 64))
+            {
+                Next = MiGetPfnEntry(Page + Length);
+                if (!Next)
+                    break;
+                Length++;
+            }
+            MiSh4P1Runs[(Length <= 4) ? (Length - 1) : (Length <= 8) ? 4 : 5]++;
+        }
+        return;
+    }
+
+    if (Pfn->u3.e1.PrototypePte)
+    {
+        MiSh4SharedPages++;
+        for (Length = 0; Length < MI_SH4_SHARED_GROUPS; Length++)
+        {
+            if (!MiSh4Shared[Length].Pages || (MiSh4Shared[Length].Frame == Pfn->u4.PteFrame))
+            {
+                MiSh4Shared[Length].Frame = (ULONG)Pfn->u4.PteFrame;
+                MiSh4Shared[Length].Sample = Pfn->PteAddress;
+                MiSh4Shared[Length].Pages++;
+                return;
+            }
+        }
+        MiSh4SharedLost++;
+        return;
+    }
+
+    MiSh4P1Other++;
+    if (MiSh4P1SampleCount < MI_SH4_P1_SAMPLES)
+    {
+        MiSh4P1Sample[MiSh4P1SampleCount].Page = (ULONG)Page;
+        MiSh4P1Sample[MiSh4P1SampleCount].PteAddress = (ULONG)(ULONG_PTR)Pfn->PteAddress;
+        MiSh4P1Sample[MiSh4P1SampleCount].References = Pfn->u3.e2.ReferenceCount;
+        MiSh4P1Sample[MiSh4P1SampleCount].Shares = (ULONG)Pfn->u2.ShareCount;
+        MiSh4P1Sample[MiSh4P1SampleCount].PteFrame = (ULONG)Pfn->u4.PteFrame;
+        MiSh4P1SampleCount++;
+    }
+}
+
+/* The 4 MB regions with a page table, as the top three hex digits of
+   their address */
+static
+VOID
+MiSh4RegionList(
+    _In_reads_(MI_SH4_USER_TABLES / 32) const ULONG *Bits,
+    _Out_writes_(Size) PCHAR Buffer,
+    _In_ ULONG Size)
+{
+    static const CHAR Hex[] = "0123456789abcdef";
+    ULONG i, n = 0, Mb;
+
+    for (i = 0; (i < MI_SH4_USER_TABLES) && (n + 5 < Size); i++)
+    {
+        if (!(Bits[i >> 5] & (1UL << (i & 31))))
+            continue;
+        Mb = i * 4;
+        Buffer[n++] = Hex[(Mb >> 8) & 15];
+        Buffer[n++] = Hex[(Mb >> 4) & 15];
+        Buffer[n++] = Hex[Mb & 15];
+        Buffer[n++] = ' ';
+    }
+    Buffer[n] = 0;
+}
+
+/* The ARM3 section each group of shared pages belongs to: the prototype
+   PTEs lie in the section's SEGMENT (tag 'MmSt') */
+static
+VOID
+MiSh4CensusShared(VOID)
+{
+    ULONG j, Tag, Bytes;
+    PSEGMENT Segment;
+    PCONTROL_AREA ControlArea;
+    PEPROCESS Creator;
+
+    DPRINT1("Memory:   shared pages of ARM3 sections (pagefile-backed): %lu KB, by page of prototype PTEs:\n",
+            MiSh4SharedPages * 4);
+    for (j = 0; j < MI_SH4_SHARED_GROUPS; j++)
+    {
+        if (!MiSh4Shared[j].Pages)
+            break;
+        Segment = ExpSh4FindPoolBlock(MiSh4Shared[j].Sample, &Tag, &Bytes);
+        if (!Segment || ((Tag & 0x7FFFFFFF) != 'tSmM'))
+        {
+            DPRINT1("Memory:     %4lu KB, prototype PTE %p in pool block %p tag %08lx (%lu bytes)\n",
+                    MiSh4Shared[j].Pages * 4, MiSh4Shared[j].Sample, Segment, Tag, Bytes);
+            continue;
+        }
+        ControlArea = Segment->ControlArea;
+        Creator = ControlArea->FilePointer ? NULL : Segment->u1.CreatingProcess;
+        DPRINT1("Memory:     %4lu KB of a section of %lu KB (%lu committed), segment %p, %s %.15s, "
+                "views %lu, section references %lu, user references %lu, system cache views %lu\n",
+                MiSh4Shared[j].Pages * 4, Segment->TotalNumberOfPtes * 4, Segment->NumberOfCommittedPages * 4,
+                Segment, ControlArea->FilePointer ? "file" : "created by",
+                Creator ? (PCHAR)Creator->ImageFileName : "-",
+                ControlArea->NumberOfMappedViews, ControlArea->NumberOfSectionReferences,
+                ControlArea->NumberOfUserReferences, ControlArea->NumberOfSystemCacheViews);
+    }
+    if (MiSh4SharedLost)
+        DPRINT1("Memory:     %lu KB in further groups\n", MiSh4SharedLost * 4);
+}
+
+/* The VADs of a process below 64 MB (stacks, heaps, the image, mapped
+   files), to see why the low 4 MB regions have page tables */
+#define MI_SH4_VAD_LIST_TOP     0x04000000UL
+static ULONG MiSh4VadLines;
+
+static
+VOID
+MiSh4CensusLowVads(
+    _In_ PEPROCESS Process)
+{
+    PMMADDRESS_NODE Node;
+    PMMVAD Vad;
+    PMEMORY_AREA Area;
+    PFILE_OBJECT File;
+
+    if (Process->VmDeleted || (Process->AddressSpaceInitialized < 2) || (MiSh4VadLines > 400))
+        return;
+
+    MmLockAddressSpace(&Process->Vm);
+    Node = (PMMADDRESS_NODE)Process->VadRoot.BalancedRoot.RightChild;
+    if (Node)
+    {
+        while (Node->LeftChild)
+            Node = Node->LeftChild;
+    }
+    for (; Node && ((Node->StartingVpn << PAGE_SHIFT) < MI_SH4_VAD_LIST_TOP); Node = MiGetNextNode(Node))
+    {
+        Vad = (PMMVAD)Node;
+        MiSh4VadLines++;
+        if (MI_IS_MEMORY_AREA_VAD(Vad))
+        {
+            Area = (PMEMORY_AREA)Vad;
+            File = ((Area->Type == MEMORY_AREA_SECTION_VIEW) && Area->SectionData.Segment) ?
+                   Area->SectionData.Segment->FileObject : NULL;
+            if (File)
+                DPRINT1("Memory:       %08lx-%08lx view of %wZ\n", Node->StartingVpn << PAGE_SHIFT,
+                        (Node->EndingVpn << PAGE_SHIFT) | (PAGE_SIZE - 1), &File->FileName);
+            else
+                DPRINT1("Memory:       %08lx-%08lx old memory manager area, type %lu\n", Node->StartingVpn << PAGE_SHIFT,
+                        (Node->EndingVpn << PAGE_SHIFT) | (PAGE_SIZE - 1), Area->Type);
+        }
+        else if (Vad->u.VadFlags.PrivateMemory)
+        {
+            DPRINT1("Memory:       %08lx-%08lx private, %lu KB committed\n", Node->StartingVpn << PAGE_SHIFT,
+                    (Node->EndingVpn << PAGE_SHIFT) | (PAGE_SIZE - 1), (ULONG)Vad->u.VadFlags.CommitCharge * 4);
+        }
+        else
+        {
+            DPRINT1("Memory:       %08lx-%08lx view of an ARM3 section, segment %p\n", Node->StartingVpn << PAGE_SHIFT,
+                    (Node->EndingVpn << PAGE_SHIFT) | (PAGE_SIZE - 1),
+                    Vad->ControlArea ? Vad->ControlArea->Segment : NULL);
+        }
+    }
+    MmUnlockAddressSpace(&Process->Vm);
+}
 
 /* Each process: its threads (those with a large, GUI stack) and its page
    tables; then all the kernel stacks, which live in P1 */
@@ -547,33 +771,72 @@ MiSh4CensusProcesses(
     PEPROCESS Process;
     PETHREAD Thread;
     ULONG Small, Large, AllSmall = 0, AllLarge = 0, Directory, Tables, Matched = 0, All = 0;
-    ULONG DeadSmall, DeadLarge, SmallKb, LargeKb, j;
+    ULONG DeadSmall, DeadLarge, SmallKb, LargeKb, j, Slot;
+    ULONG Used, MaxSmall, MaxLarge, DeepSmall = 0, DeepLarge = 0, Over8 = 0, Over10 = 0;
+    ULONG DeepSmallTid = 0, DeepLargeTid = 0;
+    PVOID DeepSmallStart = NULL, DeepLargeStart = NULL;
+    CHAR Regions[4 * 64 + 1];
 
     for (Process = PsGetNextProcess(NULL); Process; Process = PsGetNextProcess(Process))
     {
-        Small = Large = 0;
+        Small = Large = MaxSmall = MaxLarge = 0;
         for (Thread = PsGetNextProcessThread(Process, NULL);
              Thread;
              Thread = PsGetNextProcessThread(Process, Thread))
         {
+            Used = MiSh4StackUsed(Thread->Tcb.StackBase, Thread->Tcb.LargeStack);
             if (Thread->Tcb.LargeStack)
+            {
                 Large++;
+                MaxLarge = max(MaxLarge, Used);
+                if (Used > DeepLarge)
+                {
+                    DeepLarge = Used;
+                    DeepLargeTid = HandleToUlong(Thread->Cid.UniqueThread);
+                    DeepLargeStart = Thread->Win32StartAddress ? Thread->Win32StartAddress : Thread->StartAddress;
+                }
+            }
             else
+            {
                 Small++;
+                MaxSmall = max(MaxSmall, Used);
+                if (Used > 8 * 1024)
+                    Over8++;
+                if (Used > 10 * 1024)
+                    Over10++;
+                if (Used > DeepSmall)
+                {
+                    DeepSmall = Used;
+                    DeepSmallTid = HandleToUlong(Thread->Cid.UniqueThread);
+                    DeepSmallStart = Thread->Win32StartAddress ? Thread->Win32StartAddress : Thread->StartAddress;
+                }
+            }
         }
 
         Directory = (ULONG)((Process->Pcb.DirectoryTableBase[0] & 0x1FFFFFFF) >> PAGE_SHIFT);
         Tables = 0;
+        Slot = MI_SH4_CENSUS_DIRECTORIES;
         for (j = 0; j < MI_SH4_CENSUS_DIRECTORIES; j++)
         {
             if (DirectoryCount[j] && DirectoryFrame[j] == Directory)
+            {
                 Tables = DirectoryCount[j];
+                Slot = j;
+            }
         }
         Matched += Tables;
 
-        DPRINT1("Memory:   process %4lu %-15.15s %2lu threads (%lu GUI), page tables %lu KB\n",
+        DPRINT1("Memory:   process %4lu %-15.15s %2lu threads (%lu GUI), user page tables %lu KB, "
+                "deepest stack %lu bytes small, %lu large\n",
                 HandleToUlong(Process->UniqueProcessId), (PCHAR)Process->ImageFileName,
-                Small + Large, Large, Tables * 4);
+                Small + Large, Large, Tables * 4, MaxSmall, MaxLarge);
+        if (Slot < MI_SH4_CENSUS_DIRECTORIES)
+        {
+            MiSh4RegionList(MiSh4DirectoryRegions[Slot], Regions, sizeof(Regions));
+            DPRINT1("Memory:     4 MB regions with a page table (address >> 20): %s\n", Regions);
+        }
+        if (Process != PsInitialSystemProcess)
+            MiSh4CensusLowVads(Process);
         AllSmall += Small;
         AllLarge += Large;
     }
@@ -581,15 +844,23 @@ MiSh4CensusProcesses(
     for (j = 0; j < MI_SH4_CENSUS_DIRECTORIES; j++)
         All += DirectoryCount[j];
     if (All != Matched)
-        DPRINT1("Memory:   page tables of no process found: %lu KB\n", (All - Matched) * 4);
+        DPRINT1("Memory:   user page tables of no process found: %lu KB\n", (All - Matched) * 4);
+    DPRINT1("Memory:   system space page tables and page directories: %lu KB\n", MiSh4KernelTables * 4);
 
     MiSh4StackCaches(&DeadSmall, &DeadLarge);
     SmallKb = KERNEL_STACK_SIZE / 1024;
     LargeKb = (ULONG)(MmLargeStackSize / 1024);
     DPRINT1("Memory:   kernel stacks: %lu small of %lu KB and %lu large of %lu KB in use, "
-            "%lu small and %lu large kept for reuse: %lu KB\n",
-            AllSmall, SmallKb, AllLarge, LargeKb, DeadSmall, DeadLarge,
-            (AllSmall + DeadSmall) * SmallKb + (AllLarge + DeadLarge) * LargeKb);
+            "%ld large of callbacks, %lu small and %lu large kept for reuse: %lu KB\n",
+            AllSmall, SmallKb, AllLarge, LargeKb, KiSh4CallbackStacks, DeadSmall, DeadLarge,
+            (AllSmall + DeadSmall) * SmallKb + (AllLarge + DeadLarge + KiSh4CallbackStacks) * LargeKb);
+    if (MiSh4StackWatermark)
+    {
+        DPRINT1("Memory:   deepest small stack %lu bytes (thread %lx, start %p), %lu over 8 KB, %lu over 10 KB; "
+                "deepest large stack %lu bytes (thread %lx, start %p)\n",
+                DeepSmall, DeepSmallTid, DeepSmallStart, Over8, Over10,
+                DeepLarge, DeepLargeTid, DeepLargeStart);
+    }
 }
 
 VOID
@@ -608,6 +879,13 @@ MiSh4MemoryCensus(VOID)
     MI_SH4_CENSUS Kind;
     KIRQL OldIrql;
     ULONG i;
+
+    RtlZeroMemory(MiSh4DirectoryRegions, sizeof(MiSh4DirectoryRegions));
+    RtlZeroMemory(MiSh4P1Runs, sizeof(MiSh4P1Runs));
+    MiSh4KernelTables = MiSh4P1RunPages = MiSh4P1Legacy = MiSh4P1Other = 0;
+    MiSh4P1SampleCount = MiSh4LegacyUnmapped = 0;
+    RtlZeroMemory(MiSh4Shared, sizeof(MiSh4Shared));
+    MiSh4SharedPages = MiSh4SharedLost = MiSh4VadLines = 0;
 
     OldIrql = MiAcquirePfnLock();
     for (Page = 0; Page <= MmHighestPhysicalPage; Page++)
@@ -633,10 +911,13 @@ MiSh4MemoryCensus(VOID)
             Counts[MiSh4OldMm]++;
             continue;
         }
+        if (MI_IS_ROS_PFN(Pfn))
+            MiSh4LegacyUnmapped++;
 
         if (((ULONG_PTR)Pfn->PteAddress < PTE_BASE) || ((ULONG_PTR)Pfn->PteAddress > PTE_TOP))
         {
             Counts[MiSh4NoPte]++;
+            MiSh4CensusP1(Page, Pfn);
             continue;
         }
 
@@ -667,13 +948,24 @@ MiSh4MemoryCensus(VOID)
 
         if (Kind == MiSh4PageTables)
         {
-            for (j = 0; j < MI_SH4_CENSUS_DIRECTORIES; j++)
+            /* A page table maps the 4 MB region of its index */
+            ULONG Table = (ULONG)((Address - 0xC0000000UL) >> PAGE_SHIFT);
+
+            if (Table >= MI_SH4_USER_TABLES)
             {
-                if (!DirectoryCount[j] || (DirectoryFrame[j] == Pfn->u4.PteFrame))
+                MiSh4KernelTables++;
+            }
+            else
+            {
+                for (j = 0; j < MI_SH4_CENSUS_DIRECTORIES; j++)
                 {
-                    DirectoryFrame[j] = (ULONG)Pfn->u4.PteFrame;
-                    DirectoryCount[j]++;
-                    break;
+                    if (!DirectoryCount[j] || (DirectoryFrame[j] == Pfn->u4.PteFrame))
+                    {
+                        DirectoryFrame[j] = (ULONG)Pfn->u4.PteFrame;
+                        DirectoryCount[j]++;
+                        MiSh4DirectoryRegions[j][Table >> 5] |= 1UL << (Table & 31);
+                        break;
+                    }
                 }
             }
         }
@@ -708,6 +1000,19 @@ MiSh4MemoryCensus(VOID)
         if (RegionCount[j])
             DPRINT1("Memory:   other mapped at %08lx: %lu KB\n", RegionBase[j] << 20, RegionCount[j] * 4);
     }
+    DPRINT1("Memory:   P1: %lu KB contiguous allocations (runs of 1/2/3/4/5-8/9+ pages: %lu/%lu/%lu/%lu/%lu/%lu), "
+            "%lu KB old memory manager pages no PTE maps, %lu KB other\n",
+            MiSh4P1RunPages * 4, MiSh4P1Runs[0], MiSh4P1Runs[1], MiSh4P1Runs[2], MiSh4P1Runs[3],
+            MiSh4P1Runs[4], MiSh4P1Runs[5], MiSh4P1Legacy * 4, MiSh4P1Other * 4);
+    for (j = 0; j < MiSh4P1SampleCount; j++)
+    {
+        DPRINT1("Memory:     P1 page %05lx: PTE address %08lx, references %lu, shares %lu, PTE frame %lx\n",
+                MiSh4P1Sample[j].Page, MiSh4P1Sample[j].PteAddress, MiSh4P1Sample[j].References,
+                MiSh4P1Sample[j].Shares, MiSh4P1Sample[j].PteFrame);
+    }
+    DPRINT1("Memory:   old memory manager pages no PTE maps (all, any address): %lu KB\n",
+            MiSh4LegacyUnmapped * 4);
+    MiSh4CensusShared();
 
     /* At passive level (the caller is NtQuerySystemInformation) */
     MiSh4CensusProcesses(DirectoryFrame, DirectoryCount);

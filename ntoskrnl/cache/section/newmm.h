@@ -18,7 +18,14 @@
 #define SEC_CACHE                           (0x20000000)
 
 /* We store 8 bits of location with a page association */
+#if defined(_M_SH)
+/* SH-4 (16 MB): every PE section of every image with a page in memory
+   holds one slice; 256 entries made a 1 KB slice of nonpaged pool for a
+   section of a few pages. The rmap keeps the index in 8 bits, so up to 256. */
+#define ENTRIES_PER_ELEMENT 32
+#else
 #define ENTRIES_PER_ELEMENT 256
+#endif
 
 extern KEVENT MmWaitPageEvent;
 

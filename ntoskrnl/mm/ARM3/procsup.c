@@ -284,6 +284,32 @@ MiSh4KernelStackPages(
     return BYTES_TO_PAGES(GuiStack ? MmLargeStackSize : KERNEL_STACK_SIZE);
 }
 
+/*
+ * How deep the kernel stacks go: a new stack (or one taken again from the
+ * caches) is filled with a pattern, and the memory census looks for the
+ * lowest word that is no longer the pattern. SH-4 stacks have no guard
+ * page, so this tells whether a smaller stack would still do.
+ */
+#define MI_SH4_STACK_FILL   0xD5ACD5ACUL
+BOOLEAN MiSh4StackWatermark = TRUE;
+
+/* Bytes of the stack used so far (0 when stacks are not filled) */
+ULONG
+NTAPI
+MiSh4StackUsed(
+    IN PVOID StackBase,
+    IN BOOLEAN GuiStack)
+{
+    PULONG Word, End = (PULONG)StackBase;
+
+    if (!MiSh4StackWatermark || !MI_IS_PHYSICAL_ADDRESS(StackBase))
+        return 0;
+    Word = (PULONG)((ULONG_PTR)StackBase - (GuiStack ? MmLargeStackSize : KERNEL_STACK_SIZE));
+    while ((Word < End) && (*Word == MI_SH4_STACK_FILL))
+        Word++;
+    return (ULONG)((ULONG_PTR)End - (ULONG_PTR)Word);
+}
+
 VOID
 NTAPI
 MmDeleteKernelStack(IN PVOID StackBase,
@@ -553,10 +579,10 @@ MiSh4EvictForStackInSystem(
     return Work.PageFrameIndex;
 }
 
+static
 PVOID
-NTAPI
-MmCreateKernelStack(IN BOOLEAN GuiStack,
-                    IN UCHAR Node)
+MiSh4CreateKernelStack(IN BOOLEAN GuiStack,
+                       IN UCHAR Node)
 {
     PFN_NUMBER PageFrameIndex;
     PFN_COUNT StackPages;
@@ -621,6 +647,19 @@ MmCreateKernelStack(IN BOOLEAN GuiStack,
 
     /* Return the top of the stack */
     return (PVOID)SH4_P1((PageFrameIndex + StackPages) << PAGE_SHIFT);
+}
+
+PVOID
+NTAPI
+MmCreateKernelStack(IN BOOLEAN GuiStack,
+                    IN UCHAR Node)
+{
+    PVOID StackBase = MiSh4CreateKernelStack(GuiStack, Node);
+    SIZE_T Size = GuiStack ? MmLargeStackSize : KERNEL_STACK_SIZE;
+
+    if (StackBase && MiSh4StackWatermark)
+        RtlFillMemoryUlong((PUCHAR)StackBase - Size, Size, MI_SH4_STACK_FILL);
+    return StackBase;
 }
 
 NTSTATUS

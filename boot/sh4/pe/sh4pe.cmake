@@ -219,9 +219,15 @@ endfunction()
 # SH4_IMPLIB_DEF_<name> and SH4_IMPORT_FILE_<name> (the file name importers
 # refer to; boot/sh4/ntos sets it for ntoskrnl.exe and hal.dll).
 #
+include(${CMAKE_CURRENT_LIST_DIR}/bases.cmake)
+
 function(sh4_pe_module NAME)
     cmake_parse_arguments(M "DLL;KERNEL;OLDNAMES" "FILE;BASE;ENTRY;SUBSYSTEM;SPEC;LDSCRIPT"
                           "OBJECTS;LIBRARIES;ARCHIVES;IMPORTS;DELAY_IMPORTS;RESOURCES;RC_DEPENDS" ${ARGN})
+    # The packed DLL layout (bases.cmake) takes the place of the module's base
+    if(DEFINED SH4_PE_BASE_${NAME})
+        set(M_BASE ${SH4_PE_BASE_${NAME}})
+    endif()
     set(_bin ${CMAKE_CURRENT_BINARY_DIR}/${NAME})
     file(MAKE_DIRECTORY ${_bin})
 

@@ -140,6 +140,9 @@ KeRaiseUserException(IN NTSTATUS ExceptionCode)
 #define KI_SH4_CALLBACK_STACK_RESERVE   KERNEL_LARGE_STACK_COMMIT
 #define KI_SH4_CALLBACK_STACK_MINIMUM   (8 * 1024)
 
+/* For the memory census: the large stacks callbacks run on now */
+LONG KiSh4CallbackStacks;
+
 NTSTATUS
 NTAPI
 KeUserModeCallback(IN ULONG RoutineIndex,
@@ -173,6 +176,8 @@ KeUserModeCallback(IN ULONG RoutineIndex,
     {
         ASSERT(Thread->LargeStack);
         NewStack = MmCreateKernelStack(TRUE, 0);
+        if (NewStack)
+            InterlockedIncrement(&KiSh4CallbackStacks);
         if (!NewStack && (StackLeft < KI_SH4_CALLBACK_STACK_MINIMUM))
         {
             DPRINT1("KeUserModeCallback: kernel stack exhausted, no new stack\n");
@@ -207,7 +212,10 @@ KeUserModeCallback(IN ULONG RoutineIndex,
 
     /* Back on this stack (NtCallbackReturn restored the thread's fields) */
     if (NewStack)
+    {
         MmDeleteKernelStack(NewStack, TRUE);
+        InterlockedDecrement(&KiSh4CallbackStacks);
+    }
 
     /* GDI calls made by the callback may still sit in the TEB batch (text
        drawn for the kernel through USER32_CALLBACK_LPK, for one): run them
@@ -409,6 +417,7 @@ KiSh4FreeCallbackStacks(
         Thread->StackBase = (PVOID)Frame->StackBase;
         Thread->StackLimit = Frame->StackBase - MmLargeStackSize;
         MmDeleteKernelStack(Stack, TRUE);
+        InterlockedDecrement(&KiSh4CallbackStacks);
     }
     Thread->CallbackStack = NULL;
 }
