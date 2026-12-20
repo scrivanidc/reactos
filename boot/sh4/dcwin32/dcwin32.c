@@ -21,7 +21,8 @@
  *
  * "dcwin32 tests" (from Start > Run) runs the tests that brought up the
  * port: system information, files, a thread, a child process, the GUI
- * DLLs and a test window that shows the input it gets.
+ * DLLs and a test window that shows the input it gets. "dcwin32 sound"
+ * tests the wave output (tones, then the system sounds).
  */
 
 #include <stdarg.h>
@@ -2693,6 +2694,7 @@ DcPrepareProgramData(VOID)
  * nodes (and adds the ones written by the first boot).
  */
 #define DC_ENUM_KEY     L"SYSTEM\\CurrentControlSet\\Enum"
+#define DC_DRIVERS32_KEY L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Drivers32"
 
 typedef struct _DC_DEVICE_NODE
 {
@@ -2703,6 +2705,7 @@ typedef struct _DC_DEVICE_NODE
     PCWSTR ClassGuid;
     PCWSTR Description;
     PCWSTR Link;            /* The device is there when this link is; NULL: always */
+    PCWSTR Driver;          /* ... and when System32\drivers holds this file; NULL: always */
 } DC_DEVICE_NODE;
 
 static const DC_DEVICE_NODE DcDeviceNodes[] =
@@ -2726,7 +2729,26 @@ static const DC_DEVICE_NODE DcDeviceNodes[] =
     { L"Root\\DC_GDROM\\0000", L"DREAMCAST\\GdRom", L"DcG1", L"CDROM",
       L"{4D36E965-E325-11CE-BFC1-08002BE10318}", L"GD-ROM drive (G1 ATA bus)",
       L"\\Device\\DcGdRom" },
+    /* Loaded by its node (Plug and Play) when the card has it */
+    { L"Root\\DC_AICA\\0000", L"DREAMCAST\\Aica", L"dcaica", L"MEDIA",
+      L"{4D36E96C-E325-11CE-BFC1-08002BE10318}", L"Dreamcast AICA sound processor",
+      NULL, L"dcaica.sys" },
 };
+
+/* Whether System32\drivers holds a driver file */
+static
+BOOL
+DcDriverPresent(
+    _In_ PCWSTR File)
+{
+    WCHAR Path[MAX_PATH];
+
+    if (!GetSystemDirectoryW(Path, ARRAYSIZE(Path) - 64) || lstrlenW(File) > 40)
+        return FALSE;
+    lstrcatW(Path, L"\\drivers\\");
+    lstrcatW(Path, File);
+    return GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES;
+}
 
 /* Deletes a key with all its subkeys (RegDeleteTreeW is 0x600+, this build
    is 0x502). TRUE if the key was there and is gone. */
@@ -3060,7 +3082,8 @@ DcPrepareDevices(VOID)
         lstrcatW(Key, Node->Instance);
 
         /* A device that is not there (any more): no node */
-        if (Node->Link && !DcLinkExists(Node->Link))
+        if ((Node->Link && !DcLinkExists(Node->Link)) ||
+            (Node->Driver && !DcDriverPresent(Node->Driver)))
         {
             PWSTR Last = Key + lstrlenW(Key);
 
@@ -3090,6 +3113,25 @@ DcPrepareDevices(VOID)
         Changed |= DcRegSetString(HKEY_LOCAL_MACHINE, Key, L"Mfg", REG_SZ, L"Sega", FALSE);
         if (Node->Service)
             Changed |= DcPrepareClassFilters(Node->ClassGuid);
+    }
+
+    /* The sound: dcaica.sys, a demand-start driver its node loads, and
+       winmm's wave driver dcaica.drv (the LiveCD names none); PlaySound
+       goes through the wave mapper, msacm32.drv */
+    if (DcDriverPresent(L"dcaica.sys"))
+    {
+        Changed |= DcRegSetDword(HKEY_LOCAL_MACHINE, DC_SERVICES_KEY L"\\dcaica", L"Type",
+                                 SERVICE_KERNEL_DRIVER);
+        Changed |= DcRegSetDword(HKEY_LOCAL_MACHINE, DC_SERVICES_KEY L"\\dcaica", L"Start",
+                                 SERVICE_DEMAND_START);
+        Changed |= DcRegSetDword(HKEY_LOCAL_MACHINE, DC_SERVICES_KEY L"\\dcaica", L"ErrorControl",
+                                 SERVICE_ERROR_NORMAL);
+        Changed |= DcRegSetString(HKEY_LOCAL_MACHINE, DC_SERVICES_KEY L"\\dcaica", L"ImagePath",
+                                  REG_EXPAND_SZ, L"system32\\drivers\\dcaica.sys", FALSE);
+        Changed |= DcRegSetString(HKEY_LOCAL_MACHINE, DC_DRIVERS32_KEY, L"wave", REG_SZ,
+                                  L"dcaica.drv", FALSE);
+        Changed |= DcRegSetString(HKEY_LOCAL_MACHINE, DC_DRIVERS32_KEY, L"wavemapper", REG_SZ,
+                                  L"msacm32.drv", TRUE);
     }
 
     Tick = GetTickCount();
@@ -3472,6 +3514,225 @@ DcRunSessionShell(VOID)
     DcKeepShell(TRUE);
 }
 
+/*
+ * "dcwin32 sound": the wave output through winmm (dcaica.drv on
+ * dcaica.sys, through the wave mapper as programs open it): a 440 Hz tone
+ * on the left, the right and both sides (22050 Hz 16-bit stereo), the same
+ * as 11025 Hz 8-bit mono, then the system sounds with PlaySound. The
+ * results go to the serial port.
+ */
+typedef UINT (WINAPI *PDC_WAVE_OUT_GET_NUM_DEVS)(VOID);
+typedef MMRESULT (WINAPI *PDC_WAVE_OUT_GET_DEV_CAPS_W)(UINT_PTR, LPWAVEOUTCAPSW, UINT);
+typedef MMRESULT (WINAPI *PDC_WAVE_OUT_OPEN)(LPHWAVEOUT, UINT, LPCWAVEFORMATEX, DWORD_PTR,
+                                             DWORD_PTR, DWORD);
+typedef MMRESULT (WINAPI *PDC_WAVE_OUT_HEADER)(HWAVEOUT, LPWAVEHDR, UINT);
+typedef MMRESULT (WINAPI *PDC_WAVE_OUT_CLOSE)(HWAVEOUT);
+typedef MMRESULT (WINAPI *PDC_WAVE_OUT_GET_POSITION)(HWAVEOUT, LPMMTIME, UINT);
+typedef BOOL (WINAPI *PDC_PLAY_SOUND_W)(LPCWSTR, HMODULE, DWORD);
+
+typedef struct _DC_WINMM
+{
+    PDC_WAVE_OUT_GET_NUM_DEVS GetNumDevs;
+    PDC_WAVE_OUT_GET_DEV_CAPS_W GetDevCaps;
+    PDC_WAVE_OUT_OPEN Open;
+    PDC_WAVE_OUT_HEADER Prepare;
+    PDC_WAVE_OUT_HEADER Write;
+    PDC_WAVE_OUT_HEADER Unprepare;
+    PDC_WAVE_OUT_CLOSE Close;
+    PDC_WAVE_OUT_GET_POSITION GetPosition;
+    PDC_PLAY_SOUND_W PlaySound;
+} DC_WINMM;
+
+#define DC_TONE_PARTS   3
+
+/* A triangle wave at a quarter of full scale on the sides in Mask (bit 0
+   left, bit 1 right) */
+static
+VOID
+DcToneFill(
+    _Out_ PBYTE Buffer,
+    _In_ ULONG Frames,
+    _In_ ULONG Rate,
+    _In_ ULONG Channels,
+    _In_ ULONG Bits,
+    _In_ ULONG Mask)
+{
+    ULONG Period = Rate / 440, Frame, Channel, Phase;
+    LONG Value, Sample;
+
+    for (Frame = 0; Frame < Frames; Frame++)
+    {
+        Phase = Frame % Period;
+        if (Phase < Period / 2)
+            Value = -8000 + (LONG)(Phase * 32000 / Period);
+        else
+            Value = 8000 - (LONG)((Phase - Period / 2) * 32000 / Period);
+        for (Channel = 0; Channel < Channels; Channel++)
+        {
+            Sample = (Channels == 1 || (Mask & (1 << Channel))) ? Value : 0;
+            if (Bits == 16)
+            {
+                *(PSHORT)Buffer = (SHORT)Sample;
+                Buffer += 2;
+            }
+            else
+            {
+                *Buffer++ = (BYTE)((Sample >> 8) + 128);
+            }
+        }
+    }
+}
+
+static
+VOID
+DcPlayTone(
+    _In_ const DC_WINMM *Mm,
+    _In_ ULONG Rate,
+    _In_ ULONG Channels,
+    _In_ ULONG Bits)
+{
+    static const ULONG Masks[DC_TONE_PARTS] = { 1, 2, 3 };
+    ULONG FrameBytes = Channels * Bits / 8, Frames = Rate / 2, Part, Done, Start;
+    WAVEHDR Headers[DC_TONE_PARTS];
+    WAVEFORMATEX Format;
+    HWAVEOUT Wave;
+    MMRESULT Result;
+    MMTIME Time;
+    HANDLE Event;
+    PBYTE Buffer;
+
+    Format.wFormatTag = WAVE_FORMAT_PCM;
+    Format.nChannels = (WORD)Channels;
+    Format.nSamplesPerSec = Rate;
+    Format.nAvgBytesPerSec = Rate * FrameBytes;
+    Format.nBlockAlign = (WORD)FrameBytes;
+    Format.wBitsPerSample = (WORD)Bits;
+    Format.cbSize = 0;
+
+    Event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    Buffer = HeapAlloc(GetProcessHeap(), 0, Frames * FrameBytes * DC_TONE_PARTS);
+    if (!Event || !Buffer)
+    {
+        DcPrint("dcwin32: sound: no memory for the tone\r\n");
+        goto Cleanup;
+    }
+
+    Result = Mm->Open(&Wave, WAVE_MAPPER, &Format, (DWORD_PTR)Event, 0, CALLBACK_EVENT);
+    DcPrint("dcwin32: sound: %lu Hz %lu-bit %s: waveOutOpen %u\r\n", Rate, Bits,
+            (Channels == 2) ? "stereo" : "mono", Result);
+    if (Result != MMSYSERR_NOERROR)
+        goto Cleanup;
+
+    Start = GetTickCount();
+    for (Part = 0; Part < DC_TONE_PARTS; Part++)
+    {
+        ZeroMemory(&Headers[Part], sizeof(Headers[Part]));
+        Headers[Part].lpData = (LPSTR)(Buffer + Part * Frames * FrameBytes);
+        Headers[Part].dwBufferLength = Frames * FrameBytes;
+        DcToneFill((PBYTE)Headers[Part].lpData, Frames, Rate, Channels, Bits, Masks[Part]);
+        Result = Mm->Prepare(Wave, &Headers[Part], sizeof(WAVEHDR));
+        if (Result == MMSYSERR_NOERROR)
+            Result = Mm->Write(Wave, &Headers[Part], sizeof(WAVEHDR));
+        if (Result != MMSYSERR_NOERROR)
+            DcPrint("dcwin32: sound: part %lu: error %u\r\n", Part, Result);
+    }
+
+    /* The headers come back as the driver takes their data */
+    do
+    {
+        WaitForSingleObject(Event, 200);
+        for (Part = 0, Done = 0; Part < DC_TONE_PARTS; Part++)
+        {
+            if (Headers[Part].dwFlags & WHDR_DONE)
+                Done++;
+        }
+    } while (Done < DC_TONE_PARTS && GetTickCount() - Start < 10000);
+
+    Time.wType = TIME_BYTES;
+    Time.u.cb = 0;
+    Result = Mm->GetPosition(Wave, &Time, sizeof(Time));
+    DcPrint("dcwin32: sound: %lu of %u parts back after %lu ms, position %u (%lu bytes), "
+            "%lu bytes sent\r\n", Done, DC_TONE_PARTS, GetTickCount() - Start, Result,
+            Time.u.cb, Frames * FrameBytes * DC_TONE_PARTS);
+
+    /* What the driver holds plays out after the close */
+    Sleep(400);
+    for (Part = 0; Part < DC_TONE_PARTS; Part++)
+        Mm->Unprepare(Wave, &Headers[Part], sizeof(WAVEHDR));
+    Result = Mm->Close(Wave);
+    DcPrint("dcwin32: sound: waveOutClose %u\r\n", Result);
+    Sleep(500);
+
+Cleanup:
+    if (Buffer)
+        HeapFree(GetProcessHeap(), 0, Buffer);
+    if (Event)
+        CloseHandle(Event);
+}
+
+static
+VOID
+DcRunSoundTest(VOID)
+{
+    static const PCWSTR Sounds[] = { L"ReactOS_Notify.wav", L"ReactOS_Startup.wav" };
+    WCHAR Path[MAX_PATH];
+    WAVEOUTCAPSW Caps;
+    MMRESULT Result;
+    DC_WINMM Mm;
+    HMODULE Winmm;
+    ULONG Index, Start;
+    BOOL Played;
+
+    DcPrint("dcwin32: sound test, process %lu\r\n", GetCurrentProcessId());
+    Winmm = LoadLibraryW(L"winmm.dll");
+    if (!Winmm)
+    {
+        DcPrint("dcwin32: sound: no winmm.dll, error %lu\r\n", GetLastError());
+        return;
+    }
+    Mm.GetNumDevs = (PDC_WAVE_OUT_GET_NUM_DEVS)GetProcAddress(Winmm, "waveOutGetNumDevs");
+    Mm.GetDevCaps = (PDC_WAVE_OUT_GET_DEV_CAPS_W)GetProcAddress(Winmm, "waveOutGetDevCapsW");
+    Mm.Open = (PDC_WAVE_OUT_OPEN)GetProcAddress(Winmm, "waveOutOpen");
+    Mm.Prepare = (PDC_WAVE_OUT_HEADER)GetProcAddress(Winmm, "waveOutPrepareHeader");
+    Mm.Write = (PDC_WAVE_OUT_HEADER)GetProcAddress(Winmm, "waveOutWrite");
+    Mm.Unprepare = (PDC_WAVE_OUT_HEADER)GetProcAddress(Winmm, "waveOutUnprepareHeader");
+    Mm.Close = (PDC_WAVE_OUT_CLOSE)GetProcAddress(Winmm, "waveOutClose");
+    Mm.GetPosition = (PDC_WAVE_OUT_GET_POSITION)GetProcAddress(Winmm, "waveOutGetPosition");
+    Mm.PlaySound = (PDC_PLAY_SOUND_W)GetProcAddress(Winmm, "PlaySoundW");
+    if (!Mm.GetNumDevs || !Mm.GetDevCaps || !Mm.Open || !Mm.Prepare || !Mm.Write ||
+        !Mm.Unprepare || !Mm.Close || !Mm.GetPosition || !Mm.PlaySound)
+    {
+        DcPrint("dcwin32: sound: winmm functions missing\r\n");
+        FreeLibrary(Winmm);
+        return;
+    }
+
+    DcPrint("dcwin32: sound: %u wave output device(s)\r\n", Mm.GetNumDevs());
+    ZeroMemory(&Caps, sizeof(Caps));
+    Result = Mm.GetDevCaps(0, &Caps, sizeof(Caps));
+    DcPrint("dcwin32: sound: device 0 \"%ls\", formats 0x%lx, channels %u, support 0x%lx, "
+            "error %u\r\n", Caps.szPname, Caps.dwFormats, Caps.wChannels, Caps.dwSupport,
+            Result);
+
+    DcPlayTone(&Mm, 22050, 2, 16);
+    DcPlayTone(&Mm, 11025, 1, 8);
+
+    for (Index = 0; Index < ARRAYSIZE(Sounds); Index++)
+    {
+        if (!GetWindowsDirectoryW(Path, ARRAYSIZE(Path) - 64))
+            break;
+        lstrcatW(Path, L"\\Media\\");
+        lstrcatW(Path, Sounds[Index]);
+        Start = GetTickCount();
+        Played = Mm.PlaySound(Path, NULL, SND_FILENAME | SND_SYNC | SND_NODEFAULT);
+        DcPrint("dcwin32: sound: PlaySound %ls: %s, %lu ms\r\n", Sounds[Index],
+                Played ? "played" : "failed", GetTickCount() - Start);
+    }
+
+    FreeLibrary(Winmm);
+    DcPrint("dcwin32: sound test done\r\n");
+}
+
 /* "dcwin32 tests": the bring-up tests, and the test window until it is
    closed */
 static
@@ -3547,6 +3808,13 @@ DcWin32Startup(VOID)
     if (strstr(CommandLine, " tests"))
     {
         DcRunTests();
+        ExitProcess(0);
+    }
+
+    /* Started by hand: the wave output */
+    if (strstr(CommandLine, " sound"))
+    {
+        DcRunSoundTest();
         ExitProcess(0);
     }
 

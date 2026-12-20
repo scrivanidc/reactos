@@ -305,6 +305,13 @@ PlayLogonSoundThread(
     ULONG Index = 0;
     SC_HANDLE hSCManager, hService;
 
+#if defined(_M_SH)
+    /* The Dreamcast's wave driver is an NT4 one (dcaica.sys, loaded with
+       the device tree before winlogon starts): no wdmaud service to wait
+       for. PlaySoundRoutine checks that there is a device. */
+    goto Play;
+#endif
+
     /* Open the service manager */
     hSCManager = OpenSCManager(NULL, NULL, SC_MANAGER_CONNECT);
     if (!hSCManager)
@@ -350,6 +357,9 @@ PlayLogonSoundThread(
     }
 
     /* Sound subsystem is running. Play logon sound. */
+#if defined(_M_SH)
+Play:
+#endif
     TRACE("Playing %s sound\n", SoundData->IsStartup ? "startup" : "logon");
     if (!ImpersonateLoggedOnUser(SoundData->UserToken))
     {

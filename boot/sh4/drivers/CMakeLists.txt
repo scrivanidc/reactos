@@ -54,6 +54,21 @@ sh4_pe_module(dcmaple
     OBJECTS sh4_dcmaple_objs
     IMPORTS ntoskrnl hal)
 
+# dcaica.sys: wave output on the AICA sound processor (\Device\WaveOut0),
+# for dcaica.drv (boot/sh4/media)
+add_library(sh4_dcaica_objs OBJECT ${REACTOS_SOURCE_DIR}/drivers/sound/dcaica/dcaica.c)
+target_compile_options(sh4_dcaica_objs PRIVATE ${SH4_KERNEL_OPTIONS})
+add_dependencies(sh4_dcaica_objs xdk psdk)
+
+sh4_pe_module(dcaica
+    KERNEL
+    FILE dcaica.sys
+    BASE 0x00010000
+    ENTRY _DriverEntry
+    SUBSYSTEM native
+    OBJECTS sh4_dcaica_objs
+    IMPORTS ntoskrnl hal)
+
 # npfs.sys: the named pipe file system (\Device\NamedPipe). COM between
 # apartments and processes and local RPC run over named pipes; without it
 # every pipe server failed to listen

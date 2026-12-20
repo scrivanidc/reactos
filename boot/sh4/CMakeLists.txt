@@ -181,6 +181,8 @@ add_subdirectory(services)
 add_subdirectory(logon)
 # svchost, Plug and Play, Device Manager, the system tools (stage 4)
 add_subdirectory(system)
+# winmm, msacm32, the wave mapper and the AICA wave driver (stage 6)
+add_subdirectory(media)
 set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     advapi32 gdi32 user32 winsrv framebuf kbdus ntdll_vista kernel32_vista
     msvcrt cmd msimg32 version usp10 imm32 uxtheme comctl32 dcatl
@@ -197,8 +199,16 @@ set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     samsrv lsasrv msv1_0 lsass services rpcss eventlog
     secur32 msgina winlogon userinit ntmarta
     svchost dcomlaunch umpnpmgr newdev devmgr iernonce devmgmt servman eventvwr msconfig runonce
-    powercfg hdwwiz)
-set(DC_SDCARD_DRIVERS null dcvideo dcmaple npfs cdfs)
+    powercfg hdwwiz
+    winmm msacm32 wavemap dcaica_drv)
+set(DC_SDCARD_DRIVERS null dcvideo dcmaple npfs cdfs dcaica)
+
+# The system sounds (\SystemRoot\Media), which the sound schemes name
+set(DC_SOUNDS
+    ${REACTOS_SOURCE_DIR}/media/sounds/ReactOS_Startup.wav
+    ${REACTOS_SOURCE_DIR}/media/sounds/ReactOS_Notify.wav
+    ${REACTOS_SOURCE_DIR}/media/sounds/ReactOS_Critical_Stop.wav
+    ${REACTOS_SOURCE_DIR}/media/sounds/ReactOS_Recycle.wav)
 
 # Fonts (win32k loads what \SystemRoot\Fonts holds): the user interface
 # font, the window button symbols, the bitmap MS Sans Serif and the
@@ -394,6 +404,8 @@ add_custom_target(sdcard
     COMMAND ${CMAKE_COMMAND} -E copy ${REACTOS_SOURCE_DIR}/media/inf/defltwk.inf ${DC_OUTPUT_DIR}/sdcard/ReactOS/inf/
     COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_OUTPUT_DIR}/sdcard/ReactOS/Fonts
     COMMAND ${CMAKE_COMMAND} -E copy ${DC_FONTS} ${DC_OUTPUT_DIR}/sdcard/ReactOS/Fonts/
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_OUTPUT_DIR}/sdcard/ReactOS/Media
+    COMMAND ${CMAKE_COMMAND} -E copy ${DC_SOUNDS} ${DC_OUTPUT_DIR}/sdcard/ReactOS/Media/
     COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_SDCARD_WINSXS}/manifests
     ${DC_SXS_COMMANDS}
     DEPENDS ntdll_pe smss_pe dchello_pe ${DC_SDCARD_MODULE_TARGETS} ${DC_HIVE_FILES}

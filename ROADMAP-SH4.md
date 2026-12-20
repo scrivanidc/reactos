@@ -306,6 +306,24 @@ PORTING-SH4.md, history in `git log`):
     old memory manager's areas and rmaps (~250 KB).
   - Left for later: 8 KB kernel stacks for user threads, fewer service
     processes and threads, a release (DBG=0) build, a pageable kernel.
+* Stage 6, first part: wave output (console-confirmed, tag
+  console-ok-stage6-sound): the startup sound plays at logon, PlaySound
+  and waveOut work (44100/22050/11025 Hz, 16 and 8 bits, stereo and mono,
+  no underruns).
+  - dcaica.sys (drivers/sound/dcaica): NT4 wave driver, \\.\WaveOut0;
+    the SH-4 drives two AICA channels over the G2 bus (no ARM firmware;
+    register use after KallistiOS), rings of 16384 samples refilled by a
+    20 ms timer DPC, silence kept ahead of the data, the tail plays out
+    after the close. Loaded by its Root\DC_AICA node (dcwin32).
+  - dcaica.drv (dll/win32/dcaica) on MME-Buddy, winmm, msacm32 and the
+    wave mapper msacm32.drv (boot/sh4/media); system sounds in
+    \ReactOS\Media; winlogon does not wait for wdmaud on SH-4.
+  - IRP_MJ_CREATE: ReactOS passes what is left to grant as
+    SecurityContext->DesiredAccess (nothing, once granted): the driver
+    reads AccessState->OriginalDesiredAccess. MME-Buddy keeps the handle
+    of an open whose format fails: dcaica.drv closes it.
+  - KeStallExecutionProcessor stalls about 13% short (the AICA's position
+    showed it: 755 samples in "20 ms" at 44100 Hz).
 
 ### Open issues (found in the stage 3 tests)
 
@@ -442,7 +460,9 @@ card; the GD-ROM drive shows in My Computer and its files open.
 
 ## Stage 6: Sound and multimedia
 
-* AICA sound driver (kernel; the ARM7 runs a small firmware)
+* AICA sound driver: dcaica.sys, an NT4 wave driver (\\.\WaveOut0) with
+  no ARM firmware (the SH-4 drives the channels over the G2 bus; register
+  use after KallistiOS), and dcaica.drv on MME-Buddy for winmm
 * winmm with its wave and MIDI paths, msacm32, msvfw32, avifil32
 * mmsys.cpl (Sounds and Audio Devices), sndvol32, sndrec32, mplay32
 * winmine and osk (they import winmm); system sounds
@@ -450,6 +470,27 @@ card; the GD-ROM drive shows in My Computer and its files open.
 Acceptance: system sounds play at logon and on message boxes; Sound
 Recorder plays a WAV; the media player plays a low-bitrate AVI; Volume
 Control changes the volume.
+
+## Stage 6b: Video, 2D speed
+
+The display is a plain framebuffer (dcvideo.sys + framebuf.dll), 640x480
+at 32 bits per pixel. The PowerVR2's 3D engine stays unused: Direct3D and
+OpenGL are out of scope (no room in 16 MB for the 3D runtimes, and little
+software to run). The work is making 2D drawing faster:
+
+* 16 bits per pixel (RGB565): half the VRAM traffic for every blit, and
+  half the RAM for the compatible bitmaps programs keep (window buffers,
+  icons, the desktop wallpaper); switchable back to 32 bits
+* SH-4 store queues for writes to VRAM (32-byte bursts in place of single
+  writes: fills, copies to the screen, text)
+* framebuf fast paths for the common DrvBitBlt/DrvCopyBits cases
+  (solid fills, screen to screen scrolls and window moves, which read
+  VRAM, the slow direction; memory to screen copies)
+* Experiment: textured quads on the PowerVR2 for large blits and
+  stretching, if the 2D paths above are not enough
+
+Acceptance: window moves, scrolling in Notepad and explorer, and menu
+drawing are visibly faster than before; 16 bpp and 32 bpp both work.
 
 ## Stage 7: Network
 

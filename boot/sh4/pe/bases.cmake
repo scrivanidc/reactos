@@ -94,3 +94,9 @@ set(SH4_PE_BASE_desk             0x7AAE0000)  #  184 KB image,  256 KB slot
 set(SH4_PE_BASE_powercfg         0x7AA90000)  #  244 KB image,  320 KB slot
 set(SH4_PE_BASE_hdwwiz           0x7AA60000)  #  152 KB image,  192 KB slot
 
+
+# sound (stage 6)
+set(SH4_PE_BASE_winmm            0x7AA20000)  #  168 KB image,  256 KB slot
+set(SH4_PE_BASE_msacm32          0x7AA00000)  #   84 KB image,  128 KB slot
+set(SH4_PE_BASE_wavemap          0x7A9E0000)  #   56 KB image,  128 KB slot
+set(SH4_PE_BASE_dcaica_drv       0x7A9D0000)  #   40 KB image,   64 KB slot
