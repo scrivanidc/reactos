@@ -24,6 +24,15 @@ MiShutdownSystem(VOID)
     PFN_NUMBER Page;
     BOOLEAN Dirty;
 
+#if defined(_M_SH)
+    /* The paging files stay open until the power goes off, as on Windows.
+       They are opened delete-on-close: closing one here made FastFAT free
+       all its clusters, while the system still pages (the page writer, the
+       faults of the threads still running, paged pool): the next paging
+       I/O found no cluster for its offset and bugchecked (FAT_FILE_SYSTEM
+       0x23, deviosup.c, at Shut Down). The next boot supersedes the file. */
+    UNREFERENCED_PARAMETER(i);
+#else
     /* Loop through all the paging files */
     for (i = 0; i < MmNumberOfPagingFiles; i++)
     {
@@ -35,6 +44,7 @@ MiShutdownSystem(VOID)
         /* And close them */
         ZwClose(MmPagingFile[i]->FileHandle);
     }
+#endif
 
     /* Loop through all the pages owned by the legacy Mm and page them out, if needed. */
     /* We do it as long as there are dirty pages, since flushing can cause the FS to dirtify new ones. */
@@ -84,12 +94,17 @@ MmShutdownSystem(IN ULONG Phase)
     {
         ULONG i;
 
+#if !defined(_M_SH)
         /* Loop through all the paging files */
         for (i = 0; i < MmNumberOfPagingFiles; i++)
         {
             /* And dereference them */
             ObDereferenceObject(MmPagingFile[i]->FileObject);
         }
+#else
+        /* Still in use until the power goes off (see MiShutdownSystem) */
+        UNREFERENCED_PARAMETER(i);
+#endif
     }
     else
     {
