@@ -871,7 +871,11 @@ MiAllocatePoolPages(IN POOL_TYPE PoolType,
         /* Allocate a page */
         MI_SET_USAGE(MI_USAGE_PAGED_POOL);
         MI_SET_PROCESS2("Kernel");
+#if defined(_M_SH)
+        PageFrameNumber = MiRemoveAnyPage(MI_SH4_ADDRESS_COLOR(MiPteToAddress(PointerPte)));
+#else
         PageFrameNumber = MiRemoveAnyPage(MI_GET_NEXT_COLOR());
+#endif
 
         /* Get the PFN entry for it and fill it out */
         Pfn1 = MiGetPfnEntry(PageFrameNumber);

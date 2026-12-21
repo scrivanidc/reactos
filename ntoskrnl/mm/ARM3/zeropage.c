@@ -121,6 +121,9 @@ MmZeroPageThread(VOID)
             {
                 PageIndex = MiGetPfnEntryIndex(Pfn1);
                 Pfn1 = (PMMPFN)Pfn1->u1.Flink;
+#if defined(_M_SH)
+                MiSh4TracePfn(PageIndex, 'Y');
+#endif
                 MiInsertPageInList(&MmZeroedPageListHead, PageIndex);
             }
         }

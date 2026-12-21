@@ -540,6 +540,9 @@ MiZeroPfn(IN PFN_NUMBER PageFrameNumber)
 
     /* Now get rid of it */
     MiReleaseSystemPtes(ZeroPte, 1, SystemPteSpace);
+#if defined(_M_SH)
+    MiSh4TracePfn(PageFrameNumber, 'z');
+#endif
 }
 
 VOID
@@ -633,7 +636,11 @@ MiResolveDemandZeroFault(IN PVOID Address,
         ASSERT(Process->ForkInProgress == NULL);
 
         /* Get process color */
+#if defined(_M_SH)
+        Color = MI_SH4_ADDRESS_COLOR(Address);
+#else
         Color = MI_GET_NEXT_PROCESS_COLOR(Process);
+#endif
         ASSERT(Color != 0xFFFFFFFF);
 
         /* We'll need a zero page */
@@ -699,7 +706,11 @@ MiResolveDemandZeroFault(IN PVOID Address,
     else
     {
         /* Get a color, and see if we should grab a zero or non-zero page */
+#if defined(_M_SH)
+        Color = MI_SH4_ADDRESS_COLOR(Address);
+#else
         Color = MI_GET_NEXT_COLOR();
+#endif
         if (!NeedZero)
         {
             /* Process or system doesn't want a zero page, grab anything */
@@ -1286,10 +1297,14 @@ MiResolveProtoPteFault(IN BOOLEAN StoreInstruction,
         MI_SET_PROCESS(Process);
 
         /* Get a new page for the private copy */
+#if defined(_M_SH)
+        Color = MI_SH4_ADDRESS_COLOR(Address);
+#else
         if (Process > HYDRA_PROCESS)
             Color = MI_GET_NEXT_PROCESS_COLOR(Process);
         else
             Color = MI_GET_NEXT_COLOR();
+#endif
 
         PageFrameIndex = MiRemoveAnyPage(Color);
         if (PageFrameIndex == 0)
@@ -2359,7 +2374,11 @@ UserFault:
                 MI_SET_PROCESS(CurrentProcess);
 
                 /* Allocate a new page and copy it */
+#if defined(_M_SH)
+                PageFrameIndex = MiRemoveAnyPage(MI_SH4_ADDRESS_COLOR(Address));
+#else
                 PageFrameIndex = MiRemoveAnyPage(MI_GET_NEXT_PROCESS_COLOR(CurrentProcess));
+#endif
                 if (PageFrameIndex == 0)
                 {
                     MiReleasePfnLock(LockIrql);
@@ -2543,7 +2562,11 @@ UserFault:
             /* Try to get a zero page */
             MI_SET_USAGE(MI_USAGE_PEB_TEB);
             MI_SET_PROCESS2(CurrentProcess->ImageFileName);
+#if defined(_M_SH)
+            Color = MI_SH4_ADDRESS_COLOR(Address);
+#else
             Color = MI_GET_NEXT_PROCESS_COLOR(CurrentProcess);
+#endif
             PageFrameIndex = MiRemoveZeroPageSafe(Color);
             if (!PageFrameIndex)
             {

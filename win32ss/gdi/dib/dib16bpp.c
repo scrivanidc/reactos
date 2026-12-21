@@ -743,6 +743,36 @@ DIB_16BPP_TransparentBlt(SURFOBJ *DestSurf, SURFOBJ *SourceSurf,
   SrcHeight = SourceRect->bottom - SourceRect->top;
   SrcWidth = SourceRect->right - SourceRect->left;
 
+#if defined(_M_SH)
+  /* One 16-bit access per pixel. The code below writes pixel pairs as
+     32-bit words, misaligned when the rectangle starts at an odd pixel:
+     the kernel emulates each one with a trap, and on the frame buffer,
+     video RAM, the result was stripes of wrong colors */
+  {
+    PBYTE DestLine = (PBYTE)DestSurf->pvScan0 + (DestRect->left << 1) +
+                     DestRect->top * DestSurf->lDelta;
+    PUSHORT Pixel;
+
+    for (Y = DestRect->top; Y < DestRect->bottom; Y++, DestLine += DestSurf->lDelta)
+    {
+      SourceY = SourceRect->top + (Y - DestRect->top) * SrcHeight / DstHeight;
+      if (SourceY < 0 || SourceY >= SourceSurf->sizlBitmap.cy)
+        continue;
+      Pixel = (PUSHORT)DestLine;
+      for (X = DestRect->left; X < DestRect->right; X++, Pixel++)
+      {
+        SourceX = SourceRect->left + (X - DestRect->left) * SrcWidth / DstWidth;
+        if (SourceX < 0 || SourceX >= SourceSurf->sizlBitmap.cx)
+          continue;
+        Source = DIB_GetSourceIndex(SourceSurf, SourceX, SourceY);
+        if (Source != iTransColor)
+          *Pixel = (USHORT)XLATEOBJ_iXlate(ColorTranslation, Source);
+      }
+    }
+    return TRUE;
+  }
+#endif
+
   RoundedRight = DestRect->right - ((DestRect->right - DestRect->left) & 0x1);
   DestBits = (ULONG*)((PBYTE)DestSurf->pvScan0 +
     (DestRect->left << 1) +

@@ -104,29 +104,7 @@ HalAllProcessorsStarted(VOID)
     return TRUE;
 }
 
-VOID
-NTAPI
-HalStartProfileInterrupt(
-    _In_ KPROFILE_SOURCE ProfileSource)
-{
-    UNREFERENCED_PARAMETER(ProfileSource);
-}
-
-VOID
-NTAPI
-HalStopProfileInterrupt(
-    _In_ KPROFILE_SOURCE ProfileSource)
-{
-    UNREFERENCED_PARAMETER(ProfileSource);
-}
-
-ULONG_PTR
-NTAPI
-HalSetProfileInterval(
-    _In_ ULONG_PTR Interval)
-{
-    return Interval;
-}
+/* HalStartProfileInterrupt and the rest of profiling: timer.c */
 
 ULONG
 NTAPI

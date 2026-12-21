@@ -21,7 +21,9 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management","Pagin
 HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager","Execute",0x00010000,"dcwin32.exe"
 
 ; Video: dcvideo.sys (drivers/video/dcvideo) describes the PowerVR2 frame
-; buffer the boot stub programs; framebuf.dll draws in it
+; buffer the boot stub programs; framebuf.dll draws in it. 640x480 at 16 bits
+; per pixel (r5g6b5) by default, or 32 (Display Properties). DcVramCache
+; (default 1): the frame buffer mapped cached write-through, 0 uncached
 HKLM,"SYSTEM\CurrentControlSet\Services\dcvideo","Type",0x00010001,1
 HKLM,"SYSTEM\CurrentControlSet\Services\dcvideo","Start",0x00010001,1
 HKLM,"SYSTEM\CurrentControlSet\Services\dcvideo","ErrorControl",0x00010001,0
@@ -30,7 +32,7 @@ HKLM,"SYSTEM\CurrentControlSet\Services\dcvideo","ImagePath",0x00020000,"system3
 HKLM,"SYSTEM\CurrentControlSet\Services\dcvideo\Device0","InstalledDisplayDrivers",0x00010000,"framebuf"
 HKLM,"SYSTEM\CurrentControlSet\Services\dcvideo\Device0","Device Description",0x00000000,"Dreamcast PowerVR2 frame buffer"
 HKLM,"SYSTEM\CurrentControlSet\Services\dcvideo\Device0","VgaCompatible",0x00010001,0
-HKLM,"SYSTEM\CurrentControlSet\Services\dcvideo\Device0","DefaultSettings.BitsPerPel",0x00010001,32
+HKLM,"SYSTEM\CurrentControlSet\Services\dcvideo\Device0","DefaultSettings.BitsPerPel",0x00010001,16
 HKLM,"SYSTEM\CurrentControlSet\Services\dcvideo\Device0","DefaultSettings.XResolution",0x00010001,640
 HKLM,"SYSTEM\CurrentControlSet\Services\dcvideo\Device0","DefaultSettings.YResolution",0x00010001,480
 HKLM,"SYSTEM\CurrentControlSet\Services\dcvideo\Device0","DefaultSettings.VRefresh",0x00010001,60

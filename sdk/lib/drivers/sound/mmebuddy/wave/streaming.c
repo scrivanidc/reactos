@@ -293,10 +293,6 @@ WriteFileEx_Committer(
     TODO - Move elsewhere as these shouldn't be wave specific!
 */
 
-#if defined(_M_SH)
-VOID DcWaveTraceDump(VOID);
-#endif
-
 MMRESULT
 StopStreamingInSoundThread(
     IN  PSOUND_DEVICE_INSTANCE SoundDeviceInstance,
@@ -306,10 +302,6 @@ StopStreamingInSoundThread(
     PMMFUNCTION_TABLE FunctionTable;
     MMRESULT Result;
     PSOUND_DEVICE SoundDevice;
-
-#if defined(_M_SH)
-    DcWaveTraceDump();
-#endif
 
     /* set state reset in progress */
     SoundDeviceInstance->ResetInProgress = TRUE;

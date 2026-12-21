@@ -130,6 +130,9 @@ MiZeroPhysicalPage(IN PFN_NUMBER PageFrameIndex)
     ASSERT(VirtualAddress);
     KeZeroPages(VirtualAddress, PAGE_SIZE);
     MiUnmapPageInHyperSpace(Process, VirtualAddress, OldIrql);
+#if defined(_M_SH)
+    MiSh4TracePfn(PageFrameIndex, 'Z');
+#endif
 }
 
 VOID
@@ -515,6 +518,13 @@ MiRemoveAnyPage(IN ULONG Color)
         PageIndex = MmFreePagesByColor[ZeroedPageList][Color].Flink;
         if (PageIndex == LIST_HEAD)
         {
+#if defined(_M_SH)
+            /* A page of the wanted color that the paging file holds a copy
+               of, rather than one of another color */
+            PageIndex = MiSh4RemoveStandbyPage(WantedColor, FALSE);
+            if (PageIndex)
+                return PageIndex;
+#endif
             /* Check the free list */
             ASSERT_LIST_INVARIANT(&MmFreePageListHead);
             PageIndex = MmFreePageListHead.Flink;
@@ -529,7 +539,7 @@ MiRemoveAnyPage(IN ULONG Color)
                 if (PageIndex == LIST_HEAD)
                 {
                     /* Reuse a page that the paging file holds a copy of */
-                    return MiSh4RemoveStandbyPage(WantedColor);
+                    return MiSh4RemoveStandbyPage(WantedColor, TRUE);
                 }
 #endif
                 ASSERT(PageIndex != LIST_HEAD);
@@ -575,6 +585,26 @@ MiRemoveZeroPage(IN ULONG Color)
         return 0;
     }
 
+#if defined(_M_SH)
+    /* A page of the wanted color, even one to zero or one the paging file
+       holds a copy of, rather than a zeroed page of another color */
+    if (MmFreePagesByColor[ZeroedPageList][Color].Flink == LIST_HEAD)
+    {
+        PageIndex = MmFreePagesByColor[FreePageList][Color].Flink;
+        if (PageIndex != LIST_HEAD)
+        {
+            Zero = TRUE;
+            goto RemovePage;
+        }
+        PageIndex = MiSh4RemoveStandbyPage(Color, FALSE);
+        if (PageIndex)
+        {
+            MiZeroPhysicalPage(PageIndex);
+            return PageIndex;
+        }
+    }
+#endif
+
     /* Check the colored zero list */
     PageIndex = MmFreePagesByColor[ZeroedPageList][Color].Flink;
     if (PageIndex == LIST_HEAD)
@@ -598,7 +628,7 @@ MiRemoveZeroPage(IN ULONG Color)
                 if (MmFreePageListHead.Flink == LIST_HEAD)
                 {
                     /* Reuse a page that the paging file holds a copy of */
-                    PageIndex = MiSh4RemoveStandbyPage(Color);
+                    PageIndex = MiSh4RemoveStandbyPage(Color, TRUE);
                     if (PageIndex) MiZeroPhysicalPage(PageIndex);
                     return PageIndex;
                 }
@@ -619,6 +649,9 @@ MiRemoveZeroPage(IN ULONG Color)
         }
     }
 
+#if defined(_M_SH)
+RemovePage:
+#endif
     /* Sanity checks */
     Pfn1 = MI_PFN_ELEMENT(PageIndex);
     ASSERT((Pfn1->u3.e1.PageLocation == FreePageList) ||

@@ -41,6 +41,7 @@
 #include <ndk/rtlfuncs.h>
 
 #include <ndk/ketypes.h>
+#include <ndk/kefuncs.h>
 #include <ndk/psfuncs.h>
 #include <ndk/iofuncs.h>
 #include <ndk/cmfuncs.h>
@@ -2068,6 +2069,7 @@ DcKeepShell(
 static BOOL DcPrepareServices(VOID);
 static VOID DcSetSystemSounds(_In_ HKEY Root, _In_ PCWSTR Prefix);
 static VOID DcSetTrayIcons(VOID);
+static VOID DcSetShellIconDepth(VOID);
 
 /* The session of dcwin32 alone (no winlogon.exe on the card): dcwin32 is
    the logon process and the user's shell launcher */
@@ -2080,6 +2082,7 @@ DcRunShell(VOID)
     DcSetUserSettings();
     DcSetSystemSounds(HKEY_CURRENT_USER, L"");
     DcSetTrayIcons();
+    DcSetShellIconDepth();
     DcLoadNamedPipes();
     DcLoadCdfs();
     if (DcPrepareServices())
@@ -2377,6 +2380,21 @@ DcRegDeleteValue(
 #define DC_SYSTRAY_POWER        0x00000001
 #define DC_SYSTRAY_HOTPLUG      0x00000002
 #define DC_SYSTRAY_VOLUME       0x00000004
+
+/*
+ * The shell's icon lists at 32 bits per pixel whatever the display depth
+ * (Shell Icon BPP, as Windows XP has it): shell32 makes them at the depth
+ * of the screen otherwise, and at 16 bits the icons lose their alpha
+ * channel, which leaves a black outline where their soft shadow was.
+ * Only when the user has no value of their own.
+ */
+static
+VOID
+DcSetShellIconDepth(VOID)
+{
+    DcRegSetString(HKEY_CURRENT_USER, L"Control Panel\\Desktop\\WindowMetrics",
+                   L"Shell Icon BPP", REG_SZ, L"32", TRUE);
+}
 
 static
 VOID
@@ -3738,6 +3756,7 @@ DcRunSessionShell(VOID)
             GetCurrentProcessId(), DcFreeKb());
     DcSetSystemSounds(HKEY_CURRENT_USER, L"");
     DcSetTrayIcons();
+    DcSetShellIconDepth();
     DcRegisterShell();
     DcMarkPhase("session shell registered");
     DcMakeShortcuts();
@@ -4005,6 +4024,471 @@ DcRunTests(VOID)
     DcPrint("dcwin32: test window closed\r\n");
 }
 
+/*
+ * The display at 16 bits per pixel by default (Stage 6b): set once, by the
+ * first start of a build that has the mode, on a registry that already
+ * holds 32 (dreamcast.inf only fills a new one). From then on the user
+ * picks the depth in Display Properties, or DefaultSettings.BitsPerPel.
+ */
+static
+VOID
+DcSetDisplayDepth(VOID)
+{
+    DWORD Done = 0, Type, Size = sizeof(Done);
+    HKEY Key;
+
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\ReactOS-DC", 0, NULL, 0,
+                        KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &Key, NULL) != ERROR_SUCCESS)
+        return;
+    if (RegQueryValueExW(Key, L"DisplayDepthSet", NULL, &Type, (LPBYTE)&Done, &Size) !=
+            ERROR_SUCCESS || Type != REG_DWORD || Size != sizeof(Done) || Done < 1)
+    {
+        DcRegSetDword(HKEY_LOCAL_MACHINE,
+                      L"SYSTEM\\CurrentControlSet\\Services\\dcvideo\\Device0",
+                      L"DefaultSettings.BitsPerPel", 16);
+        Done = 1;
+        RegSetValueExW(Key, L"DisplayDepthSet", 0, REG_DWORD, (const BYTE *)&Done,
+                       sizeof(Done));
+        DcPrint("dcwin32: display set to 16 bits per pixel (once)\r\n");
+    }
+    RegCloseKey(Key);
+}
+
+/*
+ * "dcwin32 gdibench", started by hand on the desktop: times the drawing
+ * operations the desktop is made of, on the screen DC, and writes them to
+ * the debug output. Draws over the screen, then has it all repainted.
+ */
+static LARGE_INTEGER DcBenchFrequency;
+
+/* Processor time of this thread (kernel and user), 100 ns units */
+static ULONGLONG DcBenchCpuStart, DcBenchCpu;
+
+static
+ULONGLONG
+DcBenchThreadTime(VOID)
+{
+    FILETIME Creation, Exit, Kernel, User;
+
+    if (!GetThreadTimes(GetCurrentThread(), &Creation, &Exit, &Kernel, &User))
+        return 0;
+    return (((ULONGLONG)Kernel.dwHighDateTime << 32) | Kernel.dwLowDateTime) +
+           (((ULONGLONG)User.dwHighDateTime << 32) | User.dwLowDateTime);
+}
+
+static
+ULONGLONG
+DcBenchStart(VOID)
+{
+    LARGE_INTEGER Now;
+
+    GdiFlush();
+    DcBenchCpuStart = DcBenchThreadTime();
+    QueryPerformanceCounter(&Now);
+    return Now.QuadPart;
+}
+
+/* Microseconds since Start, after the batched calls are done */
+static
+ULONG
+DcBenchUs(
+    _In_ ULONGLONG Start)
+{
+    LARGE_INTEGER Now;
+
+    GdiFlush();
+    QueryPerformanceCounter(&Now);
+    DcBenchCpu = DcBenchThreadTime() - DcBenchCpuStart;
+    return (ULONG)(((ULONGLONG)Now.QuadPart - Start) * 1000000 / DcBenchFrequency.QuadPart);
+}
+
+static
+VOID
+DcBenchReport(
+    _In_ PCSTR Name,
+    _In_ ULONG Count,
+    _In_ ULONG Us,
+    _In_ ULONG BytesEach)
+{
+    ULONG Each = Count ? Us / Count : 0;
+    ULONG KbPerS = 0, Cpu = 0;
+
+    if (Us)
+    {
+        KbPerS = (ULONG)((ULONGLONG)BytesEach * Count * 1000000 / 1024 / Us);
+        /* Thread times advance by clock ticks (10 ms) */
+        Cpu = (ULONG)(DcBenchCpu / 10 * 100 / Us);
+    }
+    DcPrint("dcwin32: gdibench %-28s %5lu x %7lu us = %8lu us (%lu KB/s), this thread %lu%%\r\n",
+            Name, Count, Each, Us, KbPerS, Cpu);
+}
+
+/*
+ * The profile of a gdibench run: where the processor was, every half
+ * millisecond, in any thread (NtCreateProfile, system wide; the HAL
+ * samples with TMU2). One profile per module of interest, 256-byte
+ * buckets, and one of the whole address space for the totals.
+ */
+#define DC_PROFILE_MAX          12
+#define DC_PROFILE_SHIFT        8
+#define DC_PROFILE_TOP          40
+
+typedef struct _DC_PROFILE
+{
+    CHAR Name[16];
+    ULONG_PTR Base;
+    ULONG Size;
+    ULONG Shift;
+    ULONG Buckets;
+    PULONG Buffer;
+    HANDLE Handle;
+} DC_PROFILE;
+
+static DC_PROFILE DcProfiles[DC_PROFILE_MAX];
+static ULONG DcProfileCount;
+
+static
+VOID
+DcProfileAdd(
+    _In_ PCSTR Name,
+    _In_ ULONG_PTR Base,
+    _In_ ULONG Size,
+    _In_ ULONG Shift)
+{
+    DC_PROFILE *Profile;
+    ULONG Buckets;
+    NTSTATUS Status;
+
+    if (DcProfileCount >= DC_PROFILE_MAX || !Size)
+        return;
+    Profile = &DcProfiles[DcProfileCount];
+    Buckets = (ULONG)((((ULONGLONG)Size) + (1ULL << Shift) - 1) >> Shift);
+    Profile->Buffer = VirtualAlloc(NULL, Buckets * sizeof(ULONG), MEM_COMMIT | MEM_RESERVE,
+                                   PAGE_READWRITE);
+    if (!Profile->Buffer)
+        return;
+    Status = NtCreateProfile(&Profile->Handle, NULL, (PVOID)Base, Size, Shift,
+                             Profile->Buffer, Buckets * sizeof(ULONG), ProfileTime, 1);
+    if (!NT_SUCCESS(Status))
+    {
+        DcPrint("dcwin32: gdibench: no profile of %s (%08lx, %lu bytes), status %08lx\r\n",
+                Name, (ULONG)Base, Size, Status);
+        VirtualFree(Profile->Buffer, 0, MEM_RELEASE);
+        Profile->Buffer = NULL;
+        return;
+    }
+    lstrcpynA(Profile->Name, Name, sizeof(Profile->Name));
+    Profile->Base = Base;
+    Profile->Size = Size;
+    Profile->Shift = Shift;
+    Profile->Buckets = Buckets;
+    DcProfileCount++;
+}
+
+static
+VOID
+DcProfileBegin(VOID)
+{
+    static const PCSTR KernelModules[] =
+        { "ntoskrnl.exe", "hal.dll", "win32k.sys", "framebuf.dll", "ftfd.dll" };
+    static const PCSTR UserModules[] =
+        { "ntdll.dll", "kernel32.dll", "gdi32.dll", "user32.dll" };
+    PRTL_PROCESS_MODULES Modules;
+    BOOLEAN Enabled;
+    NTSTATUS Status;
+    ULONG i, j;
+
+    Status = RtlAdjustPrivilege(SE_SYSTEM_PROFILE_PRIVILEGE, TRUE, FALSE, &Enabled);
+    if (!NT_SUCCESS(Status))
+    {
+        DcPrint("dcwin32: gdibench: no profile privilege, status %08lx\r\n", Status);
+        return;
+    }
+
+    /* The totals: user space, and the kernel's P1 and P3 areas */
+    DcProfileAdd("(everything)", 0, 0xFFFFFFFF, 28);
+
+    Modules = VirtualAlloc(NULL, 0x10000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (Modules &&
+        NT_SUCCESS(NtQuerySystemInformation(SystemModuleInformation, Modules, 0x10000, NULL)))
+    {
+        for (i = 0; i < Modules->NumberOfModules; i++)
+        {
+            PRTL_PROCESS_MODULE_INFORMATION Module = &Modules->Modules[i];
+            PCSTR File = (PCSTR)Module->FullPathName + Module->OffsetToFileName;
+
+            for (j = 0; j < ARRAYSIZE(KernelModules); j++)
+            {
+                if (lstrcmpiA(File, KernelModules[j]) == 0)
+                    DcProfileAdd(KernelModules[j], (ULONG_PTR)Module->ImageBase,
+                                 Module->ImageSize, DC_PROFILE_SHIFT);
+            }
+        }
+    }
+    if (Modules)
+        VirtualFree(Modules, 0, MEM_RELEASE);
+
+    for (j = 0; j < ARRAYSIZE(UserModules); j++)
+    {
+        HMODULE Module = GetModuleHandleA(UserModules[j]);
+        PIMAGE_NT_HEADERS Headers;
+
+        if (!Module)
+            continue;
+        Headers = (PIMAGE_NT_HEADERS)((PUCHAR)Module + ((PIMAGE_DOS_HEADER)Module)->e_lfanew);
+        DcProfileAdd(UserModules[j], (ULONG_PTR)Module, Headers->OptionalHeader.SizeOfImage,
+                     DC_PROFILE_SHIFT);
+    }
+
+    /* Every half millisecond */
+    NtSetIntervalProfile(5000, ProfileTime);
+    for (i = 0; i < DcProfileCount; i++)
+    {
+        Status = NtStartProfile(DcProfiles[i].Handle);
+        if (!NT_SUCCESS(Status))
+            DcPrint("dcwin32: gdibench: profile of %s not started, status %08lx\r\n",
+                    DcProfiles[i].Name, Status);
+    }
+    DcPrint("dcwin32: gdibench: %lu profiles started, %lu KB free\r\n", DcProfileCount,
+            DcFreeKb());
+}
+
+static
+VOID
+DcProfileEnd(VOID)
+{
+    static const PCSTR Areas[16] =
+        { "user", "user", "user", "user", "user", "user", "user", "user",
+          "P1", "P1", "P2", "P2", "P3", "P3", "P4", "P4" };
+    struct
+    {
+        ULONG Count;
+        ULONG Profile;
+        ULONG Bucket;
+    } Top[DC_PROFILE_TOP];
+    ULONG i, j, k, Total = 0, User = 0, P1 = 0, P3 = 0, Covered = 0, Sum;
+
+    if (!DcProfileCount)
+        return;
+    for (i = 0; i < DcProfileCount; i++)
+        NtStopProfile(DcProfiles[i].Handle);
+
+    /* Totals from the whole address space */
+    if (lstrcmpA(DcProfiles[0].Name, "(everything)") == 0)
+    {
+        for (i = 0; i < DcProfiles[0].Buckets; i++)
+        {
+            Total += DcProfiles[0].Buffer[i];
+            if (Areas[i][0] == 'u')
+                User += DcProfiles[0].Buffer[i];
+            else if (Areas[i][1] == '1')
+                P1 += DcProfiles[0].Buffer[i];
+            else if (Areas[i][1] == '3')
+                P3 += DcProfiles[0].Buffer[i];
+        }
+    }
+    DcPrint("dcwin32: profile: %lu samples (every 0.5 ms): user mode %lu, kernel P1 %lu, kernel P3 %lu\r\n",
+            Total, User, P1, P3);
+    if (!Total)
+        Total = 1;
+
+    /* Per module */
+    for (i = 1; i < DcProfileCount; i++)
+    {
+        Sum = 0;
+        for (j = 0; j < DcProfiles[i].Buckets; j++)
+            Sum += DcProfiles[i].Buffer[j];
+        Covered += Sum;
+        DcPrint("dcwin32: profile: %-12s %08lx-%08lx %6lu samples, %3lu.%lu%%\r\n",
+                DcProfiles[i].Name, (ULONG)DcProfiles[i].Base,
+                (ULONG)(DcProfiles[i].Base + DcProfiles[i].Size), Sum,
+                Sum * 1000 / Total / 10, Sum * 1000 / Total % 10);
+    }
+    DcPrint("dcwin32: profile: elsewhere %lu samples\r\n",
+            Total > Covered ? Total - Covered : 0);
+
+    /* The busiest buckets */
+    RtlZeroMemory(Top, sizeof(Top));
+    for (i = 1; i < DcProfileCount; i++)
+    {
+        for (j = 0; j < DcProfiles[i].Buckets; j++)
+        {
+            ULONG Count = DcProfiles[i].Buffer[j];
+
+            if (Count <= Top[DC_PROFILE_TOP - 1].Count)
+                continue;
+            for (k = DC_PROFILE_TOP - 1; k > 0 && Top[k - 1].Count < Count; k--)
+                Top[k] = Top[k - 1];
+            Top[k].Count = Count;
+            Top[k].Profile = i;
+            Top[k].Bucket = j;
+        }
+    }
+    for (k = 0; k < DC_PROFILE_TOP && Top[k].Count; k++)
+    {
+        DC_PROFILE *Profile = &DcProfiles[Top[k].Profile];
+
+        DcPrint("dcwin32: profile: %2lu %-12s +%06lx (%08lx) %6lu %3lu.%lu%%\r\n",
+                k + 1, Profile->Name, Top[k].Bucket << Profile->Shift,
+                (ULONG)(Profile->Base + (Top[k].Bucket << Profile->Shift)), Top[k].Count,
+                Top[k].Count * 1000 / Total / 10, Top[k].Count * 1000 / Total % 10);
+    }
+
+    for (i = 0; i < DcProfileCount; i++)
+    {
+        NtClose(DcProfiles[i].Handle);
+        VirtualFree(DcProfiles[i].Buffer, 0, MEM_RELEASE);
+    }
+    DcProfileCount = 0;
+}
+
+static
+VOID
+DcRunGdiBench(VOID)
+{
+    static const CHAR Text[] = "The quick brown fox jumps over the lazy dog 0123456789";
+    HDC Dc, MemDc = NULL;
+    HBITMAP Bitmap = NULL, OldBitmap = NULL;
+    HBRUSH Brushes[2];
+    ULONGLONG Start;
+    ULONG Bpp, Pixel, Frame, Width, Height, i, Total = 0, Us;
+    int OldMode;
+
+    QueryPerformanceFrequency(&DcBenchFrequency);
+    Dc = GetDC(NULL);
+    if (!Dc || !DcBenchFrequency.QuadPart)
+    {
+        DcPrint("dcwin32: gdibench: no screen DC, error %lu\r\n", GetLastError());
+        return;
+    }
+    Bpp = GetDeviceCaps(Dc, BITSPIXEL) * GetDeviceCaps(Dc, PLANES);
+    Width = GetDeviceCaps(Dc, HORZRES);
+    Height = GetDeviceCaps(Dc, VERTRES);
+    Pixel = (Bpp + 7) / 8;
+    Frame = Width * Height * Pixel;
+    DcPrint("dcwin32: gdibench on %lux%lu, %lu bits per pixel, %lu KB free\r\n",
+            Width, Height, Bpp, DcFreeKb());
+
+    Brushes[0] = CreateSolidBrush(RGB(0x20, 0x40, 0xA0));
+    Brushes[1] = CreateSolidBrush(RGB(0xC0, 0x80, 0x20));
+    MemDc = CreateCompatibleDC(Dc);
+    Bitmap = CreateCompatibleBitmap(Dc, Width, Height);
+    if (MemDc && Bitmap)
+        OldBitmap = SelectObject(MemDc, Bitmap);
+
+    DcProfileBegin();
+
+    /* Full screen fills: the bandwidth of writes to the video RAM */
+    Start = DcBenchStart();
+    for (i = 0; i < 20; i++)
+    {
+        SelectObject(Dc, Brushes[i & 1]);
+        PatBlt(Dc, 0, 0, Width, Height, PATCOPY);
+    }
+    Us = DcBenchUs(Start);
+    Total += Us;
+    DcBenchReport("fill, full screen", 20, Us, Frame);
+
+    /* Small fills: the cost of a call (menus, buttons, list items) */
+    Start = DcBenchStart();
+    for (i = 0; i < 1000; i++)
+    {
+        SelectObject(Dc, Brushes[i & 1]);
+        PatBlt(Dc, (i * 37) % (Width - 16), (i * 23) % (Height - 16), 16, 16, PATCOPY);
+    }
+    Us = DcBenchUs(Start);
+    Total += Us;
+    DcBenchReport("fill, 16x16", 1000, Us, 16 * 16 * Pixel);
+
+    /* Scrolling: screen to screen, reads and writes of the video RAM */
+    Start = DcBenchStart();
+    for (i = 0; i < 20; i++)
+        BitBlt(Dc, 0, 0, Width, Height - 16, Dc, 0, 16, SRCCOPY);
+    Us = DcBenchUs(Start);
+    Total += Us;
+    DcBenchReport("scroll, screen to screen", 20, Us, (Height - 16) * Width * Pixel);
+
+    /* Moving a window: screen to screen, sideways */
+    Start = DcBenchStart();
+    for (i = 0; i < 20; i++)
+        BitBlt(Dc, (i & 1) ? 8 : 0, 40, 400, 300, Dc, (i & 1) ? 0 : 8, 40, SRCCOPY);
+    Us = DcBenchUs(Start);
+    Total += Us;
+    DcBenchReport("move 400x300, screen", 20, Us, 400 * 300 * Pixel);
+
+    if (OldBitmap)
+    {
+        /* Saving what a menu covers: screen to memory, reads the video RAM */
+        Start = DcBenchStart();
+        for (i = 0; i < 10; i++)
+            BitBlt(MemDc, 0, 0, Width, Height, Dc, 0, 0, SRCCOPY);
+        Us = DcBenchUs(Start);
+        Total += Us;
+        DcBenchReport("screen to memory", 10, Us, Frame);
+
+        /* Painting from a back buffer: memory to screen */
+        Start = DcBenchStart();
+        for (i = 0; i < 10; i++)
+            BitBlt(Dc, 0, 0, Width, Height, MemDc, 0, 0, SRCCOPY);
+        Us = DcBenchUs(Start);
+        Total += Us;
+        DcBenchReport("memory to screen", 10, Us, Frame);
+
+        /* Icons and small bitmaps */
+        Start = DcBenchStart();
+        for (i = 0; i < 1000; i++)
+            BitBlt(Dc, (i * 41) % (Width - 32), (i * 29) % (Height - 32), 32, 32,
+                   MemDc, (i * 7) % (Width - 32), (i * 11) % (Height - 32), SRCCOPY);
+        Us = DcBenchUs(Start);
+        Total += Us;
+        DcBenchReport("32x32, memory to screen", 1000, Us, 32 * 32 * Pixel);
+
+        /* Inverting a selection: read, change and write the video RAM */
+        Start = DcBenchStart();
+        for (i = 0; i < 20; i++)
+            PatBlt(Dc, 0, 0, Width, Height, DSTINVERT);
+        Us = DcBenchUs(Start);
+        Total += Us;
+        DcBenchReport("invert, full screen", 20, Us, Frame);
+    }
+
+    /* Text: the system font, transparent and opaque */
+    SetTextColor(Dc, RGB(0xFF, 0xFF, 0xFF));
+    SetBkColor(Dc, RGB(0x00, 0x00, 0x80));
+    OldMode = SetBkMode(Dc, TRANSPARENT);
+    Start = DcBenchStart();
+    for (i = 0; i < 300; i++)
+        TextOutA(Dc, (i * 13) % (Width / 2), (i * 17) % (Height - 20), Text, sizeof(Text) - 1);
+    Us = DcBenchUs(Start);
+    Total += Us;
+    DcBenchReport("text, transparent (54 ch)", 300, Us, 0);
+    SetBkMode(Dc, OPAQUE);
+    Start = DcBenchStart();
+    for (i = 0; i < 300; i++)
+        TextOutA(Dc, (i * 13) % (Width / 2), (i * 17) % (Height - 20), Text, sizeof(Text) - 1);
+    Us = DcBenchUs(Start);
+    Total += Us;
+    DcBenchReport("text, opaque (54 ch)", 300, Us, 0);
+    SetBkMode(Dc, OldMode);
+
+    DcProfileEnd();
+    DcPrint("dcwin32: gdibench done, %lu bits per pixel, %lu ms in all\r\n", Bpp, Total / 1000);
+
+    if (OldBitmap)
+        SelectObject(MemDc, OldBitmap);
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    if (MemDc)
+        DeleteDC(MemDc);
+    SelectObject(Dc, GetStockObject(WHITE_BRUSH));
+    DeleteObject(Brushes[0]);
+    DeleteObject(Brushes[1]);
+    ReleaseDC(NULL, Dc);
+
+    /* Have the desktop and every window paint again */
+    RedrawWindow(NULL, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+}
+
 DWORD
 WINAPI
 DcWin32Startup(VOID)
@@ -4048,6 +4532,13 @@ DcWin32Startup(VOID)
         ExitProcess(0);
     }
 
+    /* Started by hand: the drawing speed of the display */
+    if (strstr(CommandLine, " gdibench"))
+    {
+        DcRunGdiBench();
+        ExitProcess(0);
+    }
+
     /* The shell of a logon session, started by userinit */
     if (strstr(CommandLine, " shell"))
     {
@@ -4059,6 +4550,7 @@ DcWin32Startup(VOID)
     DcPrint("\r\ndcwin32: ReactOS on the Dreamcast (SH-4), initial command, process %lu\r\n",
             GetCurrentProcessId());
     DcCensus("at dcwin32 start");
+    DcSetDisplayDepth();
     if (DcLogonAvailable())
     {
         DcRunLogon();

@@ -2662,13 +2662,29 @@ VOID NTAPI MiSh4FreePageFilePage(_In_ ULONG PageFileIndex, _In_ ULONG_PTR PageFi
 NTSTATUS NTAPI MiSh4WritePageFileRun(_In_ PPFN_NUMBER Pages, _In_ ULONG Count, _In_ ULONG PageFileIndex, _In_ ULONG_PTR PageFileOffset);
 
 /* mm/ARM3/sh4/pagewrt.c */
-PFN_NUMBER NTAPI MiSh4RemoveStandbyPage(_In_ ULONG Color);
+PFN_NUMBER NTAPI MiSh4RemoveStandbyPage(_In_ ULONG Color, _In_ BOOLEAN AnyColor);
+
+/* The page color an address needs: a page of another color is mapped
+   uncached (sh4/init.c), and code or data that the processor then reads
+   from it runs several times slower */
+#define MI_SH4_ADDRESS_COLOR(Address) (MI_SH4_CACHE_COLOR(Address) & MmSecondaryColorMask)
+
+/* Color for the next page MmAllocPage hands out (the ROS memory manager
+   does not tell it the address); -1 when none. A race only costs a page
+   of another color. */
+extern volatile LONG MiSh4NextPageColor;
+#define MI_SH4_SET_NEXT_COLOR(Color) \
+    InterlockedExchange((PLONG)&MiSh4NextPageColor, (LONG)(Color))
+
+/* Mappings made uncached because of their color: user, kernel */
+extern ULONG MiSh4ColorMismatches[2];
 VOID NTAPI MiSh4ReleasePageFileCopy(_In_ PMMPFN Pfn1);
 BOOLEAN NTAPI MiSh4IsReusableStandbyPage(_In_ PMMPFN Pfn1);
 VOID NTAPI MiSh4FreeStandbyPage(_In_ PMMPFN Pfn1);
 
 /* Diagnostic: the last pages trimmed ('T'), written to the paging file
-   ('W') and reused from the standby list ('R') */
+   ('W'), reused from the standby list ('R'), zeroed by MiZeroPhysicalPage
+   ('Z'), by MiZeroPfn ('z') and by the zero page thread ('Y') */
 VOID NTAPI MiSh4TracePfn(_In_ PFN_NUMBER PageFrameIndex, _In_ ULONG Event);
 VOID NTAPI MiSh4ReportPfn(_In_ PFN_NUMBER PageFrameIndex);
 #endif

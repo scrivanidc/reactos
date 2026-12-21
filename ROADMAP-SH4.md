@@ -349,6 +349,44 @@ PORTING-SH4.md, history in `git log`):
     difference beyond the trimmer's 0.6 to 2.4 MB swing.
   - Mm diagnostics kept from crashes seen once during this stage (a PFN
     assertion, a garbage PTE): they have not fired since.
+* 2026-12-21: Shut Down no longer bugchecks with FAT_FILE_SYSTEM: the
+  paging files stay open until power off, as on Windows (ca1783de).
+* Stage 6b, first part (console-confirmed, build 20261221_1951, tag
+  console-ok-stage6b-16bpp): 16 bits per pixel by default, 32 switchable
+  live and kept across reboots; the 2D benchmark (`dcwin32 gdibench`)
+  takes 7.7 s in all at 16 bpp (23.8 s before the page color fix), 11.3 s
+  at 32 bpp.
+  - dcvideo.sys: modes 0 (32 bpp, 0888) and 1 (16 bpp, 565); the frame
+    buffer mapped cached write-through (Device0\DcVramCache, default 1:
+    fills 3.7x faster than uncached); mode 0 restored at a bugcheck.
+  - win32k saves the display settings to the adapter key from
+    DEVICEMAP\VIDEO (it went through the monitor list, empty here, so a
+    change never reached the registry).
+  - Page colors: a page is taken from the free, zeroed or standby lists
+    in the cache color of the address it is mapped at (demand-zero, copy
+    on write, PEB/TEB, kernel stacks, nonpaged pool, driver and section
+    pages), so it no longer has to be mapped uncached. The run-to-run 2.4x
+    slowdowns were win32k's own pages mapped uncached for their color.
+    Trace: "Mm colors" (pages mapped uncached) before each "Mm trim".
+  - Profiler: the HAL's TMU2 drives KeProfileInterrupt (NtCreateProfile);
+    gdibench prints the top 256-byte buckets of the kernel and user
+    modules. At 16 bpp win32k takes 79% of the samples, ftfd 9%.
+  - Icons with an alpha channel keep a 32-bit color bitmap at any display
+    depth (user32 cursoricon.c), as on Windows; win32k selects a 32-bit
+    bitmap into a memory DC of a 16-bit display; comctl32's
+    ImageList_GetIcon keeps 32 bits for a 32-bit list. The soft icon
+    shadows and the shortcut arrow show at 16 bpp ("Shell Icon BPP" 32 is
+    set once by dcwin32).
+  - Alignment fixups split a misaligned 32-bit access at an even address
+    in halfwords: video RAM drops byte writes (the display applet's
+    monitor came out striped yellow); DIB_16BPP_TransparentBlt writes one
+    pixel at a time. memcpy and memset write halfwords at their edges.
+  - Zeroing a page through its P1 address now writes back the cache lines
+    before it is mapped uncached (stale dirty lines overwrote it later).
+  - The temporary timing traces in mciavi32 and MME-Buddy are gone.
+  - Left for this stage: the text path in win32k (per-glyph surfaces,
+    BltMask), 16 bpp fill and line fast paths, store queues, the taskbar
+    button without an icon after a live mode switch.
 
 ### Open issues (found in the stage 3 tests)
 

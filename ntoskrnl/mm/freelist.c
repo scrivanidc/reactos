@@ -628,7 +628,17 @@ MmAllocPage(ULONG Type)
     }
 #endif
 
+#if defined(_M_SH)
+    {
+        /* The color of the address the caller will map it at, if it told */
+        LONG Color = InterlockedExchange((PLONG)&MiSh4NextPageColor, -1);
+
+        PfnOffset = MiRemoveZeroPage((Color >= 0) ? ((ULONG)Color & MmSecondaryColorMask)
+                                                  : MI_GET_NEXT_COLOR());
+    }
+#else
     PfnOffset = MiRemoveZeroPage(MI_GET_NEXT_COLOR());
+#endif
     if (!PfnOffset)
     {
         MiReleasePfnLock(OldIrql);

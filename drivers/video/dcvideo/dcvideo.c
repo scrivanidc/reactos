@@ -6,27 +6,37 @@
  *
  * Stands for the video port driver and a miniport: creates \Device\Video0,
  * registers it in HARDWARE\DEVICEMAP\VIDEO for win32k, and answers the
- * IOCTL_VIDEO_* requests of the display driver (framebuf.dll) with the one
- * mode the boot stub programs: 640x480, 32 bits per pixel (x8r8g8b8), in
- * video RAM at physical 0x05000000. The display driver runs in kernel mode,
- * so the frame buffer is given through its uncached P2 alias, which needs
- * no mapping.
+ * IOCTL_VIDEO_* requests of the display driver (framebuf.dll). Two modes,
+ * both 640x480 in video RAM at physical 0x05000000:
+ *   0  32 bits per pixel (x8r8g8b8), the one the boot stub programs;
+ *   1  16 bits per pixel (r5g6b5): half the bytes to move for every
+ *      drawing operation, which is what the SH-4 spends its time on.
+ * Setting a mode reprograms the pixel format and the displayed size of the
+ * framebuffer; the timings the boot stub chose (VGA or interlaced TV)
+ * stay.
+ *
+ * The display driver runs in kernel mode and is given a mapping of the
+ * framebuffer. By default it is cached write-through (the memory manager
+ * maps device memory that way when asked for a cached mapping): writes
+ * still reach the video RAM at once, but reads (screen to screen copies,
+ * blending, the pixels under the pointer) come from the cache instead of
+ * the slow bus. DcVramCache = 0 (REG_DWORD, in the Device0 key) gives the
+ * uncached P2 alias instead, as before.
  */
 
 #include <ntddk.h>
 #include <ntddvdeo.h>
 #include <drivers/sh4/dcpnp.h>
+#include <sh4/dreamcast.h>
 
 #define NDEBUG
 #include <debug.h>
 
 #define DCVIDEO_WIDTH           640
 #define DCVIDEO_HEIGHT          480
-#define DCVIDEO_BPP             32
-#define DCVIDEO_STRIDE          (DCVIDEO_WIDTH * DCVIDEO_BPP / 8)
-#define DCVIDEO_VRAM_PHYSICAL   0x05000000UL
-#define DCVIDEO_VRAM_SIZE       (8 * 1024 * 1024)
-#define DCVIDEO_VRAM_P2         ((PVOID)(0xA0000000UL | DCVIDEO_VRAM_PHYSICAL))
+#define DCVIDEO_MAX_STRIDE      (DCVIDEO_WIDTH * 4)
+#define DCVIDEO_FRAME_SIZE      (DCVIDEO_MAX_STRIDE * DCVIDEO_HEIGHT)
+#define DCVIDEO_VRAM_P2         ((PVOID)(0xA0000000UL | PVR_VRAM_PHYS_BASE))
 #define DCVIDEO_TAG             'diVD'
 
 /* Where the display driver configuration lives (dreamcast.inf) */
@@ -36,30 +46,137 @@
 DRIVER_INITIALIZE DriverEntry;
 
 /* ntoskrnl inbv.c (ndk/inbvfuncs.h, not available to drivers) */
-VOID NTAPI InbvNotifyDisplayOwnershipLost(_In_opt_ PVOID Callback);
+typedef BOOLEAN (NTAPI *DCVIDEO_RESET_DISPLAY)(_In_ ULONG Columns, _In_ ULONG Rows);
+VOID NTAPI InbvNotifyDisplayOwnershipLost(_In_opt_ DCVIDEO_RESET_DISPLAY Callback);
+
+typedef struct _DCVIDEO_MODE
+{
+    ULONG BitsPerPixel;
+    ULONG Depth;            /* PVR_FB_DEPTH_* */
+    ULONG RedMask;
+    ULONG GreenMask;
+    ULONG BlueMask;
+    UCHAR RedBits;
+    UCHAR GreenBits;
+    UCHAR BlueBits;
+} DCVIDEO_MODE;
+
+static const DCVIDEO_MODE DcVideoModes[] =
+{
+    { 32, PVR_FB_DEPTH_RGB0888, 0x00FF0000, 0x0000FF00, 0x000000FF, 8, 8, 8 },
+    { 16, PVR_FB_DEPTH_RGB565,  0x0000F800, 0x000007E0, 0x0000001F, 5, 6, 5 },
+};
+
+#define DCVIDEO_MODE_COUNT      (sizeof(DcVideoModes) / sizeof(DcVideoModes[0]))
+
+/* The mode on the screen (the boot stub's is mode 0) */
+static ULONG DcVideoCurrentMode;
+
+/* The framebuffer as the display driver sees it */
+static PVOID DcVideoFrameBuffer = DCVIDEO_VRAM_P2;
+
+static
+ULONG
+DcVideoStride(
+    _In_ ULONG ModeIndex)
+{
+    return DCVIDEO_WIDTH * DcVideoModes[ModeIndex].BitsPerPixel / 8;
+}
+
+static
+ULONG
+DcVideoRead(
+    _In_ ULONG Offset)
+{
+    return READ_REGISTER_ULONG((volatile ULONG *)PVR_REG(Offset));
+}
+
+static
+VOID
+DcVideoWrite(
+    _In_ ULONG Offset,
+    _In_ ULONG Value)
+{
+    WRITE_REGISTER_ULONG((volatile ULONG *)PVR_REG(Offset), Value);
+}
+
+/* Pixel format and displayed size of a mode; also called at a bug check,
+   so registers only */
+static
+VOID
+DcVideoProgramMode(
+    _In_ ULONG ModeIndex)
+{
+    ULONG Pitch = DcVideoStride(ModeIndex);
+    ULONG Words = Pitch / 4;
+    BOOLEAN Interlaced = (DcVideoRead(PVR_IL_CFG) & PVR_IL_CFG_INTERLACE) != 0;
+    ULONG Value;
+
+    /* Displayed size: line length in 32-bit words, line count and the
+       modulo between lines; in interlaced mode each field skips one line
+       (boot/sh4/video.c) */
+    Value = Words - 1;
+    if (Interlaced)
+    {
+        Value |= ((Words + 1) << 20) | (((DCVIDEO_HEIGHT / 2) - 1) << 10);
+        DcVideoWrite(PVR_FB_IL_ADDR, DcVideoRead(PVR_FB_ADDR) + Pitch);
+    }
+    else
+    {
+        Value |= (1 << 20) | ((DCVIDEO_HEIGHT - 1) << 10);
+    }
+    DcVideoWrite(PVR_FB_SIZE, Value);
+    DcVideoWrite(PVR_RENDER_MODULO, Pitch / 8);
+
+    Value = DcVideoRead(PVR_FB_CFG_1) & ~(3UL << PVR_FB_CFG_1_DEPTH_SHIFT);
+    Value |= DcVideoModes[ModeIndex].Depth << PVR_FB_CFG_1_DEPTH_SHIFT;
+    DcVideoWrite(PVR_FB_CFG_1, Value);
+
+    DcVideoCurrentMode = ModeIndex;
+}
+
+/* A bug check takes the screen back for the boot video driver, which draws
+   in the boot stub's mode */
+static
+BOOLEAN
+NTAPI
+DcVideoResetDisplay(
+    _In_ ULONG Columns,
+    _In_ ULONG Rows)
+{
+    UNREFERENCED_PARAMETER(Columns);
+    UNREFERENCED_PARAMETER(Rows);
+
+    if (DcVideoCurrentMode != 0)
+        DcVideoProgramMode(0);
+    return TRUE;
+}
 
 static
 VOID
 DcVideoModeInformation(
+    _In_ ULONG ModeIndex,
     _Out_ PVIDEO_MODE_INFORMATION Mode)
 {
+    const DCVIDEO_MODE *Format = &DcVideoModes[ModeIndex];
+
     RtlZeroMemory(Mode, sizeof(*Mode));
     Mode->Length = sizeof(*Mode);
-    Mode->ModeIndex = 0;
+    Mode->ModeIndex = ModeIndex;
     Mode->VisScreenWidth = DCVIDEO_WIDTH;
     Mode->VisScreenHeight = DCVIDEO_HEIGHT;
-    Mode->ScreenStride = DCVIDEO_STRIDE;
+    Mode->ScreenStride = DcVideoStride(ModeIndex);
     Mode->NumberOfPlanes = 1;
-    Mode->BitsPerPlane = DCVIDEO_BPP;
+    Mode->BitsPerPlane = Format->BitsPerPixel;
     Mode->Frequency = 60;
     Mode->XMillimeter = 320;
     Mode->YMillimeter = 240;
-    Mode->NumberRedBits = 8;
-    Mode->NumberGreenBits = 8;
-    Mode->NumberBlueBits = 8;
-    Mode->RedMask = 0x00FF0000;
-    Mode->GreenMask = 0x0000FF00;
-    Mode->BlueMask = 0x000000FF;
+    Mode->NumberRedBits = Format->RedBits;
+    Mode->NumberGreenBits = Format->GreenBits;
+    Mode->NumberBlueBits = Format->BlueBits;
+    Mode->RedMask = Format->RedMask;
+    Mode->GreenMask = Format->GreenMask;
+    Mode->BlueMask = Format->BlueMask;
     Mode->AttributeFlags = VIDEO_MODE_COLOR | VIDEO_MODE_GRAPHICS;
     Mode->VideoMemoryBitmapWidth = DCVIDEO_WIDTH;
     Mode->VideoMemoryBitmapHeight = DCVIDEO_HEIGHT;
@@ -111,34 +228,54 @@ DcVideoDeviceControl(
 
             if (OutputLength < sizeof(VIDEO_NUM_MODES))
                 return DcVideoComplete(Irp, STATUS_BUFFER_TOO_SMALL, 0);
-            Modes->NumModes = 1;
+            Modes->NumModes = DCVIDEO_MODE_COUNT;
             Modes->ModeInformationLength = sizeof(VIDEO_MODE_INFORMATION);
             return DcVideoComplete(Irp, STATUS_SUCCESS, sizeof(VIDEO_NUM_MODES));
         }
 
         case IOCTL_VIDEO_QUERY_AVAIL_MODES:
+        {
+            PVIDEO_MODE_INFORMATION Modes = Buffer;
+            ULONG i;
+
+            if (OutputLength < DCVIDEO_MODE_COUNT * sizeof(VIDEO_MODE_INFORMATION))
+                return DcVideoComplete(Irp, STATUS_BUFFER_TOO_SMALL, 0);
+            for (i = 0; i < DCVIDEO_MODE_COUNT; i++)
+                DcVideoModeInformation(i, &Modes[i]);
+            return DcVideoComplete(Irp, STATUS_SUCCESS,
+                                   DCVIDEO_MODE_COUNT * sizeof(VIDEO_MODE_INFORMATION));
+        }
+
         case IOCTL_VIDEO_QUERY_CURRENT_MODE:
             if (OutputLength < sizeof(VIDEO_MODE_INFORMATION))
                 return DcVideoComplete(Irp, STATUS_BUFFER_TOO_SMALL, 0);
-            DcVideoModeInformation(Buffer);
+            DcVideoModeInformation(DcVideoCurrentMode, Buffer);
             return DcVideoComplete(Irp, STATUS_SUCCESS, sizeof(VIDEO_MODE_INFORMATION));
 
         case IOCTL_VIDEO_SET_CURRENT_MODE:
-            /* The boot stub programmed the only mode */
-            if ((InputLength < sizeof(VIDEO_MODE)) ||
-                ((((PVIDEO_MODE)Buffer)->RequestedMode & ~VIDEO_MODE_NO_ZERO_MEMORY) != 0))
-            {
+        {
+            ULONG ModeIndex;
+
+            if (InputLength < sizeof(VIDEO_MODE))
                 return DcVideoComplete(Irp, STATUS_INVALID_PARAMETER, 0);
-            }
+            ModeIndex = ((PVIDEO_MODE)Buffer)->RequestedMode & ~VIDEO_MODE_NO_ZERO_MEMORY;
+            if (ModeIndex >= DCVIDEO_MODE_COUNT)
+                return DcVideoComplete(Irp, STATUS_INVALID_PARAMETER, 0);
+
             /* The display driver owns the screen from now on: the boot
                video driver (and the screen debug output through it) must
                not draw over it any more, as videoprt does on the first
                open. A bug check takes the display back. */
-            InbvNotifyDisplayOwnershipLost(NULL);
+            InbvNotifyDisplayOwnershipLost(DcVideoResetDisplay);
 
+            DcVideoProgramMode(ModeIndex);
             if (!(((PVIDEO_MODE)Buffer)->RequestedMode & VIDEO_MODE_NO_ZERO_MEMORY))
-                RtlZeroMemory(DCVIDEO_VRAM_P2, DCVIDEO_STRIDE * DCVIDEO_HEIGHT);
+                RtlZeroMemory(DcVideoFrameBuffer, DcVideoStride(ModeIndex) * DCVIDEO_HEIGHT);
+            DPRINT1("DcVideo: mode %lu: %ux%u, %lu bits per pixel\n",
+                    ModeIndex, DCVIDEO_WIDTH, DCVIDEO_HEIGHT,
+                    DcVideoModes[ModeIndex].BitsPerPixel);
             return DcVideoComplete(Irp, STATUS_SUCCESS, 0);
+        }
 
         case IOCTL_VIDEO_RESET_DEVICE:
         case IOCTL_VIDEO_UNMAP_VIDEO_MEMORY:
@@ -147,14 +284,15 @@ DcVideoDeviceControl(
 
         case IOCTL_VIDEO_MAP_VIDEO_MEMORY:
         {
+            /* The mapping made at load time stays for good */
             PVIDEO_MEMORY_INFORMATION Memory = Buffer;
 
             if (OutputLength < sizeof(VIDEO_MEMORY_INFORMATION))
                 return DcVideoComplete(Irp, STATUS_BUFFER_TOO_SMALL, 0);
-            Memory->VideoRamBase = DCVIDEO_VRAM_P2;
-            Memory->VideoRamLength = DCVIDEO_VRAM_SIZE;
-            Memory->FrameBufferBase = DCVIDEO_VRAM_P2;
-            Memory->FrameBufferLength = DCVIDEO_STRIDE * DCVIDEO_HEIGHT;
+            Memory->VideoRamBase = DcVideoFrameBuffer;
+            Memory->VideoRamLength = DCVIDEO_FRAME_SIZE;
+            Memory->FrameBufferBase = DcVideoFrameBuffer;
+            Memory->FrameBufferLength = DcVideoStride(DcVideoCurrentMode) * DCVIDEO_HEIGHT;
             return DcVideoComplete(Irp, STATUS_SUCCESS, sizeof(VIDEO_MEMORY_INFORMATION));
         }
 
@@ -222,6 +360,36 @@ DcVideoRegisterDevice(VOID)
     return Status;
 }
 
+/* The framebuffer mapping for the display driver (see the top) */
+static
+VOID
+DcVideoMapFrameBuffer(VOID)
+{
+    RTL_QUERY_REGISTRY_TABLE Table[2];
+    ULONG Cached = 1, Default = 1;
+    PHYSICAL_ADDRESS Physical;
+    PVOID Mapping;
+
+    RtlZeroMemory(Table, sizeof(Table));
+    Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    Table[0].Name = L"DcVramCache";
+    Table[0].EntryContext = &Cached;
+    Table[0].DefaultType = REG_DWORD;
+    Table[0].DefaultData = &Default;
+    Table[0].DefaultLength = sizeof(ULONG);
+    RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE, DCVIDEO_SETTINGS_KEY, Table, NULL, NULL);
+
+    if (!Cached)
+        return;
+
+    Physical.QuadPart = PVR_VRAM_PHYS_BASE;
+    Mapping = MmMapIoSpace(Physical, DCVIDEO_FRAME_SIZE, MmCached);
+    if (Mapping)
+        DcVideoFrameBuffer = Mapping;
+    else
+        DPRINT1("DcVideo: cannot map the frame buffer cached, using it uncached\n");
+}
+
 NTSTATUS
 NTAPI
 DriverEntry(
@@ -257,7 +425,9 @@ DriverEntry(
         return Status;
     }
 
-    DPRINT1("DcVideo: %ux%u, %u bits per pixel, frame buffer at %p\n",
-            DCVIDEO_WIDTH, DCVIDEO_HEIGHT, DCVIDEO_BPP, DCVIDEO_VRAM_P2);
+    DcVideoMapFrameBuffer();
+    DPRINT1("DcVideo: %ux%u, %lu modes, frame buffer at %p (%s)\n",
+            DCVIDEO_WIDTH, DCVIDEO_HEIGHT, (ULONG)DCVIDEO_MODE_COUNT, DcVideoFrameBuffer,
+            (DcVideoFrameBuffer == DCVIDEO_VRAM_P2) ? "uncached" : "cached write-through");
     return STATUS_SUCCESS;
 }

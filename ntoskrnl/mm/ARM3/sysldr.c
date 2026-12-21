@@ -186,7 +186,11 @@ MiLoadImageSection(_Inout_ PSECTION *SectionPtr,
 #endif
 
         /* Grab a page */
+#if defined(_M_SH)
+        PageFrameIndex = MiRemoveAnyPage(MI_SH4_ADDRESS_COLOR(MiPteToAddress(PointerPte)));
+#else
         PageFrameIndex = MiRemoveAnyPage(MI_GET_NEXT_COLOR());
+#endif
 
         /* Initialize its PFN entry */
         MiInitializePfn(PageFrameIndex, PointerPte, TRUE);

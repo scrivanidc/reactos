@@ -1357,6 +1357,10 @@ MmMakeSegmentResident(
             RtlZeroMemory(Pages, BYTES_TO_PAGES(ReadLength) * sizeof(PFN_NUMBER));
             for (UINT i = 0; i < BYTES_TO_PAGES(ReadLength); i++)
             {
+#if defined(_M_SH)
+                MI_SH4_SET_NEXT_COLOR(MI_SH4_ADDRESS_COLOR((ULONG_PTR)(ChunkOffset + (LONGLONG)i * PAGE_SIZE) +
+                    ((Segment->SegFlags & MM_DATAFILE_SEGMENT) ? 0 : Segment->Image.VirtualAddress)));
+#endif
                 Status = MmRequestPageMemoryConsumer(MC_USER, FALSE, &Pages[i]);
                 if (!NT_SUCCESS(Status))
                 {
@@ -1651,6 +1655,9 @@ MmNotPresentFaultSectionView(PMMSUPPORT AddressSpace,
         MI_SET_USAGE(MI_USAGE_SECTION);
         if (Process) MI_SET_PROCESS2(Process->ImageFileName);
         if (!Process) MI_SET_PROCESS2("Kernel Section");
+#if defined(_M_SH)
+        MI_SH4_SET_NEXT_COLOR(MI_SH4_ADDRESS_COLOR(Address));
+#endif
         Status = MmRequestPageMemoryConsumer(MC_USER, TRUE, &Page);
         if (!NT_SUCCESS(Status))
         {
@@ -1772,6 +1779,9 @@ MmNotPresentFaultSectionView(PMMSUPPORT AddressSpace,
             MI_SET_USAGE(MI_USAGE_SECTION);
             if (Process) MI_SET_PROCESS2(Process->ImageFileName);
             if (!Process) MI_SET_PROCESS2("Kernel Section");
+#if defined(_M_SH)
+            MI_SH4_SET_NEXT_COLOR(MI_SH4_ADDRESS_COLOR(Address));
+#endif
             Status = MmRequestPageMemoryConsumer(MC_USER, FALSE, &Page);
             if (!NT_SUCCESS(Status))
             {
@@ -1839,6 +1849,9 @@ MmNotPresentFaultSectionView(PMMSUPPORT AddressSpace,
             return STATUS_MM_RESTART_OPERATION;
         }
 
+#if defined(_M_SH)
+        MI_SH4_SET_NEXT_COLOR(MI_SH4_ADDRESS_COLOR(Address));
+#endif
         Status = MmRequestPageMemoryConsumer(MC_USER, TRUE, &Page);
         if (!NT_SUCCESS(Status))
         {
@@ -2038,6 +2051,9 @@ MmAccessFaultSectionView(PMMSUPPORT AddressSpace,
     /*
      * Allocate a page
      */
+#if defined(_M_SH)
+    MI_SH4_SET_NEXT_COLOR(MI_SH4_ADDRESS_COLOR(PAddress));
+#endif
     Status = MmRequestPageMemoryConsumer(MC_USER, TRUE, &NewPage);
     if (!NT_SUCCESS(Status))
     {

@@ -60,8 +60,16 @@ MMPTE PrototypePte = {{(MM_READWRITE << MM_PTE_SOFTWARE_PROTECTION_BITS) |
 /* Template PTE for decommited page */
 MMPTE MmDecommittedPte = {{MM_DECOMMIT << MM_PTE_SOFTWARE_PROTECTION_BITS}};
 
-/* Mappings made uncached because of a cache color mismatch */
-ULONG MiSh4ColorMismatches;
+/* Mappings made uncached because of a cache color mismatch: user, kernel */
+ULONG MiSh4ColorMismatches[2];
+
+/* See MI_SH4_SET_NEXT_COLOR */
+volatile LONG MiSh4NextPageColor = -1;
+
+/* The system RAM is area 3 (0x0C000000-0x0FFFFFFF, with its mirrors):
+   every other physical page is device memory */
+#define MI_SH4_RAM_FIRST_PFN    (0x0C000000UL >> PAGE_SHIFT)
+#define MI_SH4_RAM_END_PFN      (0x10000000UL >> PAGE_SHIFT)
 
 /* CACHE COHERENCY ***********************************************************/
 
@@ -77,7 +85,7 @@ MiSh4PrepareValidPte(
 {
     PFN_NUMBER PageFrameIndex = TempPte->u.Hard.PageFrameNumber;
     PVOID Address;
-    BOOLEAN UserPage, Mismatch;
+    BOOLEAN UserPage, Mismatch, Uncached;
 
     /* PDEs: the page tables they map are accessed uncached. Drop any line
        left in the cache (by zeroing the page) before it can be written back
@@ -96,21 +104,43 @@ MiSh4PrepareValidPte(
         if ((PointerPte <= (PMMPTE)MiHighestUserPde) && !PointerPte->u.Hard.Valid)
         {
             PULONG Entries = (PULONG)SH4_P2(PageFrameIndex << PAGE_SHIFT);
-            ULONG i, Count = 0, First = 0;
+            ULONG i, Count = 0, First = 0, Lines = 0;
+            ULONG Dirty[PAGE_SIZE / 32 / 32] = { 0 };
 
             for (i = 0; i < PAGE_SIZE / sizeof(ULONG); i++)
             {
-                if (Entries[i] && !Count++)
+                if (!Entries[i])
+                    continue;
+                if (!Count++)
                     First = i;
+                /* Which 32-byte cache lines (8 entries each) hold them */
+                if (!(Dirty[i / 256] & (1UL << ((i / 8) % 32))))
+                {
+                    Dirty[i / 256] |= 1UL << ((i / 8) % 32);
+                    Lines++;
+                }
             }
             if (Count)
             {
-                DbgPrint("Mm: new page table %lx (PDE %p) not empty: %lu entries, entry %lx = %08lx\n",
-                         PageFrameIndex, PointerPte, Count, First, Entries[First]);
+                DbgPrint("Mm: new page table %lx (PDE %p, from %p) not empty: %lu entries in %lu cache lines, entry %lx = %08lx\n",
+                         PageFrameIndex, PointerPte, _ReturnAddress(), Count, Lines, First,
+                         Entries[First]);
+                DbgPrint("  lines (bit n of word w = line 32w+n): %08lx %08lx %08lx %08lx\n",
+                         Dirty[0], Dirty[1], Dirty[2], Dirty[3]);
                 MiSh4ReportPfn(PageFrameIndex);
                 RtlZeroMemory(Entries, PAGE_SIZE);
             }
         }
+        return;
+    }
+
+    /* Device memory asked for cached (a frame buffer) is mapped
+       write-through: none of its data waits in the cache to be written
+       back, and the color rules of RAM pages do not apply to it */
+    if ((PageFrameIndex < MI_SH4_RAM_FIRST_PFN) || (PageFrameIndex >= MI_SH4_RAM_END_PFN))
+    {
+        if (TempPte->u.Hard.Cached)
+            TempPte->u.Hard.WriteThrough = 1;
         return;
     }
 
@@ -120,31 +150,38 @@ MiSh4PrepareValidPte(
 
     Address = MiPteToAddress(PointerPte);
     UserPage = (Address <= MM_HIGHEST_USER_ADDRESS);
-    Mismatch = TempPte->u.Hard.Cached &&
+    Uncached = !TempPte->u.Hard.Cached;
+    Mismatch = !Uncached &&
                (MI_SH4_CACHE_COLOR(Address) != (PageFrameIndex & (MI_SH4_CACHE_COLORS - 1)));
 
     /*
      * A color mismatch: write back and drop the lines of the page's own
      * color, then map it uncached so no line of the other color can go
      * stale.
+     * An uncached mapping: the same, for the lines the page may still have
+     * from a cached mapping of its earlier use. The zero page thread maps
+     * pages uncached to clear them; a dirty line left over would be written
+     * back later over the zeros (seen in new page tables, whose mapping
+     * writes the page's lines back first), or read in place of them by the
+     * next cached mapping.
      * A user page may hold code that the CPU wrote: an image page that the
      * kernel read or copied, or relocated by ntdll through a writable view
      * (the protection change comes here too). The instruction cache fetches
      * from memory and may hold instructions of the page's earlier contents:
      * write the data back and drop them.
      */
-    if (Mismatch || UserPage)
+    if (Mismatch || Uncached || UserPage)
     {
         KiSh4FlushDcacheRange((PVOID)SH4_P1(PageFrameIndex << PAGE_SHIFT),
                               PAGE_SIZE,
                               TRUE,
-                              Mismatch);
+                              Mismatch || Uncached);
     }
 
     if (Mismatch)
     {
         TempPte->u.Hard.Cached = 0;
-        MiSh4ColorMismatches++;
+        MiSh4ColorMismatches[UserPage ? 0 : 1]++;
     }
 
     if (UserPage)

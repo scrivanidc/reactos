@@ -1995,6 +1995,15 @@ ImageList_GetIcon (HIMAGELIST himl, INT i, UINT fStyle)
 
     /* create colour bitmap */
     hdcDst = GetDC(0);
+#if defined(_M_SH)
+    /* An icon from a 32-bit list keeps its alpha channel, as on Windows:
+       at a display of fewer bits a screen-compatible bitmap dropped it.
+       The shell draws the shortcut arrow from such an icon into a 32-bit
+       icon (iconcache.cpp), where the arrow without alpha was invisible */
+    if (himl->uBitsPixel == 32)
+        ii.hbmColor = CreateBitmap(himl->cx, himl->cy, 1, 32, NULL);
+    else
+#endif
     ii.hbmColor = CreateCompatibleBitmap(hdcDst, himl->cx, himl->cy);
     ReleaseDC(0, hdcDst);
 

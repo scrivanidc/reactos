@@ -39,6 +39,19 @@ KiSh4ReadUnaligned(
     volatile UCHAR *Byte = (volatile UCHAR *)Address;
     ULONG Value = 0, i;
 
+    /* A 32-bit reference at an even address is split in halfwords, which
+       every memory takes; video RAM takes no byte accesses */
+    if (!(Address & 1))
+    {
+        volatile USHORT *Half = (volatile USHORT *)Address;
+
+        for (i = 0; i < Size / 2; i++)
+            Value |= (ULONG)Half[i] << (i * 16);
+        if (Size == 2)
+            Value = (ULONG)(LONG)(SHORT)Value;
+        return Value;
+    }
+
     for (i = 0; i < Size; i++)
         Value |= (ULONG)Byte[i] << (i * 8);
 
@@ -57,6 +70,17 @@ KiSh4WriteUnaligned(
 {
     volatile UCHAR *Byte = (volatile UCHAR *)Address;
     ULONG i;
+
+    /* Halfwords at an even address, as in KiSh4ReadUnaligned: a byte
+       written to video RAM is dropped or garbles its neighbours */
+    if (!(Address & 1))
+    {
+        volatile USHORT *Half = (volatile USHORT *)Address;
+
+        for (i = 0; i < Size / 2; i++)
+            Half[i] = (USHORT)(Value >> (i * 16));
+        return;
+    }
 
     for (i = 0; i < Size; i++)
         Byte[i] = (UCHAR)(Value >> (i * 8));

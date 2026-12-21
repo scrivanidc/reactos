@@ -853,6 +853,8 @@ Report:
 
     if (ReportTrimmed && (++ReportPasses >= MI_SH4_TRIM_REPORT_PASSES))
     {
+        DPRINT1("Mm colors: %lu user and %lu kernel pages mapped uncached for their color\n",
+                MiSh4ColorMismatches[0], MiSh4ColorMismatches[1]);
         DPRINT1("Mm trim: %lu pages trimmed (%lu clean, %lu registry of %lu KB, %lu driver of %lu KB), "
                 "%lu aged in %lu passes; total trimmed %lu, transition faults %lu, modified list %lu KB, "
                 "available %lu KB\n",

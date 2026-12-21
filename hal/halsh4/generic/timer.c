@@ -19,12 +19,21 @@
 
 #define TMU_TSTR_STR0           0x01
 #define TMU_TSTR_STR1           0x02
+#define TMU_TSTR_STR2           0x04
 #define TMU_TCR_UNF             0x0100
 #define TMU_TCR_UNIE            0x0020
 #define TMU_TCR_TPSC_DIV4       0x0000
 
 #define INTC_IPRA_TMU0_SHIFT    12
+#define INTC_IPRA_TMU2_SHIFT    4
 #define SH4_INTEVT_TMU0         0x400
+#define SH4_INTEVT_TMU2         0x440
+
+/* Profile interrupt (TMU2): priority 14, above the clock; PROFILE_LEVEL
+   masks it (irql.c). Interval in 100 ns units, a multiple of 100 us. */
+#define HALP_PROFILE_PRIORITY       14
+#define HALP_PROFILE_MIN_INTERVAL   1000
+#define HALP_PROFILE_MAX_INTERVAL   1000000
 
 /* Loop iterations used to calibrate KeStallExecutionProcessor */
 #define HALP_STALL_CALIBRATION_LOOPS 100000
@@ -192,6 +201,91 @@ HalpInitializeClock(VOID)
     /* Start counting */
     WRITE_REGISTER_UCHAR((PUCHAR)SH4_REG_TMU_TSTR,
                          READ_REGISTER_UCHAR((PUCHAR)SH4_REG_TMU_TSTR) | TMU_TSTR_STR0);
+}
+
+/*
+ * Profiling (NtCreateProfile): TMU2 interrupts every profile interval and
+ * the kernel counts the interrupted program counter in the buckets of the
+ * profile objects that cover it. Only the time source.
+ */
+static ULONG HalpProfileInterval = 10000;   /* 1 ms */
+
+static
+VOID
+NTAPI
+HalpProfileInterrupt(
+    _In_ PKTRAP_FRAME TrapFrame)
+{
+    KIRQL OldIrql;
+    USHORT Control;
+
+    HalBeginSystemInterrupt(PROFILE_LEVEL, SH4_INTEVT_TO_VECTOR(SH4_INTEVT_TMU2), &OldIrql);
+
+    /* Acknowledge the underflow */
+    Control = READ_REGISTER_USHORT((PUSHORT)SH4_REG_TMU_TCR2);
+    WRITE_REGISTER_USHORT((PUSHORT)SH4_REG_TMU_TCR2, Control & ~TMU_TCR_UNF);
+
+    KeProfileInterrupt(TrapFrame);
+
+    HalEndSystemInterrupt(OldIrql, TrapFrame);
+}
+
+VOID
+NTAPI
+HalStartProfileInterrupt(
+    _In_ KPROFILE_SOURCE ProfileSource)
+{
+    PKIPCR Pcr = (PKIPCR)KeGetPcr();
+    ULONG Count;
+    USHORT Priority;
+
+    if (ProfileSource != ProfileTime)
+        return;
+
+    /* TMU counts per 100 us, times the interval in 100 us units */
+    Count = (HalpProfileInterval / 1000) * (HALP_TMU_CLOCK / 10000) - 1;
+
+    WRITE_REGISTER_UCHAR((PUCHAR)SH4_REG_TMU_TSTR,
+                         READ_REGISTER_UCHAR((PUCHAR)SH4_REG_TMU_TSTR) & ~TMU_TSTR_STR2);
+    WRITE_REGISTER_USHORT((PUSHORT)SH4_REG_TMU_TCR2, TMU_TCR_UNIE | TMU_TCR_TPSC_DIV4);
+    WRITE_REGISTER_ULONG((PULONG)SH4_REG_TMU_TCOR2, Count);
+    WRITE_REGISTER_ULONG((PULONG)SH4_REG_TMU_TCNT2, Count);
+
+    Pcr->InterruptRoutine[SH4_INTEVT_TO_VECTOR(SH4_INTEVT_TMU2)] = HalpProfileInterrupt;
+    Priority = READ_REGISTER_USHORT((PUSHORT)SH4_REG_INTC_IPRA);
+    Priority &= ~(0xF << INTC_IPRA_TMU2_SHIFT);
+    Priority |= HALP_PROFILE_PRIORITY << INTC_IPRA_TMU2_SHIFT;
+    WRITE_REGISTER_USHORT((PUSHORT)SH4_REG_INTC_IPRA, Priority);
+
+    WRITE_REGISTER_UCHAR((PUCHAR)SH4_REG_TMU_TSTR,
+                         READ_REGISTER_UCHAR((PUCHAR)SH4_REG_TMU_TSTR) | TMU_TSTR_STR2);
+}
+
+VOID
+NTAPI
+HalStopProfileInterrupt(
+    _In_ KPROFILE_SOURCE ProfileSource)
+{
+    if (ProfileSource != ProfileTime)
+        return;
+
+    WRITE_REGISTER_UCHAR((PUCHAR)SH4_REG_TMU_TSTR,
+                         READ_REGISTER_UCHAR((PUCHAR)SH4_REG_TMU_TSTR) & ~TMU_TSTR_STR2);
+    WRITE_REGISTER_USHORT((PUSHORT)SH4_REG_TMU_TCR2, 0);
+}
+
+/* The next start uses it */
+ULONG_PTR
+NTAPI
+HalSetProfileInterval(
+    _In_ ULONG_PTR Interval)
+{
+    if (Interval < HALP_PROFILE_MIN_INTERVAL)
+        Interval = HALP_PROFILE_MIN_INTERVAL;
+    else if (Interval > HALP_PROFILE_MAX_INTERVAL)
+        Interval = HALP_PROFILE_MAX_INTERVAL;
+    HalpProfileInterval = (ULONG)(Interval / 1000) * 1000;
+    return HalpProfileInterval;
 }
 
 /* EOF */

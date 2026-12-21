@@ -172,43 +172,7 @@ typedef struct
 {
     PSOUND_DEVICE_INSTANCE SoundDeviceInstance;
     PWAVEHDR Header;
-    ULONG Queued;
 } QUEUED_WAVEHEADER;
-
-/* Temporary diagnostic of the AVI audio: one line per stream */
-ULONG __cdecl DbgPrint(PCSTR Format, ...);
-static ULONG DcWrites, DcApcs, DcApcMax, DcDone, DcDoneGapMax, DcLastDone, DcFirst;
-
-static ULONG DcMs(VOID)
-{
-    LARGE_INTEGER c, f;
-    QueryPerformanceCounter(&c);
-    QueryPerformanceFrequency(&f);
-    return (ULONG)(c.QuadPart * 1000 / f.QuadPart);
-}
-
-VOID
-DcWaveTraceDone(VOID)
-{
-    ULONG Now = DcMs();
-
-    if (DcDone && Now - DcLastDone > DcDoneGapMax)
-        DcDoneGapMax = Now - DcLastDone;
-    DcLastDone = Now;
-    DcDone++;
-}
-
-VOID
-DcWaveTraceDump(VOID)
-{
-    if (!DcWrites)
-        return;
-    DbgPrint("mmebuddy: %lu ms: %lu header(s) written, %lu queued by the sound thread "
-             "(latest after %lu ms), %lu done (longest gap %lu ms), sound thread priority %d\n",
-             DcMs() - DcFirst, DcWrites, DcApcs, DcApcMax, DcDone, DcDoneGapMax,
-             GetThreadPriority(GetCurrentThread()));
-    DcWrites = DcApcs = DcApcMax = DcDone = DcDoneGapMax = 0;
-}
 
 static
 VOID
@@ -217,11 +181,7 @@ EnqueueWaveHeaderApc(
     IN  ULONG_PTR Parameter)
 {
     QUEUED_WAVEHEADER* Queued = (QUEUED_WAVEHEADER*) Parameter;
-    ULONG Latency = DcMs() - Queued->Queued;
 
-    DcApcs++;
-    if (Latency > DcApcMax)
-        DcApcMax = Latency;
     EnqueueWaveHeader(Queued->SoundDeviceInstance, Queued->Header);
     FreeMemory(Queued);
 }
@@ -274,9 +234,6 @@ WriteWaveHeader(
         {
             Queued->SoundDeviceInstance = SoundDeviceInstance;
             Queued->Header = Header;
-            Queued->Queued = DcMs();
-            if (!DcWrites++)
-                DcFirst = Queued->Queued;
 
             /* In the queue from now on, as far as the client can tell */
             Header->dwFlags |= WHDR_INQUEUE;
@@ -382,9 +339,6 @@ CompleteWaveHeader(
     MMRESULT Result;
 
     SND_TRACE(L"BUFFER COMPLETE :)\n");
-#if defined(_M_SH)
-    DcWaveTraceDone();
-#endif
 
     // TODO: Set header flags?
     // TODO: Call client

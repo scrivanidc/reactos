@@ -550,21 +550,35 @@ UserOpenDisplaySettingsKey(
     IN BOOL bGlobal)
 {
     HKEY hkey;
-    DISPLAY_DEVICEW dispdev;
+    PGRAPHICS_DEVICE pGraphicsDevice;
+    WCHAR awcDeviceKey[256];
+    ULONG cbSize = sizeof(awcDeviceKey) - sizeof(WCHAR);
     NTSTATUS Status;
 
-    /* Get device info */
-    Status = UserEnumDisplayDevices(pustrDevice, 0, &dispdev, 0);
-    if (!NT_SUCCESS(Status))
-        return Status;
+    /* The settings belong to the adapter: its key is the value of its
+       device name in DEVICEMAP\VIDEO. (UserEnumDisplayDevices, given a
+       device name, enumerates the adapter's monitors instead, and fails for
+       an adapter that reports none: the settings were never saved.) */
+    pGraphicsDevice = EngpFindGraphicsDevice(pustrDevice, 0);
+    if (!pGraphicsDevice)
+        return STATUS_UNSUCCESSFUL;
 
     if (bGlobal)
     {
         // FIXME: Need to fix the registry key somehow
     }
 
+    Status = RegOpenKey(KEY_VIDEO, &hkey);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    RtlZeroMemory(awcDeviceKey, sizeof(awcDeviceKey));
+    Status = RegQueryValue(hkey, pGraphicsDevice->szNtDeviceName, REG_SZ, awcDeviceKey, &cbSize);
+    ZwClose(hkey);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
     /* Open the registry key */
-    Status = RegOpenKey(dispdev.DeviceKey, &hkey);
+    Status = RegOpenKey(awcDeviceKey, &hkey);
     if (!NT_SUCCESS(Status))
         return Status;
 

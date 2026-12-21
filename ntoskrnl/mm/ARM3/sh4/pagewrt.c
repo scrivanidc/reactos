@@ -71,7 +71,7 @@ static ULONGLONG MiSh4WriteTime;
 
 /* Diagnostic: the last events of the pages the trimmer and the page writer
    handled, to tell where a page that went wrong came from */
-#define MI_SH4_PFN_TRACE            256
+#define MI_SH4_PFN_TRACE            1024
 
 static struct
 {
@@ -247,7 +247,8 @@ MiSh4ReclaimStandbyPage(
 PFN_NUMBER
 NTAPI
 MiSh4RemoveStandbyPage(
-    _In_ ULONG Color)
+    _In_ ULONG Color,
+    _In_ BOOLEAN AnyColor)
 {
     PFN_NUMBER PageIndex, Found = 0;
     PMMPFN Pfn1, Found1 = NULL;
@@ -267,7 +268,7 @@ MiSh4RemoveStandbyPage(
             if (!MiSh4IsReusableStandbyPage(Pfn1))
                 continue;
 
-            if (!Found1)
+            if (!Found1 && AnyColor)
             {
                 Found = PageIndex;
                 Found1 = Pfn1;

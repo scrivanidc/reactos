@@ -868,6 +868,9 @@ static BOOL CURSORICON_GetCursorDataFromBMI(
     HBITMAP hbmpOld = NULL;
     BOOL bResult = FALSE;
     const VOID *pvColor, *pvMask;
+#if defined(_M_SH)
+    BOOL alpha_color = FALSE;
+#endif
 
     ibmpType = DIB_GetBitmapInfo(&pbmi->bmiHeader, &width, &height, &bpp, &compr);
     /* Invalid data */
@@ -943,6 +946,18 @@ static BOOL CURSORICON_GetCursorDataFromBMI(
     else
     {
         /* Create the bitmap. It has to be compatible with the screen surface */
+#if defined(_M_SH)
+        /* Except for an image with an alpha channel: its color bitmap stays
+           at 32 bits per pixel whatever the display depth, as on Windows.
+           GetIconInfo gives that bitmap, and image lists (comctl32) take
+           the alpha from it: at 16 bits it was dropped, and the soft
+           shadow of the icons became a black outline. */
+        alpha_color = (pbmiCopy->bmiHeader.biSize != sizeof(BITMAPCOREHEADER)) &&
+                      bmi_has_alpha(pbmiCopy, pvColor);
+        if (alpha_color)
+            pdata->hbmColor = CreateBitmap(pdata->cx, pdata->cy, 1, 32, NULL);
+        else
+#endif
         pdata->hbmColor = CreateCompatibleBitmap(hdcScreen, pdata->cx, pdata->cy);
         if(!pdata->hbmColor)
             goto done;
@@ -958,6 +973,10 @@ static BOOL CURSORICON_GetCursorDataFromBMI(
                   pvColor, pbmiCopy, DIB_RGB_COLORS, SRCCOPY))
             goto done;
         pdata->bpp = GetDeviceCaps(hdcScreen, BITSPIXEL);
+#if defined(_M_SH)
+        if (alpha_color)
+            pdata->bpp = 32;
+#endif
         pdata->hbmAlpha = create_alpha_bitmap(NULL, pbmiCopy, pvColor, pdata->cx, pdata->cy);
 
         /* Now convert the info to monochrome for the mask bits */
@@ -1028,7 +1047,21 @@ static BOOL CURSORICON_GetCursorDataFromIconInfo(
             DeleteDC(hdcScreen);
             return FALSE;
         }
+#if defined(_M_SH)
+        {
+            /* A 32-bit color bitmap stays 32-bit, alpha channel included
+               (see create_icon_bitmaps) */
+            BITMAP bmColor;
+
+            if (GetObject(pIconInfo->hbmColor, sizeof(bmColor), &bmColor) &&
+                (bmColor.bmBitsPixel == 32))
+                pCursorData->hbmColor = CreateBitmap(bm.bmWidth, bm.bmHeight, 1, 32, NULL);
+            else
+                pCursorData->hbmColor = CreateCompatibleBitmap(hdcScreen, bm.bmWidth, bm.bmHeight);
+        }
+#else
         pCursorData->hbmColor = CreateCompatibleBitmap(hdcScreen, bm.bmWidth, bm.bmHeight);
+#endif
         DeleteDC(hdcScreen);
         if (!pCursorData->hbmColor)
         {

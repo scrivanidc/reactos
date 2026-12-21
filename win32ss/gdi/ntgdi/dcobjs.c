@@ -332,6 +332,16 @@ DC_bIsBitmapCompatible(PDC pdc, PSURFACE psurf)
     if ((cBitsPixel == 1) || (cBitsPixel == pdc->ppdev->gdiinfo.cBitsPixel))
         return TRUE;
 
+#if defined(_M_SH)
+    /* So are 32-bit bitmaps on a display of fewer bits: user32 keeps the
+       color of icons that have an alpha channel at 32 bits per pixel
+       (cursoricon.c), so their alpha reaches GetIconInfo and image lists,
+       and it draws them in memory DCs. The engine draws between surfaces of
+       any format, as it does for DIB sections. */
+    if (cBitsPixel == 32)
+        return TRUE;
+#endif
+
     return FALSE;
 }
 

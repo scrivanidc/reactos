@@ -7,8 +7,11 @@
  * The generic C versions copy one byte at a time. Besides being slow,
  * that breaks on the Dreamcast: its video RAM does not take 8-bit writes,
  * so a byte loop into a framebuffer surface only updates part of each
- * pixel. These copy aligned 32-bit words (16-bit when the two pointers
- * only share 2-byte alignment) and use bytes only at the edges.
+ * pixel. These copy aligned 32-bit words, and 16-bit halves at the edges,
+ * so that a span of 16-bit pixels is never written a byte at a time:
+ * bytes are left only for odd addresses and odd lengths. When the two
+ * pointers do not share 2-byte alignment, each half written is put
+ * together from two bytes of the source.
  * Both handle overlapping buffers, like the generic memcpy did.
  */
 
@@ -24,15 +27,24 @@ static
 void
 MemCopyForward(unsigned char *d, const unsigned char *s, size_t n)
 {
-    if ((n >= 8) && ((((size_t)d ^ (size_t)s) & 3) == 0))
+    if ((n >= 2) && ((size_t)d & 1))
+    {
+        *d++ = *s++;
+        n--;
+    }
+
+    if ((((size_t)d ^ (size_t)s) & 3) == 0)
     {
         MEM_WORD *dw;
         const MEM_WORD *sw;
 
-        while ((size_t)d & 3)
+        /* d is even here */
+        if (((size_t)d & 2) && (n >= 2))
         {
-            *d++ = *s++;
-            n--;
+            *(MEM_HALF *)d = *(const MEM_HALF *)s;
+            d += 2;
+            s += 2;
+            n -= 2;
         }
         dw = (MEM_WORD *)d;
         sw = (const MEM_WORD *)s;
@@ -54,19 +66,19 @@ MemCopyForward(unsigned char *d, const unsigned char *s, size_t n)
         }
         d = (unsigned char *)dw;
         s = (const unsigned char *)sw;
-    }
-    else if ((n >= 4) && ((((size_t)d ^ (size_t)s) & 1) == 0))
-    {
-        MEM_HALF *dh;
-        const MEM_HALF *sh;
-
-        if ((size_t)d & 1)
+        if (n >= 2)
         {
-            *d++ = *s++;
-            n--;
+            *(MEM_HALF *)d = *(const MEM_HALF *)s;
+            d += 2;
+            s += 2;
+            n -= 2;
         }
-        dh = (MEM_HALF *)d;
-        sh = (const MEM_HALF *)s;
+    }
+    else if ((((size_t)d ^ (size_t)s) & 1) == 0)
+    {
+        MEM_HALF *dh = (MEM_HALF *)d;
+        const MEM_HALF *sh = (const MEM_HALF *)s;
+
         while (n >= 2)
         {
             *dh++ = *sh++;
@@ -74,6 +86,19 @@ MemCopyForward(unsigned char *d, const unsigned char *s, size_t n)
         }
         d = (unsigned char *)dh;
         s = (const unsigned char *)sh;
+    }
+    else if (!((size_t)d & 1))
+    {
+        /* Even destination, odd source (little endian halves) */
+        MEM_HALF *dh = (MEM_HALF *)d;
+
+        while (n >= 2)
+        {
+            *dh++ = (MEM_HALF)(s[0] | (s[1] << 8));
+            s += 2;
+            n -= 2;
+        }
+        d = (unsigned char *)dh;
     }
 
     while (n > 0)
@@ -88,15 +113,24 @@ void
 MemCopyBackward(unsigned char *d, const unsigned char *s, size_t n)
 {
     /* d and s point past the end of the buffers */
-    if ((n >= 8) && ((((size_t)d ^ (size_t)s) & 3) == 0))
+    if ((n >= 2) && ((size_t)d & 1))
+    {
+        *--d = *--s;
+        n--;
+    }
+
+    if ((((size_t)d ^ (size_t)s) & 3) == 0)
     {
         MEM_WORD *dw;
         const MEM_WORD *sw;
 
-        while ((size_t)d & 3)
+        /* d is even here */
+        if (((size_t)d & 2) && (n >= 2))
         {
-            *--d = *--s;
-            n--;
+            d -= 2;
+            s -= 2;
+            *(MEM_HALF *)d = *(const MEM_HALF *)s;
+            n -= 2;
         }
         dw = (MEM_WORD *)d;
         sw = (const MEM_WORD *)s;
@@ -118,19 +152,19 @@ MemCopyBackward(unsigned char *d, const unsigned char *s, size_t n)
         }
         d = (unsigned char *)dw;
         s = (const unsigned char *)sw;
-    }
-    else if ((n >= 4) && ((((size_t)d ^ (size_t)s) & 1) == 0))
-    {
-        MEM_HALF *dh;
-        const MEM_HALF *sh;
-
-        if ((size_t)d & 1)
+        if (n >= 2)
         {
-            *--d = *--s;
-            n--;
+            d -= 2;
+            s -= 2;
+            *(MEM_HALF *)d = *(const MEM_HALF *)s;
+            n -= 2;
         }
-        dh = (MEM_HALF *)d;
-        sh = (const MEM_HALF *)s;
+    }
+    else if ((((size_t)d ^ (size_t)s) & 1) == 0)
+    {
+        MEM_HALF *dh = (MEM_HALF *)d;
+        const MEM_HALF *sh = (const MEM_HALF *)s;
+
         while (n >= 2)
         {
             *--dh = *--sh;
@@ -138,6 +172,19 @@ MemCopyBackward(unsigned char *d, const unsigned char *s, size_t n)
         }
         d = (unsigned char *)dh;
         s = (const unsigned char *)sh;
+    }
+    else if (!((size_t)d & 1))
+    {
+        /* Even destination, odd source (little endian halves) */
+        MEM_HALF *dh = (MEM_HALF *)d;
+
+        while (n >= 2)
+        {
+            s -= 2;
+            *--dh = (MEM_HALF)(s[0] | (s[1] << 8));
+            n -= 2;
+        }
+        d = (unsigned char *)dh;
     }
 
     while (n > 0)
