@@ -89,6 +89,28 @@ MiSh4PrepareValidPte(
                               TRUE,
                               TRUE);
         TempPte->u.Hard.Cached = 0;
+
+        /* Diagnostic: a new page table of a user address is all zero (the
+           page came from the zeroed list, or was zeroed). Report one that
+           is not, where its page came from, and clear it. */
+        if ((PointerPte <= (PMMPTE)MiHighestUserPde) && !PointerPte->u.Hard.Valid)
+        {
+            PULONG Entries = (PULONG)SH4_P2(PageFrameIndex << PAGE_SHIFT);
+            ULONG i, Count = 0, First = 0;
+
+            for (i = 0; i < PAGE_SIZE / sizeof(ULONG); i++)
+            {
+                if (Entries[i] && !Count++)
+                    First = i;
+            }
+            if (Count)
+            {
+                DbgPrint("Mm: new page table %lx (PDE %p) not empty: %lu entries, entry %lx = %08lx\n",
+                         PageFrameIndex, PointerPte, Count, First, Entries[First]);
+                MiSh4ReportPfn(PageFrameIndex);
+                RtlZeroMemory(Entries, PAGE_SIZE);
+            }
+        }
         return;
     }
 

@@ -324,6 +324,31 @@ PORTING-SH4.md, history in `git log`):
     of an open whose format fails: dcaica.drv closes it.
   - KeStallExecutionProcessor stalls about 13% short (the AICA's position
     showed it: 755 samples in "20 ms" at 44100 Hz).
+* Stage 6 (console-confirmed, build 1556, tag console-ok-stage6): the
+  media player plays the test AVI (160x120 RLE, 15 fps, 11025 Hz PCM,
+  boot/sh4/media/mkavi.py) through the upstream mciavi32, picture and
+  sound together in 4 s, every time; mmsys.cpl, sndvol32, sndrec32,
+  mplay32 with mciwave, winmine, osk and the message box sounds work.
+  - Two kernel FPU bugs under it, there since the start: a new user
+    thread started with SR.FD clear, so it ran on the FPU registers of
+    their owner, each thread corrupting the other's (mciavi's player
+    keeps its double clock in fr12-fr15: frames all due at once, or a
+    player that never waited); and the creating thread's FPU state was
+    overwritten by the new thread's initial context. Fixed in
+    KiInitializeContextThread; every return to user mode now sets SR.FD
+    for a thread that does not own the FPU (KiSh4CheckUserFpuEnable,
+    which reports any case it had to fix: none so far).
+  - MME-Buddy: waveOutWrite hands the header to the sound thread in a
+    user APC instead of waiting for it (mciavi holds its lock around the
+    write, and its WOM_DONE callback takes that lock); the sound thread
+    runs at THREAD_PRIORITY_TIME_CRITICAL, like the player it feeds.
+  - dcaica: mixer line change notifications (the volume and mute of the
+    tray icon follow sndvol32 and mmsys.cpl live), pause.
+  - stobject with only its volume icon, behind HKLM\SOFTWARE\ReactOS-DC
+    TrayIcons (default 1): free memory measured with it on and off, no
+    difference beyond the trimmer's 0.6 to 2.4 MB swing.
+  - Mm diagnostics kept from crashes seen once during this stage (a PFN
+    assertion, a garbage PTE): they have not fired since.
 
 ### Open issues (found in the stage 3 tests)
 
@@ -466,10 +491,15 @@ card; the GD-ROM drive shows in My Computer and its files open.
 * winmm with its wave and MIDI paths, msacm32, msvfw32, avifil32
 * mmsys.cpl (Sounds and Audio Devices), sndvol32, sndrec32, mplay32
 * winmine and osk (they import winmm); system sounds
+* stobject (the notification area icons explorer loads at logon): only
+  its volume icon (power and hotplug have no use on the Dreamcast), behind
+  a registry switch, with the free memory measured with it on and off to
+  choose the default (it stays resident in explorer)
 
 Acceptance: system sounds play at logon and on message boxes; Sound
 Recorder plays a WAV; the media player plays a low-bitrate AVI; Volume
-Control changes the volume.
+Control changes the volume; with stobject switched on, the volume icon
+shows in the notification area and opens the volume control.
 
 ## Stage 6b: Video, 2D speed
 

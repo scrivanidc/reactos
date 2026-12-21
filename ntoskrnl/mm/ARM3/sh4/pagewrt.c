@@ -69,6 +69,65 @@ ULONG MiSh4UrgentWrites;
 /* Time spent in the writes, 100 ns units */
 static ULONGLONG MiSh4WriteTime;
 
+/* Diagnostic: the last events of the pages the trimmer and the page writer
+   handled, to tell where a page that went wrong came from */
+#define MI_SH4_PFN_TRACE            256
+
+static struct
+{
+    ULONG PageFrameIndex;
+    ULONG Event;
+} MiSh4PfnTrace[MI_SH4_PFN_TRACE];
+static ULONG MiSh4PfnTraceNext;
+
+VOID
+NTAPI
+MiSh4TracePfn(
+    _In_ PFN_NUMBER PageFrameIndex,
+    _In_ ULONG Event)
+{
+    ULONG i = MiSh4PfnTraceNext++ % MI_SH4_PFN_TRACE;
+
+    MiSh4PfnTrace[i].PageFrameIndex = (ULONG)PageFrameIndex;
+    MiSh4PfnTrace[i].Event = Event;
+}
+
+VOID
+NTAPI
+MiSh4ReportPfn(
+    _In_ PFN_NUMBER PageFrameIndex)
+{
+    PMMPFN Pfn1 = MiGetPfnEntry(PageFrameIndex);
+    ULONG n, i, Found = 0;
+
+    if (Pfn1)
+    {
+        DbgPrint("  page %lx: location %lu, references %u, shares %lu, PTE %p, frame %lx, original %08lx, ROS %u\n",
+                 PageFrameIndex,
+                 (ULONG)Pfn1->u3.e1.PageLocation,
+                 Pfn1->u3.e2.ReferenceCount,
+                 (ULONG)Pfn1->u2.ShareCount,
+                 Pfn1->PteAddress,
+                 (ULONG)Pfn1->u4.PteFrame,
+                 Pfn1->OriginalPte.u.Long,
+                 (ULONG)MI_IS_ROS_PFN(Pfn1));
+    }
+
+    /* Newest first */
+    for (n = 0; n < MI_SH4_PFN_TRACE; n++)
+    {
+        i = (MiSh4PfnTraceNext - 1 - n) % MI_SH4_PFN_TRACE;
+        if (MiSh4PfnTrace[i].Event && (MiSh4PfnTrace[i].PageFrameIndex == PageFrameIndex))
+        {
+            DbgPrint("  page %lx: %c, %lu events ago\n", PageFrameIndex, (CHAR)MiSh4PfnTrace[i].Event, n);
+            if (++Found == 8)
+                break;
+        }
+    }
+    if (!Found)
+        DbgPrint("  page %lx: not among the last %u trims, writes and reuses\n", PageFrameIndex, MI_SH4_PFN_TRACE);
+}
+
 static
 BOOLEAN
 MiSh4IsPrivatePage(
@@ -177,6 +236,7 @@ MiSh4ReclaimStandbyPage(
     ASSERT(Pfn1->u2.ShareCount == 0);
 
     MiSh4StandbyReused++;
+    MiSh4TracePfn(PageIndex, 'R');
 }
 
 /*
@@ -420,6 +480,7 @@ MiSh4WriteModifiedPages(
                 Pfn1->OriginalPte.u.Soft.PageFileHigh = PageFileOffset + i;
                 FreeCopy = FALSE;
                 MiSh4PagesWritten++;
+                MiSh4TracePfn(Pages[i], 'W');
                 Written++;
             }
 

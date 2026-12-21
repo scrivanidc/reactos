@@ -2605,6 +2605,32 @@ MiDeletePde(
     /* Only for user-mode ones */
     ASSERT(MiIsUserPde(PointerPde));
 
+#if defined(_M_SH)
+    /* Diagnostic: its count of used entries came down to zero, so no entry
+       may be left. One that is would stay in a freed page. */
+    {
+        PMMPTE PointerPte = MiPdeToPte(PointerPde);
+        ULONG i, Count = 0, First = 0;
+
+        for (i = 0; i < PTE_PER_PAGE; i++)
+        {
+            if (PointerPte[i].u.Long && !Count++)
+                First = i;
+        }
+        if (Count)
+        {
+            DbgPrint("Mm: page table %lx (PDE %p) deleted with %lu entries left, entry %lx = %08lx\n",
+                     (ULONG)PointerPde->u.Hard.PageFrameNumber, PointerPde, Count, First,
+                     PointerPte[First].u.Long);
+            KeBugCheckEx(MEMORY_MANAGEMENT,
+                         0x5E12,
+                         (ULONG_PTR)PointerPde,
+                         Count,
+                         PointerPte[First].u.Long);
+        }
+    }
+#endif
+
     /* Kill this one as a PTE */
     MiDeletePte((PMMPTE)PointerPde, MiPdeToPte(PointerPde), CurrentProcess, NULL);
 #if _MI_PAGING_LEVELS >= 3
@@ -2640,6 +2666,11 @@ PFN_NUMBER NTAPI MiSh4RemoveStandbyPage(_In_ ULONG Color);
 VOID NTAPI MiSh4ReleasePageFileCopy(_In_ PMMPFN Pfn1);
 BOOLEAN NTAPI MiSh4IsReusableStandbyPage(_In_ PMMPFN Pfn1);
 VOID NTAPI MiSh4FreeStandbyPage(_In_ PMMPFN Pfn1);
+
+/* Diagnostic: the last pages trimmed ('T'), written to the paging file
+   ('W') and reused from the standby list ('R') */
+VOID NTAPI MiSh4TracePfn(_In_ PFN_NUMBER PageFrameIndex, _In_ ULONG Event);
+VOID NTAPI MiSh4ReportPfn(_In_ PFN_NUMBER PageFrameIndex);
 #endif
 
 /* EOF */

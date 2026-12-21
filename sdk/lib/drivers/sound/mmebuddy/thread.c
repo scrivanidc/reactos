@@ -250,6 +250,15 @@ CreateSoundThread(
         return Win32ErrorToMmResult(GetLastError());
     }
 
+#if defined(_M_SH)
+    /* The sound thread feeds the device and calls the client back: it must
+       not wait behind the client's own threads, such as mciavi32's player
+       (THREAD_PRIORITY_TIME_CRITICAL), which keep a low-priority sound
+       thread off a 200 MHz CPU whenever they are busy, until the audio
+       queue runs dry. Its work is short: it mostly waits. */
+    SetThreadPriority(NewThread->Handle, THREAD_PRIORITY_TIME_CRITICAL);
+#endif
+
     /* Wake the thread up */
     if ( ResumeThread(NewThread->Handle) == -1 )
     {

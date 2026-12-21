@@ -1210,6 +1210,22 @@ MiDecrementShareCount(IN PMMPFN Pfn1,
     ASSERT(Pfn1->u2.ShareCount < 0xF000000);
     if (!--Pfn1->u2.ShareCount)
     {
+#if defined(_M_SH)
+        /* A user page table goes with its PDE, and MiDeletePde marks the
+           PFN deleted first. A last share that goes while the page table is
+           in use would free it with live PTEs in it: stop here, with the
+           caller, before another use of the page writes over them. */
+        if (MiIsUserPde((PVOID)Pfn1->PteAddress) && !MI_IS_PFN_DELETED(Pfn1))
+        {
+            DbgPrint("Mm: last share of page table %lx (PDE %p) dropped by %p\n",
+                     PageFrameIndex, Pfn1->PteAddress, _ReturnAddress());
+            KeBugCheckEx(MEMORY_MANAGEMENT,
+                         0x5E10,
+                         PageFrameIndex,
+                         (ULONG_PTR)Pfn1->PteAddress,
+                         (ULONG_PTR)_ReturnAddress());
+        }
+#endif
         /* Was this a prototype PTE? */
         if (Pfn1->u3.e1.PrototypePte)
         {

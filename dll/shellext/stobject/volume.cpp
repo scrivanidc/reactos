@@ -334,6 +334,13 @@ HRESULT STDMETHODCALLTYPE Volume_Message(_In_ CSysTray * pSysTray, UINT uMsg, WP
             Volume_Update(pSysTray);
             return S_OK;
 
+        case MM_MIXM_CONTROL_CHANGE:
+            /* The mute switch changed (the volume icon shows it) */
+            if ((HMIXER)wParam != g_hMixer || (DWORD)lParam != g_muteControlID)
+                return S_FALSE;
+            Volume_Update(pSysTray);
+            return S_OK;
+
         default:
             TRACE("Volume_Message received for unknown ID %d, ignoring.\n");
             return S_FALSE;

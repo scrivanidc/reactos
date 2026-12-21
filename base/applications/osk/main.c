@@ -182,6 +182,7 @@ VOID OSK_DestroyKeys(VOID)
  */
 LRESULT OSK_SetKeys(int reason)
 {
+    WCHAR szCurrent[16];
     WCHAR wKey[2];
     BYTE bKeyStates[256];
     LPCWSTR szKey;
@@ -224,7 +225,14 @@ LRESULT OSK_SetKeys(int reason)
                 if (wcsncmp(szKey, L"&", 1) == 0)
                     szKey = L"&&";
 
-                SetWindowTextW(Globals.hKeys[i], szKey);
+                /* The timer comes here ten times a second: setting the same
+                   text again repaints the key each time (it flickers where
+                   drawing is slow) */
+                if (GetWindowTextW(Globals.hKeys[i], szCurrent, _countof(szCurrent)) == 0 ||
+                    wcscmp(szCurrent, szKey) != 0)
+                {
+                    SetWindowTextW(Globals.hKeys[i], szKey);
+                }
             }
             return 0;
         }

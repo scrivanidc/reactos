@@ -350,7 +350,33 @@ DcTestGuiDlls(VOID)
 static ULONG DcPaintCount;
 
 /* Where the memory goes: the kernel's page census (printed by the kernel,
-   SH-4 port) and the processes */
+   SH-4 port) and the processes. Off unless HKLM\SOFTWARE\ReactOS-DC has
+   the DWORD value Census = 1 (a memory investigation). */
+static
+BOOL
+DcCensusEnabled(VOID)
+{
+    static LONG Enabled = -1;
+    DWORD Value = 0, Type, Size = sizeof(Value);
+    HKEY Key;
+
+    if (Enabled < 0)
+    {
+        Enabled = 0;
+        if (RegOpenKeyExA(HKEY_LOCAL_MACHINE, "SOFTWARE\\ReactOS-DC", 0, KEY_QUERY_VALUE,
+                          &Key) == ERROR_SUCCESS)
+        {
+            if (RegQueryValueExA(Key, "Census", NULL, &Type, (LPBYTE)&Value, &Size) ==
+                    ERROR_SUCCESS && Type == REG_DWORD && Value == 1)
+            {
+                Enabled = 1;
+            }
+            RegCloseKey(Key);
+        }
+    }
+    return (Enabled == 1);
+}
+
 static
 VOID
 DcCensus(
@@ -360,6 +386,8 @@ DcCensus(
     PSYSTEM_PROCESS_INFORMATION Process;
     ULONG Value, Offset = 0;
 
+    if (!DcCensusEnabled())
+        return;
     DcPrint("dcwin32: memory census, %s\r\n", Where);
     NtQuerySystemInformation(SystemFullMemoryInformation, &Value, sizeof(Value), NULL);
 
@@ -2038,6 +2066,8 @@ DcKeepShell(
 }
 
 static BOOL DcPrepareServices(VOID);
+static VOID DcSetSystemSounds(_In_ HKEY Root, _In_ PCWSTR Prefix);
+static VOID DcSetTrayIcons(VOID);
 
 /* The session of dcwin32 alone (no winlogon.exe on the card): dcwin32 is
    the logon process and the user's shell launcher */
@@ -2048,6 +2078,8 @@ DcRunShell(VOID)
 {
     DcSetProfileEnvironment();
     DcSetUserSettings();
+    DcSetSystemSounds(HKEY_CURRENT_USER, L"");
+    DcSetTrayIcons();
     DcLoadNamedPipes();
     DcLoadCdfs();
     if (DcPrepareServices())
@@ -2178,6 +2210,118 @@ DcRegSetString(
     return Written;
 }
 
+/*
+ * The system sounds of a user's hive (Root and Prefix: HKEY_CURRENT_USER
+ * and "", or HKEY_USERS and ".DEFAULT\\"): hivedef leaves the message box
+ * sounds (winlogon plays them for MessageBeep) and the Recycle Bin's
+ * silent. Set once, where they are empty, so that a sound the user takes
+ * away in the Sounds control panel stays away.
+ */
+static const struct
+{
+    PCWSTR Event;
+    PCWSTR File;
+} DcSystemSounds[] =
+{
+    { L".Default\\SystemHand", L"ReactOS_Critical_Stop.wav" },
+    { L".Default\\SystemAsterisk", L"ReactOS_Notify.wav" },
+    { L".Default\\SystemExclamation", L"ReactOS_Notify.wav" },
+    { L".Default\\SystemQuestion", L"ReactOS_Notify.wav" },
+    { L".Default\\.Default", L"ReactOS_Notify.wav" },
+    { L"Explorer\\EmptyRecycleBin", L"ReactOS_Recycle.wav" },
+};
+
+/*
+ * The lines the volume control (sndvol32) shows, where it keeps them
+ * (Applets\Volume Control\<mixer>\<destination line>, LineStates: a flag,
+ * 0 shown or 4 hidden, and the line's name, per line): with none it shows
+ * no line at all until its Properties dialog is confirmed. Written when
+ * missing: master volume and wave, the lines of dcaica.drv's mixer.
+ */
+typedef struct _DC_LINE_STATE
+{
+    DWORD Flags;
+    WCHAR LineName[64];     /* MIXER_LONG_NAME_CHARS */
+} DC_LINE_STATE;
+
+static
+VOID
+DcSetVolumeControlLines(
+    _In_ HKEY Root,
+    _In_ PCWSTR Prefix)
+{
+    static const PCWSTR Lines[] = { L"Volume Control", L"Wave" };
+    DC_LINE_STATE States[ARRAYSIZE(Lines)];
+    WCHAR KeyName[200];
+    DWORD Size = 0;
+    ULONG Index;
+    HKEY Key;
+
+    lstrcpyW(KeyName, Prefix);
+    lstrcatW(KeyName, L"Software\\Microsoft\\Windows\\CurrentVersion\\Applets\\Volume Control"
+                      L"\\Dreamcast AICA Mixer\\Volume Control");
+    if (RegCreateKeyExW(Root, KeyName, 0, NULL, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &Key,
+                        NULL) != ERROR_SUCCESS)
+    {
+        return;
+    }
+    if (RegQueryValueExW(Key, L"LineStates", NULL, NULL, NULL, &Size) != ERROR_SUCCESS || !Size)
+    {
+        ZeroMemory(States, sizeof(States));
+        for (Index = 0; Index < ARRAYSIZE(Lines); Index++)
+            lstrcpyW(States[Index].LineName, Lines[Index]);
+        DcPrint("dcwin32: volume control lines of %ls set, error %ld\r\n",
+                Prefix[0] ? Prefix : L"the user",
+                RegSetValueExW(Key, L"LineStates", 0, REG_BINARY, (const BYTE *)States,
+                               sizeof(States)));
+    }
+    RegCloseKey(Key);
+}
+
+static
+VOID
+DcSetSystemSounds(
+    _In_ HKEY Root,
+    _In_ PCWSTR Prefix)
+{
+    WCHAR Marker[64], KeyName[160], Value[MAX_PATH];
+    DWORD Done = 0, Type, Size = sizeof(Done);
+    ULONG Index, Set = 0;
+    HKEY Key;
+
+    DcSetVolumeControlLines(Root, Prefix);
+    lstrcpyW(Marker, Prefix);
+    lstrcatW(Marker, L"Software\\ReactOS-DC");
+    if (RegOpenKeyExW(Root, Marker, 0, KEY_QUERY_VALUE, &Key) == ERROR_SUCCESS)
+    {
+        if (RegQueryValueExW(Key, L"SystemSounds", NULL, &Type, (LPBYTE)&Done, &Size) !=
+                ERROR_SUCCESS || Type != REG_DWORD)
+        {
+            Done = 0;
+        }
+        RegCloseKey(Key);
+        if (Done == 1)
+            return;
+    }
+
+    for (Index = 0; Index < ARRAYSIZE(DcSystemSounds); Index++)
+    {
+        lstrcpyW(Value, L"%SystemRoot%\\media\\");
+        lstrcatW(Value, DcSystemSounds[Index].File);
+
+        lstrcpyW(KeyName, Prefix);
+        lstrcatW(KeyName, L"AppEvents\\Schemes\\Apps\\");
+        lstrcatW(KeyName, DcSystemSounds[Index].Event);
+        lstrcatW(KeyName, L"\\.Current");
+        Set += DcRegSetString(Root, KeyName, L"", REG_EXPAND_SZ, Value, TRUE);
+        lstrcpyW(KeyName + lstrlenW(KeyName) - lstrlenW(L".Current"), L".Default");
+        Set += DcRegSetString(Root, KeyName, L"", REG_EXPAND_SZ, Value, TRUE);
+    }
+    DcRegSetDword(Root, Marker, L"SystemSounds", 1);
+    DcPrint("dcwin32: system sounds of %ls: %lu value(s) set, flushed, error %ld\r\n",
+            Prefix[0] ? Prefix : L"the user", Set, RegFlushKey(Root));
+}
+
 /* Delete a value; with Only, only when it holds that string */
 static
 BOOL
@@ -2216,6 +2360,89 @@ DcRegDeleteValue(
     }
     RegCloseKey(Key);
     return Deleted;
+}
+
+/*
+ * The notification area icons of stobject.dll (SysTray, a shell service
+ * object that explorer creates with the taskbar and keeps loaded):
+ * switched by HKLM\SOFTWARE\ReactOS-DC TrayIcons (DWORD, 1 on, 0 off;
+ * written as 1 when missing), which registers the class and lists it in
+ * ShellServiceObjectDelayLoad, or takes it off the list. Only the volume
+ * icon: the Services of the user's Applets\SysTray (4 when missing) keep
+ * power and hotplug off, as they have no use on the Dreamcast.
+ */
+#define DC_SYSTRAY_CLSID        L"{35CEC8A3-2BE6-11D2-8773-92E220524153}"
+#define DC_SYSTRAY_CLASS_KEY    L"SOFTWARE\\Classes\\CLSID\\" DC_SYSTRAY_CLSID
+#define DC_SSODL_KEY            L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\ShellServiceObjectDelayLoad"
+#define DC_SYSTRAY_POWER        0x00000001
+#define DC_SYSTRAY_HOTPLUG      0x00000002
+#define DC_SYSTRAY_VOLUME       0x00000004
+
+static
+VOID
+DcSetTrayIcons(VOID)
+{
+    WCHAR Path[MAX_PATH + 16];
+    DWORD Enabled = 1, Services, Type, Size = sizeof(Enabled);
+    UINT Length;
+    HKEY Key;
+
+    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\ReactOS-DC", 0, NULL, 0,
+                        KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &Key, NULL) == ERROR_SUCCESS)
+    {
+        if (RegQueryValueExW(Key, L"TrayIcons", NULL, &Type, (LPBYTE)&Enabled, &Size) !=
+                ERROR_SUCCESS || Type != REG_DWORD || Size != sizeof(Enabled))
+        {
+            Enabled = 1;
+            RegSetValueExW(Key, L"TrayIcons", 0, REG_DWORD, (const BYTE *)&Enabled,
+                           sizeof(Enabled));
+        }
+        RegCloseKey(Key);
+    }
+
+    if (!Enabled)
+    {
+        DcRegDeleteValue(HKEY_LOCAL_MACHINE, DC_SSODL_KEY, L"SysTray", NULL);
+        DcPrint("dcwin32: tray icons (stobject) off\r\n");
+        return;
+    }
+
+    Length = GetSystemDirectoryW(Path, MAX_PATH);
+    if (!Length || Length >= MAX_PATH)
+        return;
+    lstrcatW(Path, L"\\stobject.dll");
+    DcRegSetString(HKEY_LOCAL_MACHINE, DC_SYSTRAY_CLASS_KEY, L"", REG_SZ, L"SysTray", FALSE);
+    DcRegSetString(HKEY_LOCAL_MACHINE, DC_SYSTRAY_CLASS_KEY L"\\InprocServer32", L"", REG_SZ,
+                   Path, FALSE);
+    DcRegSetString(HKEY_LOCAL_MACHINE, DC_SYSTRAY_CLASS_KEY L"\\InprocServer32",
+                   L"ThreadingModel", REG_SZ, L"Both", FALSE);
+    DcRegSetString(HKEY_LOCAL_MACHINE, DC_SSODL_KEY, L"SysTray", REG_SZ, DC_SYSTRAY_CLSID,
+                   FALSE);
+
+    /* The volume icon as the user left it (mmsys.cpl switches it), the
+       others off */
+    if (RegCreateKeyExW(HKEY_CURRENT_USER,
+                        L"Software\\Microsoft\\Windows\\CurrentVersion\\Applets\\SysTray", 0,
+                        NULL, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &Key, NULL) ==
+            ERROR_SUCCESS)
+    {
+        Size = sizeof(Services);
+        if (RegQueryValueExW(Key, L"Services", NULL, &Type, (LPBYTE)&Services, &Size) !=
+                ERROR_SUCCESS || Type != REG_DWORD || Size != sizeof(Services))
+        {
+            Services = DC_SYSTRAY_VOLUME;
+        }
+        else if (!(Services & (DC_SYSTRAY_POWER | DC_SYSTRAY_HOTPLUG)))
+        {
+            RegCloseKey(Key);
+            return;
+        }
+        Services &= ~(DC_SYSTRAY_POWER | DC_SYSTRAY_HOTPLUG);
+        DcPrint("dcwin32: tray icons (stobject) services %lu, error %ld\r\n", Services,
+                RegSetValueExW(Key, L"Services", 0, REG_DWORD, (const BYTE *)&Services,
+                               sizeof(Services)));
+        RegCloseKey(Key);
+    }
 }
 
 /* SystemDrive and SystemRoot, which smss leaves out of the environment
@@ -3205,6 +3432,7 @@ DcPrepareLogon(VOID)
     {
         RegCloseKey(Key);
     }
+    DcSetSystemSounds(HKEY_USERS, L".DEFAULT\\");
 
     /* The user's locale, which winlogon needs; the profiles made before it
        was there get it too */
@@ -3508,6 +3736,8 @@ DcRunSessionShell(VOID)
 {
     DcPrint("dcwin32: shell of the logon session, process %lu, %lu KB free\r\n",
             GetCurrentProcessId(), DcFreeKb());
+    DcSetSystemSounds(HKEY_CURRENT_USER, L"");
+    DcSetTrayIcons();
     DcRegisterShell();
     DcMarkPhase("session shell registered");
     DcMakeShortcuts();

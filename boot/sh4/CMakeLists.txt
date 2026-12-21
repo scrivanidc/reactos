@@ -193,14 +193,16 @@ set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     notepad calc charmap winver regedit taskmgr write magnify fontview clipbrd
     cards sol spider riched20 riched32 msftedit wordpad
     libpng libjpeg libtiff propsys mlang windowscodecs gdiplus shimgvw mspaint
-    browseui explorer mpr atl100 desk fontext zipfldr main regsvr32 logon
+    browseui explorer mpr atl100 desk fontext zipfldr stobject main regsvr32 logon
     attrib chcp clip comp doskey fc find cmd_help hostname mode more reg replace sort
     taskkill tasklist timeout tree where xcopy
     samsrv lsasrv msv1_0 lsass services rpcss eventlog
     secur32 msgina winlogon userinit ntmarta
     svchost dcomlaunch umpnpmgr newdev devmgr iernonce devmgmt servman eventvwr msconfig runonce
     powercfg hdwwiz
-    winmm msacm32 wavemap dcaica_drv)
+    winmm msacm32 wavemap dcaica_drv
+    mmsys mciwave msvfw32 mciavi32 iccvid msrle32 msvidc32
+    sndvol32 sndrec32 mplay32 winmine osk)
 set(DC_SDCARD_DRIVERS null dcvideo dcmaple npfs cdfs dcaica)
 
 # The system sounds (\SystemRoot\Media), which the sound schemes name
@@ -406,6 +408,11 @@ add_custom_target(sdcard
     COMMAND ${CMAKE_COMMAND} -E copy ${DC_FONTS} ${DC_OUTPUT_DIR}/sdcard/ReactOS/Fonts/
     COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_OUTPUT_DIR}/sdcard/ReactOS/Media
     COMMAND ${CMAKE_COMMAND} -E copy ${DC_SOUNDS} ${DC_OUTPUT_DIR}/sdcard/ReactOS/Media/
+    # system.ini: winmm finds the MCI drivers (WaveAudio = mciwave.dll,
+    # AVIVideo = mciavi32.dll) in its [mci] section, as on the LiveCD
+    COMMAND ${CMAKE_COMMAND} -E copy ${REACTOS_SOURCE_DIR}/subsystems/mvdm/config/system.ini ${DC_OUTPUT_DIR}/sdcard/ReactOS/
+    # The media player's test video (RLE video and PCM audio)
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/media/mkavi.py ${DC_OUTPUT_DIR}/sdcard/ReactOS/Media/dctest.avi
     COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_SDCARD_WINSXS}/manifests
     ${DC_SXS_COMMANDS}
     DEPENDS ntdll_pe smss_pe dchello_pe ${DC_SDCARD_MODULE_TARGETS} ${DC_HIVE_FILES}

@@ -333,6 +333,19 @@ DWORD MCIAVI_mciClose(UINT wDevID, DWORD dwFlags, LPMCI_GENERIC_PARMS lpParms)
     return dwRet;
 }
 
+#if defined(_M_SH)
+/* SH-4 port, temporary diagnostic of the AVI audio: one line per play */
+ULONG __cdecl DbgPrint(PCSTR Format, ...);
+
+static ULONG DcAviMs(void)
+{
+    LARGE_INTEGER c, f;
+    QueryPerformanceCounter(&c);
+    QueryPerformanceFrequency(&f);
+    return (ULONG)(c.QuadPart * 1000 / f.QuadPart);
+}
+#endif
+
 static double currenttime_us(void)
 {
     LARGE_INTEGER lc, lf;
@@ -353,6 +366,10 @@ static	DWORD	MCIAVI_player(WINE_MCIAVI *wma, DWORD dwFlags, LPMCI_PLAY_PARMS lpP
     HANDLE		events[2];
     double next_frame_us;
     BOOL wait_audio = TRUE;
+#if defined(_M_SH)
+    ULONG dc_start = 0, dc_loop_end, dc_iter = 0, dc_zero = 0, dc_paint_max = 0;
+    ULONG dc_paint_total = 0, dc_wait_total = 0, dc_t0, dc_frames, dc_wakeups = 0;
+#endif
 
     EnterCriticalSection(&wma->cs);
 
@@ -380,6 +397,10 @@ static	DWORD	MCIAVI_player(WINE_MCIAVI *wma, DWORD dwFlags, LPMCI_PLAY_PARMS lpP
     }
 
     next_frame_us = currenttime_us();
+#if defined(_M_SH)
+    dc_start = DcAviMs();
+    dc_frames = wma->dwCurrVideoFrame;
+#endif
     while (wma->dwStatus == MCI_MODE_PLAY)
     {
         HDC hDC;
@@ -387,6 +408,10 @@ static	DWORD	MCIAVI_player(WINE_MCIAVI *wma, DWORD dwFlags, LPMCI_PLAY_PARMS lpP
         DWORD ret;
 
         tc = currenttime_us();
+#if defined(_M_SH)
+        dc_iter++;
+        dc_t0 = DcAviMs();
+#endif
 
         hDC = wma->hWndPaint ? GetDC(wma->hWndPaint) : 0;
         if (hDC)
@@ -402,6 +427,12 @@ static	DWORD	MCIAVI_player(WINE_MCIAVI *wma, DWORD dwFlags, LPMCI_PLAY_PARMS lpP
             }
             ReleaseDC(wma->hWndPaint, hDC);
         }
+#if defined(_M_SH)
+        dc_t0 = DcAviMs() - dc_t0;
+        dc_paint_total += dc_t0;
+        if (dc_t0 > dc_paint_max)
+            dc_paint_max = dc_t0;
+#endif
         if (wma->dwCurrVideoFrame >= wma->dwToVideoFrame)
         {
             if (!(dwFlags & MCI_DGV_PLAY_REPEAT))
@@ -436,11 +467,28 @@ static	DWORD	MCIAVI_player(WINE_MCIAVI *wma, DWORD dwFlags, LPMCI_PLAY_PARMS lpP
         }
 
         LeaveCriticalSection(&wma->cs);
+#if defined(_M_SH)
+        if ((DWORD)(delta / 1000) == 0)
+            dc_zero++;
+        dc_wait_total += (DWORD)(delta / 1000);
+#endif
         ret = WaitForMultipleObjects(numEvents, events, FALSE, delta / 1000);
+#if defined(_M_SH)
+        if (ret == WAIT_OBJECT_0 + 1)
+            dc_wakeups++;
+#endif
         EnterCriticalSection(&wma->cs);
         if (ret == WAIT_OBJECT_0 || wma->dwStatus != MCI_MODE_PLAY) break;
     }
 
+#if defined(_M_SH)
+    dc_loop_end = DcAviMs();
+    DbgPrint("mciavi: play of frames %lu-%lu in %lu ms: %lu loops (%lu without wait, %lu woken by audio), "
+             "paint %lu ms (max %lu), waits asked %lu ms, audio blocks %lu, free headers %ld\n",
+             dc_frames, wma->dwCurrVideoFrame, dc_loop_end - dc_start, dc_iter, dc_zero, dc_wakeups,
+             dc_paint_total, dc_paint_max, dc_wait_total, wma->dwCurrAudioBlock,
+             (LONG)wma->dwEventCount);
+#endif
     if (wma->lpWaveFormat)
     {
         if (wait_audio)
@@ -451,6 +499,9 @@ static	DWORD	MCIAVI_player(WINE_MCIAVI *wma, DWORD dwFlags, LPMCI_PLAY_PARMS lpP
                 EnterCriticalSection(&wma->cs);
             }
 
+#if defined(_M_SH)
+        DbgPrint("mciavi: audio drained %lu ms after the last frame\n", DcAviMs() - dc_loop_end);
+#endif
 	/* just to get rid of some race conditions between play, stop and pause */
 	LeaveCriticalSection(&wma->cs);
 	waveOutReset(wma->hWave);

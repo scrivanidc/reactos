@@ -282,6 +282,7 @@ MiSh4TrimPte(
         State->Clean++;
     MI_MAKE_TRANSITION_PTE(&TransitionPte, PageFrameIndex, Protection);
     MI_WRITE_INVALID_PTE(PointerPte, TransitionPte);
+    MiSh4TracePfn(PageFrameIndex, 'T');
 
     /* Leave no line of the page in the operand cache: the page is
        written out (stage 2) or mapped again through another TLB entry.

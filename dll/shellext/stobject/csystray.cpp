@@ -369,7 +369,6 @@ BOOL CSysTray::ProcessWindowMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM 
     {
     case WM_NCCREATE:
     case WM_NCDESTROY:
-    case MM_MIXM_CONTROL_CHANGE:
         return FALSE;
 
     case WM_CLOSE:
@@ -397,6 +396,7 @@ BOOL CSysTray::ProcessWindowMessage(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM 
         break;
 
     case MM_MIXM_LINE_CHANGE:
+    case MM_MIXM_CONTROL_CHANGE:
         ProcessIconMessage(uMsg, wParam, lParam, lResult);
         return TRUE;
 

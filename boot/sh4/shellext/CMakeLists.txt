@@ -110,3 +110,32 @@ sh4_pe_module(zipfldr
     IMPORTS oleaut32 ole32 shlwapi comctl32 shell32 user32 advapi32 msvcrt kernel32 ntdll
     OLDNAMES
     RESOURCES ${ZIPFLDR_DIR}/zipfldr.rc)
+
+#
+# stobject.dll (SysTray: the notification area icons explorer loads; dcwin32
+# registers it and leaves only its volume icon on, see DcSetTrayIcons). The
+# imports of the power and hotplug icons are delayed: with those icons off,
+# powrprof and setupapi stay out of explorer.
+#
+set(STOBJECT_DIR ${SHELLEXT_DIR}/stobject)
+sh4_sources_from(STOBJECT_SOURCE ${STOBJECT_DIR}/CMakeLists.txt CXX)
+add_library(sh4_stobject_objs OBJECT ${STOBJECT_SOURCE})
+target_compile_definitions(sh4_stobject_objs PRIVATE UNICODE _UNICODE _ATL_NO_EXCEPTIONS)
+target_compile_options(sh4_stobject_objs PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wno-aligned-new>)
+target_include_directories(sh4_stobject_objs PRIVATE ${STOBJECT_DIR} ${ATL_DIR} ${CPP_INCLUDE}
+    ${PSEH_INCLUDE})
+set_target_properties(sh4_stobject_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_stobject_objs psdk xdk)
+
+sh4_pe_module(stobject
+    DLL
+    FILE stobject.dll
+    BASE 0x70bd0000
+    ENTRY __DllMainCRTStartup
+    SUBSYSTEM console
+    SPEC ${STOBJECT_DIR}/stobject.spec
+    OBJECTS sh4_stobject_objs
+    LIBRARIES sh4_um_crtinit sh4_um_cpprt sh4_um_wine sh4_um_uuid sh4_um_pseh
+    IMPORTS advapi32 winmm ole32 shell32 comctl32 gdi32 user32 msvcrt kernel32 ntdll
+    DELAY_IMPORTS setupapi powrprof oleaut32 shlwapi
+    RESOURCES ${STOBJECT_DIR}/stobject.rc)

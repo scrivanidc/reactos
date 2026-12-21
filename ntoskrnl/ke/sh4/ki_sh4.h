@@ -265,5 +265,10 @@ KiSh4SehSelfTest(VOID);
 /* usercall.c */
 VOID
 NTAPI
+KiSh4CheckUserFpuEnable(
+    _Inout_ PKTRAP_FRAME TrapFrame);
+
+VOID
+NTAPI
 KiSh4PrepareUserReturn(
     _Inout_ PKTRAP_FRAME TrapFrame);

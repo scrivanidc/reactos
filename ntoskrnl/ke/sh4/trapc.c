@@ -614,7 +614,10 @@ KiExceptionExit(
 
     _disable();
     if (KiUserTrap(TrapFrame))
+    {
         KeGetCurrentThread()->NpxState = 0;
+        KiSh4CheckUserFpuEnable(TrapFrame);
+    }
     KeGetPcr()->NtTib.ExceptionList = TrapFrame->ExceptionList;
     KeGetCurrentThread()->PreviousMode = (KPROCESSOR_MODE)TrapFrame->PreviousPreviousMode;
     KiSh4ExitTrapFrame(TrapFrame);

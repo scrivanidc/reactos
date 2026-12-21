@@ -99,4 +99,12 @@ set(SH4_PE_BASE_hdwwiz           0x7AA60000)  #  152 KB image,  192 KB slot
 set(SH4_PE_BASE_winmm            0x7AA20000)  #  168 KB image,  256 KB slot
 set(SH4_PE_BASE_msacm32          0x7AA00000)  #   84 KB image,  128 KB slot
 set(SH4_PE_BASE_wavemap          0x7A9E0000)  #   56 KB image,  128 KB slot
-set(SH4_PE_BASE_dcaica_drv       0x7A9D0000)  #   40 KB image,   64 KB slot
+set(SH4_PE_BASE_dcaica_drv       0x7A9D0000)  #   44 KB image,   64 KB slot
+set(SH4_PE_BASE_mciwave          0x7A9B0000)  #   52 KB image,  128 KB slot
+set(SH4_PE_BASE_msvfw32          0x7A990000)  #   72 KB image,  128 KB slot
+set(SH4_PE_BASE_mciavi32         0x7A970000)  #   80 KB image,  128 KB slot
+set(SH4_PE_BASE_iccvid           0x7A960000)  #   48 KB image,   64 KB slot
+set(SH4_PE_BASE_msrle32          0x7A940000)  #   56 KB image,  128 KB slot
+set(SH4_PE_BASE_msvidc32         0x7A930000)  #   44 KB image,   64 KB slot
+set(SH4_PE_BASE_stobject         0x7A810000)  #  new in stage 6,     512 KB slot
+set(SH4_PE_BASE_mmsys            0x7A890000)  #  460 KB image,  640 KB slot

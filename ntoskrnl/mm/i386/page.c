@@ -244,6 +244,9 @@ MmDeleteVirtualMappingEx(
     PMMPTE PointerPte;
     MMPTE OldPte;
     BOOLEAN ValidPde;
+#if defined(_M_SH)
+    BOOLEAN NoPage = FALSE;
+#endif
 
     OldPte.u.Long = 0;
 
@@ -307,6 +310,23 @@ MmDeleteVirtualMappingEx(
             {
                 *Page = OldPte.u.Hard.PageFrameNumber;
             }
+#if defined(_M_SH)
+            /* The legacy memory manager leaves valid, disabled (frame kept)
+               and swap PTEs here. One whose frame is no page of memory (a
+               paging file PTE of mm/ARM3/sh4/pagewrt.c, say) has nothing
+               to free: report it and leave it, the caller gets no page. */
+            if (!IsPhysical && !MiGetPfnEntry(OldPte.u.Hard.PageFrameNumber))
+            {
+                DbgPrint("Mm: PTE %08lx at %p of %s maps no page of memory, left alone (from %p)\n",
+                         OldPte.u.Long,
+                         Address,
+                         Process ? (PCSTR)Process->ImageFileName : "the system",
+                         _ReturnAddress());
+                NoPage = TRUE;
+                if (Page != NULL)
+                    *Page = 0;
+            }
+#endif
         }
     }
 
@@ -323,7 +343,11 @@ MmDeleteVirtualMappingEx(
             }
         }
 
+#if defined(_M_SH)
+        if (!IsPhysical && OldPte.u.Hard.Valid && !NoPage)
+#else
         if (!IsPhysical && OldPte.u.Hard.Valid)
+#endif
         {
             PMMPFN Pfn1;
             KIRQL OldIrql;

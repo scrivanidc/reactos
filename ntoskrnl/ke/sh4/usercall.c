@@ -34,6 +34,35 @@ extern ULONG MmLargeStackSize;
 
 /* FUNCTIONS *****************************************************************/
 
+/*
+ * A thread goes back to user mode with the FPU enabled only if the FPU
+ * registers hold its state (Prcb->FpuThread); any other thread gets
+ * SR.FD, so that its first FPU instruction loads its own state instead of
+ * using, and changing, another thread's. Interrupts disabled. The first few
+ * returns that needed the bit are reported: none should.
+ */
+VOID
+NTAPI
+KiSh4CheckUserFpuEnable(
+    _Inout_ PKTRAP_FRAME TrapFrame)
+{
+    static LONG Reports;
+    PKTHREAD Thread = KeGetCurrentThread();
+
+    if ((KeGetCurrentPrcb()->FpuThread == Thread) || (TrapFrame->Ssr & SH4_SR_FD))
+        return;
+
+    TrapFrame->Ssr |= SH4_SR_FD;
+    if (Reports < 16)
+    {
+        Reports++;
+        DbgPrint("Ke: %.16s thread %p was going back to user mode at %08lx with the FPU "
+                 "of another thread enabled: disabled\n",
+                 ((PEPROCESS)Thread->ApcState.Process)->ImageFileName, Thread,
+                 TrapFrame->Spc);
+    }
+}
+
 /* Deliver the pending user APCs before a trap returns to user mode */
 VOID
 NTAPI
@@ -51,6 +80,8 @@ KiSh4PrepareUserReturn(
         _disable();
         KeLowerIrql(OldIrql);
     }
+
+    KiSh4CheckUserFpuEnable(TrapFrame);
 }
 
 VOID

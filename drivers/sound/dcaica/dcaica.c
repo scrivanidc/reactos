@@ -32,11 +32,21 @@
  *
  * Positions are counted in samples since the stream started (ULONG,
  * compared by signed difference); a ring slot is position % 16384.
+ *
+ * Pause (WAVE_DD_STOP) keys the channels off where they are; play
+ * (WAVE_DD_PLAY) copies what was not played yet to the start of the other
+ * pair of rings and keys the channels on there, since a channel always
+ * starts at the first sample of its ring.
+ *
+ * Volume: each channel's attenuation (TL) adds up three volumes, each
+ * through the table: the stream's (waveOutSetVolume) and the mixer's wave
+ * and master volumes (IOCTL_DCA_SET_MIXER, kept in the service key).
  */
 
 #include <ntddk.h>
 #include <ntddsnd.h>
 #include <drivers/sh4/dcpnp.h>
+#include <drivers/sh4/dcaica.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -104,17 +114,20 @@ typedef struct _DCA_WAVEOUTCAPSW
 #define PAN_RIGHT               0x0F
 #define PAN_CENTER              0x00
 
-/* The rings, in sound RAM past the ARM's loop at 0 */
+/* The rings, in sound RAM past the ARM's loop at 0: two pairs (a pause
+   moves the stream to the other pair) */
 #define DCA_RING_SAMPLES        16384
 #define DCA_RING_MASK           (DCA_RING_SAMPLES - 1)
-#define DCA_RING_ADDRESS(Ch)    (0x10000UL + (Ch) * 0x10000UL)
+#define DCA_RING_ADDRESS(Set, Ch) (0x10000UL + ((Set) * 2 + (Ch)) * 0x10000UL)
+#define DCA_RINGS_END           DCA_RING_ADDRESS(2, 0)
+#define DCA_RING(Device, Ch)    DCA_RING_ADDRESS((Device)->RingSet, Ch)
 #define DCA_GUARD               512     /* samples between the writer and the play head */
 #define DCA_TICK_MS             20
 #define DCA_BATCH               128     /* samples converted at a time */
 #define DCA_MAX_PER_TICK        4096    /* samples written by one tick */
 #define DCA_IDLE_TICKS          (1000 / DCA_TICK_MS)    /* open, no data: stop after 1 s */
 #define DCA_STILL_TICKS         10      /* position not moving for 200 ms: stuck */
-#define DCA_BOOT_BEEP           1       /* a short tone at load (bring-up) */
+#define DCA_BOOT_BEEP           0       /* a short tone at load (bring-up) */
 
 #define DCA_WRITER              ((PVOID)0x44434157)     /* FsContext of the writer's handle */
 
@@ -128,6 +141,9 @@ typedef struct _DCA_DEVICE
     BOOLEAN Running;            /* channels keyed on */
     BOOLEAN FormatValid;
     BOOLEAN CarryValid;
+    BOOLEAN Paused;             /* WAVE_DD_STOP: nothing starts until WAVE_DD_PLAY */
+    BOOLEAN Suspended;          /* paused while playing: the rings hold the rest */
+    UCHAR RingSet;              /* the pair of rings in use */
     PFILE_OBJECT Writer;
 
     /* Format */
@@ -158,8 +174,16 @@ typedef struct _DCA_DEVICE
     ULONG Underruns;
     ULONG PlayControl[2];
 
-    /* Volume, 0-0xFFFF per side */
+    /* Volume, 0-0xFFFF per side: the stream's and the mixer's */
     ULONG VolumeLeft, VolumeRight;
+    DCA_MIXER Mixer;
+
+    /* The windows to tell of mixer changes, per handle of an open mixer */
+    struct
+    {
+        PFILE_OBJECT FileObject;
+        DCA_MIXER_NOTIFY Notify;
+    } Notify[DCA_MIXER_NOTIFY_MAX];
 } DCA_DEVICE, *PDCA_DEVICE;
 
 static DCA_DEVICE DcaDevice;
@@ -219,12 +243,12 @@ DcaRead(
 static
 VOID
 DcaRingStore(
-    _In_ ULONG Channel,
+    _In_ ULONG RingAddress,
     _In_ ULONG Position,
     _In_reads_opt_(Count) const SHORT *Samples,
     _In_ ULONG Count)
 {
-    volatile ULONG *Ring = (volatile ULONG *)(AICA_RAM + DCA_RING_ADDRESS(Channel));
+    volatile ULONG *Ring = (volatile ULONG *)(AICA_RAM + RingAddress);
     ULONG Word = (Position & DCA_RING_MASK) >> 1;
     ULONG Index, Value = 0;
 
@@ -235,6 +259,30 @@ DcaRingStore(
         if (Samples)
             Value = (USHORT)Samples[Index] | ((ULONG)(USHORT)Samples[Index + 1] << 16);
         Ring[Word] = Value;
+        Word = (Word + 1) & (DCA_RING_MASK >> 1);
+    }
+}
+
+/* Reads samples (an even count, from an even position) back from a ring */
+static
+VOID
+DcaRingLoad(
+    _In_ ULONG RingAddress,
+    _In_ ULONG Position,
+    _Out_writes_(Count) SHORT *Samples,
+    _In_ ULONG Count)
+{
+    volatile ULONG *Ring = (volatile ULONG *)(AICA_RAM + RingAddress);
+    ULONG Word = (Position & DCA_RING_MASK) >> 1;
+    ULONG Index, Value;
+
+    for (Index = 0; Index < Count; Index += 2)
+    {
+        if (!(Index & 15))
+            DcaG2Wait();
+        Value = Ring[Word];
+        Samples[Index] = (SHORT)(Value & 0xFFFF);
+        Samples[Index + 1] = (SHORT)(Value >> 16);
         Word = (Word + 1) & (DCA_RING_MASK >> 1);
     }
 }
@@ -260,17 +308,52 @@ DcaAttenuation(
     return DcaLogs[(Volume >> 8) & 0xFF];
 }
 
+/* The attenuation of a channel: Side 0 left, 1 right, 2 both (mono) */
+static
+ULONG
+DcaSideAttenuation(
+    _In_ PDCA_DEVICE Device,
+    _In_ ULONG Side)
+{
+    const DCA_MIXER *Mixer = &Device->Mixer;
+    ULONG Stream, Wave, Master, Total;
+
+    if (Mixer->MasterMute || Mixer->WaveMute)
+        return 255;
+    if (Side == 0)
+    {
+        Stream = Device->VolumeLeft;
+        Wave = Mixer->WaveLeft;
+        Master = Mixer->MasterLeft;
+    }
+    else if (Side == 1)
+    {
+        Stream = Device->VolumeRight;
+        Wave = Mixer->WaveRight;
+        Master = Mixer->MasterRight;
+    }
+    else
+    {
+        Stream = (Device->VolumeLeft + Device->VolumeRight) / 2;
+        Wave = (Mixer->WaveLeft + Mixer->WaveRight) / 2;
+        Master = (Mixer->MasterLeft + Mixer->MasterRight) / 2;
+    }
+    Total = DcaAttenuation(Stream) + DcaAttenuation(Wave) + DcaAttenuation(Master);
+    return min(Total, 255);
+}
+
 /* Sets a channel up to loop over its ring; returns its play control
    value (key off) */
 static
 ULONG
 DcaChannelSetup(
     _In_ ULONG Channel,
+    _In_ ULONG Address,
     _In_ ULONG Rate,
     _In_ ULONG Pan,
     _In_ ULONG Attenuation)
 {
-    ULONG Base = 5644800, Mantissa, Address = DCA_RING_ADDRESS(Channel);
+    ULONG Base = 5644800, Mantissa;
     LONG Octave = 7;
 
     /* freq = 44100 * 2^OCT * (1 + FNS / 1024) */
@@ -309,7 +392,7 @@ DcaResetAica(VOID)
     DcaWrite(AICA_MAIN_INT_RESET, 0x7FF);
 
     /* The ARM's loop and the rings */
-    for (Offset = 0; Offset < DCA_RING_ADDRESS(2); Offset += 4)
+    for (Offset = 0; Offset < DCA_RINGS_END; Offset += 4)
     {
         if (!(Offset & 31))
             DcaG2Wait();
@@ -352,12 +435,9 @@ DcaKeyOn(
 
 static
 VOID
-DcaStop(
-    _Inout_ PDCA_DEVICE Device)
+DcaKeyOff(
+    _In_ PDCA_DEVICE Device)
 {
-    if (!Device->Running)
-        return;
-
     if (Device->Channels == 2)
     {
         DcaWrite(AICA_CHANNEL(0, CH_PLAY_CONTROL), Device->PlayControl[0]);
@@ -367,6 +447,17 @@ DcaStop(
     {
         DcaWrite(AICA_CHANNEL(0, CH_PLAY_CONTROL), Device->PlayControl[0] | PLAY_KEY_EXECUTE);
     }
+}
+
+static
+VOID
+DcaStop(
+    _Inout_ PDCA_DEVICE Device)
+{
+    if (!Device->Running)
+        return;
+
+    DcaKeyOff(Device);
     Device->Running = FALSE;
     DPRINT1("dcaica: stream stopped: %lu frames, %lu Hz, %u channel(s), %u bits, %lu underrun(s)\n",
             Device->FramesWritten, Device->Rate, Device->Channels, Device->Bits,
@@ -383,13 +474,12 @@ DcaApplyVolume(
 
     if (Device->Channels == 2)
     {
-        DcaWrite(AICA_CHANNEL(0, CH_LEVEL), (DcaAttenuation(Device->VolumeLeft) << 8) | 0x24);
-        DcaWrite(AICA_CHANNEL(1, CH_LEVEL), (DcaAttenuation(Device->VolumeRight) << 8) | 0x24);
+        DcaWrite(AICA_CHANNEL(0, CH_LEVEL), (DcaSideAttenuation(Device, 0) << 8) | 0x24);
+        DcaWrite(AICA_CHANNEL(1, CH_LEVEL), (DcaSideAttenuation(Device, 1) << 8) | 0x24);
     }
     else
     {
-        DcaWrite(AICA_CHANNEL(0, CH_LEVEL),
-                 (DcaAttenuation((Device->VolumeLeft + Device->VolumeRight) / 2) << 8) | 0x24);
+        DcaWrite(AICA_CHANNEL(0, CH_LEVEL), (DcaSideAttenuation(Device, 2) << 8) | 0x24);
     }
 }
 
@@ -497,9 +587,9 @@ DcaRingSilence(
     _In_ ULONG Start,
     _In_ ULONG Count)
 {
-    DcaRingStore(0, Start, NULL, Count);
+    DcaRingStore(DCA_RING(Device, 0), Start, NULL, Count);
     if (Device->Channels == 2)
-        DcaRingStore(1, Start, NULL, Count);
+        DcaRingStore(DCA_RING(Device, 1), Start, NULL, Count);
 }
 
 /* Copies queued samples into the rings, up to Limit */
@@ -563,9 +653,9 @@ DcaFill(
             Device->SilentEnd = Device->WritePos;
         }
 
-        DcaRingStore(0, Device->WritePos, Left, Count);
+        DcaRingStore(DCA_RING(Device, 0), Device->WritePos, Left, Count);
         if (Device->Channels == 2)
-            DcaRingStore(1, Device->WritePos, Right, Count);
+            DcaRingStore(DCA_RING(Device, 1), Device->WritePos, Right, Count);
         Device->WritePos += Count;
         Device->DataEnd = Device->WritePos;
         if ((LONG)(Device->DataEnd - Device->SilentEnd) > 0)
@@ -595,14 +685,34 @@ DcaSilenceAhead(
     }
 }
 
+/* Sets the channels up on the rings in use and keys them on */
+static
+VOID
+DcaKeyOnStream(
+    _Inout_ PDCA_DEVICE Device)
+{
+    if (Device->Channels == 2)
+    {
+        Device->PlayControl[0] = DcaChannelSetup(0, DCA_RING(Device, 0), Device->Rate, PAN_LEFT,
+                                                 DcaSideAttenuation(Device, 0));
+        Device->PlayControl[1] = DcaChannelSetup(1, DCA_RING(Device, 1), Device->Rate, PAN_RIGHT,
+                                                 DcaSideAttenuation(Device, 1));
+    }
+    else
+    {
+        Device->PlayControl[0] = DcaChannelSetup(0, DCA_RING(Device, 0), Device->Rate, PAN_CENTER,
+                                                 DcaSideAttenuation(Device, 2));
+    }
+    DcaKeyOn(Device);
+    Device->Running = TRUE;
+}
+
 static
 VOID
 DcaStart(
     _Inout_ PDCA_DEVICE Device,
     _Inout_ PLIST_ENTRY Done)
 {
-    ULONG Attenuation;
-
     Device->Played = 0;
     Device->LastPosition = 0;
     Device->WritePos = 0;
@@ -615,21 +725,75 @@ DcaStart(
 
     DcaFill(Device, Done, DCA_RING_SAMPLES - DCA_GUARD);
     DcaSilenceAhead(Device);
+    DcaKeyOnStream(Device);
+}
 
-    if (Device->Channels == 2)
+/* Pause: the channels stop where they are; the caller holds the lock */
+static
+VOID
+DcaPause(
+    _Inout_ PDCA_DEVICE Device)
+{
+    ULONG Position;
+
+    if (Device->Paused)
+        return;
+    Device->Paused = TRUE;
+    if (!Device->Running)
+        return;
+
+    Position = DcaPosition();
+    DcaKeyOff(Device);
+    if (!Device->PositionStuck)
+        Device->Played += (Position - Device->LastPosition) & DCA_RING_MASK;
+    Device->LastPosition = Position;
+    Device->Running = FALSE;
+    Device->Suspended = TRUE;
+}
+
+/* Play after a pause: what was not played moves to the start of the other
+   pair of rings, where the channels start over; the caller holds the lock */
+static
+VOID
+DcaResume(
+    _Inout_ PDCA_DEVICE Device,
+    _Inout_ PLIST_ENTRY Done)
+{
+    SHORT Samples[DCA_BATCH];
+    ULONG Start, Count = 0, Offset, Chunk, Channel, OldSet;
+
+    Device->Paused = FALSE;
+    if (!Device->Suspended)
+        return;
+    Device->Suspended = FALSE;
+
+    Start = Device->Played & ~1UL;
+    if ((LONG)(Device->DataEnd - Start) > 0)
+        Count = min(Device->DataEnd - Start, DCA_RING_SAMPLES - DCA_GUARD);
+    OldSet = Device->RingSet;
+    Device->RingSet ^= 1;
+    for (Channel = 0; Channel < Device->Channels; Channel++)
     {
-        Device->PlayControl[0] = DcaChannelSetup(0, Device->Rate, PAN_LEFT,
-                                                 DcaAttenuation(Device->VolumeLeft));
-        Device->PlayControl[1] = DcaChannelSetup(1, Device->Rate, PAN_RIGHT,
-                                                 DcaAttenuation(Device->VolumeRight));
+        for (Offset = 0; Offset < Count; Offset += Chunk)
+        {
+            Chunk = min(Count - Offset, DCA_BATCH);
+            DcaRingLoad(DCA_RING_ADDRESS(OldSet, Channel), Start + Offset, Samples, Chunk);
+            DcaRingStore(DCA_RING(Device, Channel), Offset, Samples, Chunk);
+        }
     }
-    else
-    {
-        Attenuation = DcaAttenuation((Device->VolumeLeft + Device->VolumeRight) / 2);
-        Device->PlayControl[0] = DcaChannelSetup(0, Device->Rate, PAN_CENTER, Attenuation);
-    }
-    DcaKeyOn(Device);
-    Device->Running = TRUE;
+
+    /* The stream goes on from 0 in the new rings (the bytes played, the
+       frames written less what is still in the rings, stay the same) */
+    Device->Played = 0;
+    Device->LastPosition = 0;
+    Device->WritePos = Count;
+    Device->DataEnd = Count;
+    Device->SilentEnd = Count;
+    Device->IdleTicks = 0;
+    Device->StillTicks = 0;
+    DcaFill(Device, Done, DCA_RING_SAMPLES - DCA_GUARD);
+    DcaSilenceAhead(Device);
+    DcaKeyOnStream(Device);
 }
 
 static
@@ -719,7 +883,7 @@ DcaTimerDpc(
     {
         DcaUpdate(Device, &Done);
     }
-    else if (Device->FormatValid && DcaHasData(Device))
+    else if (!Device->Paused && Device->FormatValid && DcaHasData(Device))
     {
         DcaStart(Device, &Done);
     }
@@ -730,6 +894,21 @@ DcaTimerDpc(
     }
     KeReleaseSpinLockFromDpcLevel(&Device->Lock);
     DcaCompleteList(&Done);
+}
+
+/* The timer running; the caller holds the lock */
+static
+VOID
+DcaStartTimer(
+    _Inout_ PDCA_DEVICE Device)
+{
+    LARGE_INTEGER DueTime;
+
+    if (Device->TimerActive)
+        return;
+    DueTime.QuadPart = -10000;  /* 1 ms */
+    KeSetTimerEx(&Device->Timer, DueTime, DCA_TICK_MS, &Device->Dpc);
+    Device->TimerActive = TRUE;
 }
 
 /* Takes every pending write off (cancelled); the caller holds the lock */
@@ -773,10 +952,64 @@ DcaResetStream(
 {
     DcaCancelWrites(Device, Done);
     DcaStop(Device);
+    Device->Suspended = FALSE;
     Device->FramesWritten = 0;
     Device->Underruns = 0;
     Device->Played = 0;
     Device->DataEnd = 0;
+}
+
+/* ---- Mixer settings (the service key) -------------------------------- */
+
+static
+VOID
+DcaSaveMixer(
+    _In_ const DCA_MIXER *Mixer)
+{
+    ULONG Value;
+
+    Value = Mixer->MasterLeft | (Mixer->MasterRight << 16);
+    RtlWriteRegistryValue(RTL_REGISTRY_SERVICES, L"dcaica", L"MasterVolume", REG_DWORD,
+                          &Value, sizeof(Value));
+    Value = Mixer->WaveLeft | (Mixer->WaveRight << 16);
+    RtlWriteRegistryValue(RTL_REGISTRY_SERVICES, L"dcaica", L"WaveVolume", REG_DWORD,
+                          &Value, sizeof(Value));
+    Value = (Mixer->MasterMute ? 1 : 0) | (Mixer->WaveMute ? 2 : 0);
+    RtlWriteRegistryValue(RTL_REGISTRY_SERVICES, L"dcaica", L"Mute", REG_DWORD,
+                          &Value, sizeof(Value));
+}
+
+/* The saved settings, full volume and no mute when there are none */
+static
+VOID
+DcaLoadMixer(
+    _Out_ PDCA_MIXER Mixer)
+{
+    RTL_QUERY_REGISTRY_TABLE Table[4];
+    ULONG Master = 0xFFFFFFFF, Wave = 0xFFFFFFFF, Mute = 0, Full = 0xFFFFFFFF, None = 0;
+
+    RtlZeroMemory(Table, sizeof(Table));
+    Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    Table[0].Name = L"MasterVolume";
+    Table[0].EntryContext = &Master;
+    Table[0].DefaultType = REG_DWORD;
+    Table[0].DefaultData = &Full;
+    Table[0].DefaultLength = sizeof(ULONG);
+    Table[1] = Table[0];
+    Table[1].Name = L"WaveVolume";
+    Table[1].EntryContext = &Wave;
+    Table[2] = Table[0];
+    Table[2].Name = L"Mute";
+    Table[2].EntryContext = &Mute;
+    Table[2].DefaultData = &None;
+    RtlQueryRegistryValues(RTL_REGISTRY_SERVICES, L"dcaica", Table, NULL, NULL);
+
+    Mixer->MasterLeft = Master & 0xFFFF;
+    Mixer->MasterRight = Master >> 16;
+    Mixer->WaveLeft = Wave & 0xFFFF;
+    Mixer->WaveRight = Wave >> 16;
+    Mixer->MasterMute = (Mute & 1) ? 1 : 0;
+    Mixer->WaveMute = (Mute & 2) ? 1 : 0;
 }
 
 /* ---- Dispatch --------------------------------------------------------- */
@@ -865,8 +1098,6 @@ DcaDispatchCreate(
             Stack->FileObject->FsContext = DCA_WRITER;
         }
         KeReleaseSpinLock(&Device->Lock, Irql);
-        DPRINT1("dcaica: opened for writing (access 0x%08lx), status 0x%08lx\n",
-                Access, Status);
     }
     return DcaComplete(Irp, Status, 0);
 }
@@ -885,7 +1116,18 @@ DcaDispatchCleanup(
     LIST_ENTRY Done;
     KIRQL Irql;
 
+    ULONG i;
+
     UNREFERENCED_PARAMETER(DeviceObject);
+
+    /* A mixer that asked for change notices is closed */
+    KeAcquireSpinLock(&Device->Lock, &Irql);
+    for (i = 0; i < DCA_MIXER_NOTIFY_MAX; i++)
+    {
+        if (Device->Notify[i].FileObject == Stack->FileObject)
+            Device->Notify[i].FileObject = NULL;
+    }
+    KeReleaseSpinLock(&Device->Lock, Irql);
 
     InitializeListHead(&Done);
     if (Stack->FileObject->FsContext == DCA_WRITER)
@@ -894,6 +1136,8 @@ DcaDispatchCleanup(
         KeAcquireSpinLock(&Device->Lock, &Irql);
         DcaCancelWrites(Device, &Done);
         Device->Writer = NULL;
+        Device->Paused = FALSE;
+        Device->Suspended = FALSE;
         Stack->FileObject->FsContext = NULL;
         KeReleaseSpinLock(&Device->Lock, Irql);
         DcaCompleteList(&Done);
@@ -926,7 +1170,6 @@ DcaDispatchWrite(
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
     PDCA_DEVICE Device = &DcaDevice;
     ULONG Length = Stack->Parameters.Write.Length;
-    LARGE_INTEGER DueTime;
     KIRQL Irql, CancelIrql;
     PVOID Data;
 
@@ -963,12 +1206,7 @@ DcaDispatchWrite(
     InsertTailList(&Device->Queue, &Irp->Tail.Overlay.ListEntry);
     IoReleaseCancelSpinLock(CancelIrql);
 
-    if (!Device->TimerActive)
-    {
-        DueTime.QuadPart = -10000;  /* 1 ms */
-        KeSetTimerEx(&Device->Timer, DueTime, DCA_TICK_MS, &Device->Dpc);
-        Device->TimerActive = TRUE;
-    }
+    DcaStartTimer(Device);
     KeReleaseSpinLock(&Device->Lock, Irql);
     return STATUS_PENDING;
 }
@@ -1051,8 +1289,6 @@ DcaDispatchDeviceControl(
             Device->BlockAlign = Format->nBlockAlign;
             Device->FormatValid = TRUE;
             KeReleaseSpinLock(&Device->Lock, Irql);
-            DPRINT1("dcaica: format %lu Hz, %u channel(s), %u bits\n",
-                    Device->Rate, Device->Channels, Device->Bits);
             break;
         }
 
@@ -1071,9 +1307,22 @@ DcaDispatchDeviceControl(
                 DcaResetStream(Device, &Done);
                 KeReleaseSpinLock(&Device->Lock, Irql);
             }
+            else if (*(PULONG)Buffer == WAVE_DD_STOP)
+            {
+                KeAcquireSpinLock(&Device->Lock, &Irql);
+                DcaPause(Device);
+                KeReleaseSpinLock(&Device->Lock, Irql);
+            }
+            else if (*(PULONG)Buffer == WAVE_DD_PLAY)
+            {
+                KeAcquireSpinLock(&Device->Lock, &Irql);
+                DcaResume(Device, &Done);
+                if (Device->Running || DcaHasData(Device))
+                    DcaStartTimer(Device);
+                KeReleaseSpinLock(&Device->Lock, Irql);
+            }
             else
             {
-                /* No pause yet */
                 Status = STATUS_NOT_SUPPORTED;
             }
             break;
@@ -1084,7 +1333,8 @@ DcaDispatchDeviceControl(
                 Status = STATUS_BUFFER_TOO_SMALL;
                 break;
             }
-            *(PULONG)Buffer = Device->Running ? WAVE_DD_PLAYING : WAVE_DD_IDLE;
+            *(PULONG)Buffer = Device->Running ? WAVE_DD_PLAYING :
+                              Device->Paused ? WAVE_DD_STOPPED : WAVE_DD_IDLE;
             Information = sizeof(ULONG);
             break;
 
@@ -1099,7 +1349,8 @@ DcaDispatchDeviceControl(
                 break;
             }
             KeAcquireSpinLock(&Device->Lock, &Irql);
-            Pending = Device->Running ? (LONG)(Device->DataEnd - Device->Played) : 0;
+            Pending = (Device->Running || Device->Suspended) ?
+                      (LONG)(Device->DataEnd - Device->Played) : 0;
             if (Pending < 0)
                 Pending = 0;
             *(PULONG)Buffer = (Device->FramesWritten - (ULONG)Pending) * Device->BlockAlign;
@@ -1141,6 +1392,101 @@ DcaDispatchDeviceControl(
             break;
         }
 
+        case IOCTL_DCA_GET_MIXER:
+            if (OutLength < sizeof(DCA_MIXER))
+            {
+                Status = STATUS_BUFFER_TOO_SMALL;
+                break;
+            }
+            KeAcquireSpinLock(&Device->Lock, &Irql);
+            RtlCopyMemory(Buffer, &Device->Mixer, sizeof(DCA_MIXER));
+            KeReleaseSpinLock(&Device->Lock, Irql);
+            Information = sizeof(DCA_MIXER);
+            break;
+
+        case IOCTL_DCA_SET_MIXER:
+        {
+            PDCA_MIXER Mixer = Buffer;
+            DCA_MIXER Saved;
+
+            if (InLength < sizeof(DCA_MIXER))
+            {
+                Status = STATUS_INVALID_PARAMETER;
+                break;
+            }
+            Saved.MasterLeft = min(Mixer->MasterLeft, 0xFFFF);
+            Saved.MasterRight = min(Mixer->MasterRight, 0xFFFF);
+            Saved.MasterMute = !!Mixer->MasterMute;
+            Saved.WaveLeft = min(Mixer->WaveLeft, 0xFFFF);
+            Saved.WaveRight = min(Mixer->WaveRight, 0xFFFF);
+            Saved.WaveMute = !!Mixer->WaveMute;
+            KeAcquireSpinLock(&Device->Lock, &Irql);
+            Device->Mixer = Saved;
+            DcaApplyVolume(Device);
+            KeReleaseSpinLock(&Device->Lock, Irql);
+            DcaSaveMixer(&Saved);
+            break;
+        }
+
+        case IOCTL_DCA_MIXER_NOTIFY:
+        {
+            PDCA_MIXER_NOTIFY Notify = Buffer;
+            ULONG i, Slot = DCA_MIXER_NOTIFY_MAX;
+
+            if (InLength < sizeof(DCA_MIXER_NOTIFY))
+            {
+                Status = STATUS_INVALID_PARAMETER;
+                break;
+            }
+            KeAcquireSpinLock(&Device->Lock, &Irql);
+            for (i = 0; i < DCA_MIXER_NOTIFY_MAX; i++)
+            {
+                if (Device->Notify[i].FileObject == Stack->FileObject)
+                {
+                    Slot = i;
+                    break;
+                }
+                if (!Device->Notify[i].FileObject && (Slot == DCA_MIXER_NOTIFY_MAX))
+                    Slot = i;
+            }
+            if (!Notify->Window)
+            {
+                /* No more notices for this handle */
+                if ((Slot < DCA_MIXER_NOTIFY_MAX) && (Device->Notify[Slot].FileObject == Stack->FileObject))
+                    Device->Notify[Slot].FileObject = NULL;
+            }
+            else if (Slot < DCA_MIXER_NOTIFY_MAX)
+            {
+                Device->Notify[Slot].FileObject = Stack->FileObject;
+                Device->Notify[Slot].Notify = *Notify;
+            }
+            else
+            {
+                Status = STATUS_INSUFFICIENT_RESOURCES;
+            }
+            KeReleaseSpinLock(&Device->Lock, Irql);
+            break;
+        }
+
+        case IOCTL_DCA_GET_NOTIFY:
+        {
+            PDCA_MIXER_NOTIFY Notify = Buffer;
+            ULONG i, Count = 0;
+
+            KeAcquireSpinLock(&Device->Lock, &Irql);
+            for (i = 0; i < DCA_MIXER_NOTIFY_MAX; i++)
+            {
+                if (!Device->Notify[i].FileObject)
+                    continue;
+                if ((Count + 1) * sizeof(DCA_MIXER_NOTIFY) > OutLength)
+                    break;
+                Notify[Count++] = Device->Notify[i].Notify;
+            }
+            KeReleaseSpinLock(&Device->Lock, Irql);
+            Information = Count * sizeof(DCA_MIXER_NOTIFY);
+            break;
+        }
+
         default:
             Status = STATUS_NOT_SUPPORTED;
             break;
@@ -1167,10 +1513,10 @@ DcaSelfTest(VOID)
 
     /* Sound RAM: a pattern past the rings */
     for (Offset = 0; Offset < 64; Offset += 4)
-        DcaWrite(AICA_RAM + 0x30000 + Offset, 0x12345678 ^ (Offset * 0x01010101));
+        DcaWrite(AICA_RAM + DCA_RINGS_END + Offset, 0x12345678 ^ (Offset * 0x01010101));
     for (Offset = 0, RamOk = 0; Offset < 64; Offset += 4)
     {
-        if (DcaRead(AICA_RAM + 0x30000 + Offset) == (0x12345678 ^ (Offset * 0x01010101)))
+        if (DcaRead(AICA_RAM + DCA_RINGS_END + Offset) == (0x12345678 ^ (Offset * 0x01010101)))
             RamOk++;
     }
     Rtc1 = ((DcaRead(AICA_REGISTERS + 0x10000) & 0xFFFF) << 16) |
@@ -1183,10 +1529,11 @@ DcaSelfTest(VOID)
     {
         for (Index = 0; Index < DCA_BATCH && DCA_BOOT_BEEP; Index++)
             Wave[Index] = (((Offset + Index) % 100) < 50) ? 3000 : -3000;
-        DcaRingStore(0, Offset, Wave, DCA_BATCH);
+        DcaRingStore(DCA_RING_ADDRESS(0, 0), Offset, Wave, DCA_BATCH);
     }
 
-    PlayControl = DcaChannelSetup(0, 44100, PAN_CENTER, DCA_BOOT_BEEP ? 0 : 255);
+    PlayControl = DcaChannelSetup(0, DCA_RING_ADDRESS(0, 0), 44100, PAN_CENTER,
+                                  DCA_BOOT_BEEP ? 0 : 255);
     DcaWrite(AICA_CHANNEL(0, CH_PLAY_CONTROL), PlayControl | PLAY_KEY_ON | PLAY_KEY_EXECUTE);
     Position[0] = DcaPosition();
     KeStallExecutionProcessor(1000);
@@ -1216,7 +1563,7 @@ DcaSelfTest(VOID)
             Position[2], Position[3], Position[4], Rtc1, Rtc2);
 
     /* The ring silent again */
-    DcaRingStore(0, 0, NULL, DCA_RING_SAMPLES);
+    DcaRingStore(DCA_RING_ADDRESS(0, 0), 0, NULL, DCA_RING_SAMPLES);
     return Position[3];
 }
 
@@ -1241,6 +1588,7 @@ DriverEntry(
     KeInitializeDpc(&Device->Dpc, DcaTimerDpc, Device);
     Device->VolumeLeft = 0xFFFF;
     Device->VolumeRight = 0xFFFF;
+    DcaLoadMixer(&Device->Mixer);
 
     /* No extension: the Plug and Play helper tells this device from its
        function device objects by the extension */

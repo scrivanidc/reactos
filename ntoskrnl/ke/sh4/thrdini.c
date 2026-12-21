@@ -19,6 +19,40 @@
 
 /* FUNCTIONS *****************************************************************/
 
+/*
+ * Diagnostic: name the threads that create threads while holding FPU state,
+ * the ones KiInitializeContextThread used to wipe out (a few reports).
+ */
+static
+VOID
+KiSh4ReportCreatorFpu(VOID)
+{
+    static LONG Reports;
+    PKTHREAD Creator = KeGetCurrentThread();
+    PKSH4_FPU_STATE FpuState;
+    ULONG i;
+
+    if (!Creator->Teb || Reports >= 16)
+        return;
+
+    KiSh4FlushFpuState(Creator);
+    FpuState = KeGetFpuState(Creator);
+    for (i = 0; i < 16; i++)
+    {
+        if (FpuState->FRegs[i])
+            break;
+    }
+    if (i == 16)
+        return;
+
+    Reports++;
+    DbgPrint("Ke: %.16s thread %p creates a thread with FPU state in use "
+             "(FPSCR %08lx, fr12-fr15 %08lx %08lx %08lx %08lx): kept\n",
+             ((PEPROCESS)Creator->ApcState.Process)->ImageFileName, Creator,
+             FpuState->Fpscr, FpuState->FRegs[12], FpuState->FRegs[13],
+             FpuState->FRegs[14], FpuState->FRegs[15]);
+}
+
 VOID
 NTAPI
 KiThreadStartup(VOID)
@@ -73,12 +107,24 @@ KiInitializeContextThread(IN PKTHREAD Thread,
         /* Copy over the context we got */
         RtlCopyMemory(&LocalContext, ContextPointer, sizeof(CONTEXT));
 
-        /* Integer and control registers, sanitized for user mode */
+        /* Integer and control registers, sanitized for user mode. The
+           status register starts with the FPU disabled: the thread does not
+           own the FPU registers, and its first FPU instruction loads its
+           own state (KiSh4FpuDisabledTrap). KeContextToTrapFrame keeps that
+           bit; it used to be left clear, so new threads ran on the FPU
+           registers of whichever thread owned them, each corrupting the
+           other's (mciavi's player and the thread that created it).
+           Not the FPU state either: KeContextToTrapFrame puts that in the
+           save area of the current thread, which here is the creator, not
+           the new thread (whose state is set up in its own frame below). */
+        KiSh4ReportCreatorFpu();
         TrapFrame = &InitFrame->TrapFrame;
+        TrapFrame->Ssr = KI_SH4_SR_USER_INITIAL;
         KeContextToTrapFrame(&LocalContext,
                              NULL,
                              TrapFrame,
-                             LocalContext.ContextFlags | CONTEXT_CONTROL,
+                             (LocalContext.ContextFlags | CONTEXT_CONTROL) &
+                             ~(CONTEXT_FLOATING_POINT & ~CONTEXT_SH4),
                              UserMode);
 
         /* GBR points to the TEB in user mode */

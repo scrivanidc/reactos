@@ -930,6 +930,15 @@ MiResolvePageFileFault(_In_ BOOLEAN StoreInstruction,
 #endif
     ASSERT(*OldIrql != MM_NOIRQL);
 
+#if defined(_M_SH)
+    /* The caller read the PTE before taking the PFN lock: another thread
+       may have started reading the page back meanwhile (the PTE is a
+       transition one now, and its frame no place in the paging file), or
+       freed it. Fault again. */
+    if (!MI_SH4_IS_PAGE_FILE_PTE(&TempPte))
+        return STATUS_SUCCESS;
+#endif
+
     MI_SET_USAGE(MI_USAGE_PAGE_FILE);
     MI_SET_PROCESS(CurrentProcess);
 

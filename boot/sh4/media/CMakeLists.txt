@@ -129,3 +129,160 @@ sh4_pe_module(dcaica_drv
     OBJECTS sh4_dcaica_drv_objs
     LIBRARIES sh4_um_mmebuddy
     IMPORTS user32 winmm advapi32 msvcrt kernel32 ntdll)
+
+#
+# The multimedia programs and their DLLs: the sound control panel, the
+# volume control, the sound recorder (playback only: the Dreamcast has no
+# audio input), the media player through MCI (mciwave for WAV, mciavi32 on
+# msvfw32 for AVI, with the Cinepak, RLE and Video 1 codecs the registry's
+# Drivers32 vidc.* values name), and two programs that play sounds.
+# The registry already names the MCI drivers (MCI32: WaveAudio, AVIVideo).
+#
+set(CPL_DIR ${REACTOS_SOURCE_DIR}/dll/cpl)
+set(APPS_DIR ${REACTOS_SOURCE_DIR}/base/applications)
+
+# The object library of a DLL as upstream builds it; WINE: as
+# set_wine_module(_FIXME), the Wine headers first and __WINESRC__
+function(sh4_media_objs NAME DIR)
+    cmake_parse_arguments(M "WINE" "" "SOURCES;DEFINITIONS;OPTIONS" ${ARGN})
+    if(M_SOURCES)
+        set(_source ${M_SOURCES})
+    else()
+        sh4_sources_from(_source ${DIR}/CMakeLists.txt)
+    endif()
+    add_library(sh4_${NAME}_objs OBJECT ${_source})
+    target_compile_definitions(sh4_${NAME}_objs PRIVATE ${M_DEFINITIONS})
+    if(M_OPTIONS)
+        target_compile_options(sh4_${NAME}_objs PRIVATE ${M_OPTIONS})
+    endif()
+    if(M_WINE)
+        target_compile_definitions(sh4_${NAME}_objs PRIVATE __WINESRC__)
+        target_include_directories(sh4_${NAME}_objs BEFORE PRIVATE ${WINE_INCLUDE} ${WINE_BINARY_INCLUDE})
+        add_dependencies(sh4_${NAME}_objs wineheaders)
+    endif()
+    target_include_directories(sh4_${NAME}_objs PRIVATE ${DIR} ${PSEH_INCLUDE})
+    set_target_properties(sh4_${NAME}_objs PROPERTIES SH4_USER_MODE TRUE)
+    add_dependencies(sh4_${NAME}_objs psdk xdk)
+endfunction()
+
+#
+# mmsys.cpl (Sounds and Audio Devices). The device manager (its Hardware
+# page) is delay-loaded: only that page loads it.
+#
+set(MMSYS_DIR ${CPL_DIR}/mmsys)
+sh4_media_objs(mmsys ${MMSYS_DIR} DEFINITIONS UNICODE _UNICODE)
+sh4_pe_module(mmsys
+    DLL
+    FILE mmsys.cpl
+    BASE 0x75ff0000
+    ENTRY _DllMain
+    SUBSYSTEM windows
+    SPEC ${MMSYS_DIR}/mmsys.spec
+    OBJECTS sh4_mmsys_objs
+    IMPORTS user32 comctl32 gdi32 winmm advapi32 shell32 setupapi shlwapi comdlg32 msvcrt kernel32 ntdll
+    DELAY_IMPORTS devmgr
+    RESOURCES ${MMSYS_DIR}/mmsys.rc)
+
+#
+# MCI: mciwave.dll (WAV), msvfw32.dll (Video for Windows: codecs, DrawDib,
+# MCIWnd), mciavi32.dll (AVI) and the video codecs
+#
+set(MCIWAVE_DIR ${WIN32_DIR}/mciwave)
+# (mciwave.c calls malloc without stdlib.h, an error for this compiler)
+sh4_media_objs(mciwave ${MCIWAVE_DIR} WINE DEFINITIONS _WINE OPTIONS -Wno-overflow -include stdlib.h)
+sh4_pe_module(mciwave
+    DLL
+    FILE mciwave.dll
+    BASE 0x76920000
+    ENTRY 0
+    SUBSYSTEM console
+    SPEC ${MCIWAVE_DIR}/mciwave.spec
+    OBJECTS sh4_mciwave_objs
+    LIBRARIES sh4_um_wine
+    IMPORTS user32 winmm msvcrt kernel32 ntdll
+    OLDNAMES)
+
+set(MSVFW32_DIR ${WIN32_DIR}/msvfw32)
+sh4_media_objs(msvfw32 ${MSVFW32_DIR} WINE DEFINITIONS _WINE)
+sh4_pe_module(msvfw32
+    DLL
+    FILE msvfw32.dll
+    BASE 0x75a30000
+    ENTRY _DllMain
+    SUBSYSTEM console
+    SPEC ${MSVFW32_DIR}/msvfw32.spec
+    OBJECTS sh4_msvfw32_objs
+    LIBRARIES sh4_um_wine
+    IMPORTS winmm comctl32 user32 gdi32 advapi32 msvcrt kernel32 ntdll
+    OLDNAMES
+    RESOURCES ${MSVFW32_DIR}/rsrc.rc)
+
+set(MCIAVI32_DIR ${WIN32_DIR}/mciavi32)
+sh4_media_objs(mciavi32 ${MCIAVI32_DIR} WINE)
+sh4_pe_module(mciavi32
+    DLL
+    FILE mciavi32.dll
+    BASE 0x76930000
+    ENTRY _DllMain
+    SUBSYSTEM console
+    SPEC ${MCIAVI32_DIR}/mciavi32.spec
+    OBJECTS sh4_mciavi32_objs
+    LIBRARIES sh4_um_wine
+    IMPORTS msvfw32 winmm user32 gdi32 msvcrt kernel32_vista kernel32 ntdll
+    OLDNAMES
+    RESOURCES ${MCIAVI32_DIR}/mciavi_res.rc)
+
+foreach(CODEC iccvid msrle32 msvidc32)
+    string(TOUPPER ${CODEC} _upper)
+    set(${_upper}_DIR ${WIN32_DIR}/${CODEC})
+    if(CODEC STREQUAL msvidc32)
+        sh4_media_objs(${CODEC} ${WIN32_DIR}/${CODEC} WINE DEFINITIONS _WINE)
+    else()
+        sh4_media_objs(${CODEC} ${WIN32_DIR}/${CODEC} WINE)
+    endif()
+    if(CODEC STREQUAL msrle32)
+        set(_codec_imports winmm user32 msvcrt kernel32 ntdll)
+    else()
+        set(_codec_imports user32 msvcrt kernel32 ntdll)
+    endif()
+    sh4_pe_module(${CODEC}
+        DLL
+        FILE ${CODEC}.dll
+        BASE 0x73c00000
+        ENTRY _DllMain
+        SUBSYSTEM console
+        SPEC ${WIN32_DIR}/${CODEC}/${CODEC}.spec
+        OBJECTS sh4_${CODEC}_objs
+        LIBRARIES sh4_um_wine
+        IMPORTS ${_codec_imports}
+        RESOURCES ${WIN32_DIR}/${CODEC}/rsrc.rc)
+endforeach()
+
+#
+# The programs (sh4_accessory, boot/sh4/apps)
+#
+sh4_accessory(sndvol32 ${APPS_DIR}/sndvol32 _wWinMainCRTStartup
+    DEFINITIONS UNICODE _UNICODE
+    IMPORTS user32 advapi32 gdi32 comctl32 shell32 winmm msvcrt kernel32 ntdll
+    RC ${APPS_DIR}/sndvol32/sndvol32.rc)
+
+sh4_accessory(sndrec32 ${APPS_DIR}/sndrec32 _wWinMainCRTStartup CXX
+    DEFINITIONS UNICODE _UNICODE
+    LIBRARIES sh4_um_cpprt
+    IMPORTS winmm user32 msacm32 comctl32 comdlg32 gdi32 shell32 msvcrt kernel32)
+
+sh4_accessory(mplay32 ${APPS_DIR}/mplay32 _wWinMainCRTStartup
+    SOURCES ${APPS_DIR}/mplay32/mplay32.c
+    DEFINITIONS UNICODE _UNICODE
+    IMPORTS advapi32 comctl32 comdlg32 user32 gdi32 winmm shell32 msvcrt kernel32
+    RC ${APPS_DIR}/mplay32/mplay32.rc)
+
+sh4_accessory(winmine ${APPS_DIR}/games/winmine _wWinMainCRTStartup
+    DEFINITIONS UNICODE _UNICODE
+    LIBRARIES sh4_um_wine
+    IMPORTS user32 gdi32 advapi32 shell32 winmm msvcrt kernel32 ntdll)
+
+sh4_accessory(osk ${APPS_DIR}/osk _wWinMainCRTStartup
+    DEFINITIONS UNICODE _UNICODE
+    IMPORTS comdlg32 winmm shell32 user32 gdi32 advapi32 comctl32 msvcrt kernel32 ntdll
+    RC ${APPS_DIR}/osk/osk.rc)
