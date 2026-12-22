@@ -928,6 +928,11 @@ DIB_16BPP_AlphaBlend(SURFOBJ* Dest, SURFOBJ* Source, RECTL* DestRect,
     return FALSE;
   }
 
+#if defined(_M_SH)
+  if (DIB_SH_FastAlphaBlend(Dest, Source, DestRect, SourceRect, ColorTranslation, BlendFunc))
+    return TRUE;
+#endif
+
   pexlo = CONTAINING_RECORD(ColorTranslation, EXLATEOBJ, xlo);
   EXLATEOBJ_vInitialize(&exloSrcRGB, pexlo->ppalSrc, &gpalRGB, 0, 0, 0);
 

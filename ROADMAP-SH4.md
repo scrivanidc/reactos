@@ -446,6 +446,31 @@ PORTING-SH4.md, history in `git log`):
   - framebuf: DSTINVERT and solid PATINVERT through the store queues; rows
     read from the screen (dy = 0 moves, inversions) a cache line ahead
     with word loads. AlphaBltMask blends 565 pixels inline.
+* Stage 6b, alpha icons (console-confirmed, build 20261222_1119 kernel,
+  tag console-ok-stage6b-icons): a 32x32 alpha icon through
+  ImageList_Draw (the desktop and folder icons) 1.09 ms (2.70 ms the first
+  try of the new test), through DrawIconEx 0.65 ms (0.77 ms). Icons,
+  shortcut arrows and selected icons look right.
+  - win32k: DIB_SH_FastAlphaBlend, for a 32 bpp source with or without
+    per-pixel alpha onto a 565 or 0888 surface, not stretched (called
+    first by DIB_16BPP_AlphaBlend and DIB_32BPP_AlphaBlend): no division
+    (x / 255 = (x + 1 + (x >> 8)) >> 8, exact for x <= 255 * 255; the
+    generic code made 6 to 10 library divisions a pixel), 565 rows through
+    a stack buffer written back by words, the next row prefetched.
+  - comctl32 (all three copies): the premultiply in alpha_blend_image
+    without division; the work DC and 32 bpp DIB section kept in the
+    image list (taken while used, so two threads drawing from the system
+    image list each have one); a transparent alpha image no longer makes
+    the DC and bitmap ImageList_DrawIndirect does not use for it.
+  - dcwin32 drag [explorer]: drags its own window (or a folder window)
+    by SendInput through the real move loop, in four directions and a
+    circle, over an empty area and over the desktop icons, with a profile
+    of each. The dragged window always keeps up (every step moved, no
+    repaint); the cost is the desktop behind it, repainted by explorer:
+    about 45 ms of CPU a 16-pixel step over an empty area, about 80 ms
+    over the icon column (labels and icons). Windows open over the icons
+    at the top left, so moving right or down uncovers icons and costs
+    more than left or up.
 
 ### Open issues (found in the stage 3 tests)
 

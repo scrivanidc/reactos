@@ -115,7 +115,35 @@ struct _IMAGELIST
 #ifdef __REACTOS__
     USHORT      usVersion;                 /* hack for IL from stream. Keep version here */
 #endif
+#if defined(__REACTOS__) && defined(_M_SH)
+    struct alpha_work *alpha_work;         /* kept for alpha_blend_image, taken while used */
+#endif
 };
+
+#if defined(__REACTOS__) && defined(_M_SH)
+/* The DC and 32 bpp DIB section alpha_blend_image works in. Making and
+   deleting them for each image drawn took most of its time on the SH-4
+   (a section, a DC and their kernel objects every time): one is kept in
+   the image list. A thread takes it while it draws; a second thread that
+   finds none makes its own, and keeps it if the slot is free again. */
+struct alpha_work
+{
+    HDC     hdc;
+    HBITMAP bmp;
+    HBITMAP old;
+    void   *bits;
+    int     cx, cy;
+};
+
+static void alpha_work_free( struct alpha_work *work )
+{
+    if (!work) return;
+    SelectObject( work->hdc, work->old );
+    DeleteObject( work->bmp );
+    DeleteDC( work->hdc );
+    heap_free( work );
+}
+#endif
 
 #define IMAGELIST_MAGIC 0x53414D58
 #ifdef __REACTOS__
@@ -1316,6 +1344,23 @@ static BOOL alpha_blend_image( HIMAGELIST himl, HDC dest_dc, int dest_x, int des
     void *bits, *mask_bits;
     unsigned int *ptr;
     int i, j;
+#if defined(__REACTOS__) && defined(_M_SH)
+    struct alpha_work *work = InterlockedExchangePointer( (void **)&himl->alpha_work, NULL );
+
+    if (work && (work->cx != cx || work->cy != cy))
+    {
+        alpha_work_free( work );
+        work = NULL;
+    }
+    info = NULL;
+    if (work)
+    {
+        hdc = work->hdc;
+        bmp = work->bmp;
+        bits = work->bits;
+        goto have_work;
+    }
+#endif
 
     if (!(hdc = CreateCompatibleDC( 0 ))) return FALSE;
     if (!(info = heap_alloc( FIELD_OFFSET( BITMAPINFO, bmiColors[256] )))) goto done;
@@ -1335,7 +1380,22 @@ static BOOL alpha_blend_image( HIMAGELIST himl, HDC dest_dc, int dest_x, int des
 #else
     if (!(bmp = CreateDIBSection( himl->hdcImage, info, DIB_RGB_COLORS, &bits, 0, 0 ))) goto done;
 #endif
+#if defined(__REACTOS__) && defined(_M_SH)
+    if ((work = heap_alloc( sizeof(*work) )))
+    {
+        work->hdc = hdc;
+        work->bmp = bmp;
+        work->old = SelectObject( hdc, bmp );
+        work->bits = bits;
+        work->cx = cx;
+        work->cy = cy;
+    }
+    else
+#endif
     SelectObject( hdc, bmp );
+#if defined(__REACTOS__) && defined(_M_SH)
+have_work:
+#endif
 #ifdef __REACTOS__
     if (!BitBlt(hdc, 0, 0, cx, cy, srce_dc, src_x, src_y, SRCCOPY))
     {
@@ -1376,15 +1436,43 @@ static BOOL alpha_blend_image( HIMAGELIST himl, HDC dest_dc, int dest_x, int des
         for (i = 0, ptr = bits; i < cx * cy; i++, ptr++)
         {
             DWORD alpha = *ptr >> 24;
+#if defined(__REACTOS__) && defined(_M_SH)
+            /* The same values without a division (the SH-4 has none):
+               x / 255 = (x + 1 + (x >> 8)) >> 8 for x <= 255 * 255 */
+            DWORD r, g, b;
+
+            if (alpha == 255)
+                continue;
+            r = ((*ptr >> 16) & 0xff) * alpha;
+            g = ((*ptr >> 8) & 0xff) * alpha;
+            b = (*ptr & 0xff) * alpha;
+            *ptr = ((*ptr & 0xff000000) |
+                    (((r + 1 + (r >> 8)) >> 8) << 16) |
+                    (((g + 1 + (g >> 8)) >> 8) << 8) |
+                    ((b + 1 + (b >> 8)) >> 8));
+#else
             *ptr = ((*ptr & 0xff000000) |
                     (((*ptr & 0x00ff0000) * alpha / 255) & 0x00ff0000) |
                     (((*ptr & 0x0000ff00) * alpha / 255) & 0x0000ff00) |
                     (((*ptr & 0x000000ff) * alpha / 255)));
+#endif
         }
     }
     else if (himl->hbmMask)
     {
         unsigned int width_bytes = (cx + 31) / 32 * 4;
+#if defined(__REACTOS__) && defined(_M_SH)
+        if (!info && !(info = heap_alloc( FIELD_OFFSET( BITMAPINFO, bmiColors[256] )))) goto done;
+        info->bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        info->bmiHeader.biWidth = cx;
+        info->bmiHeader.biHeight = cy;
+        info->bmiHeader.biPlanes = 1;
+        info->bmiHeader.biCompression = BI_RGB;
+        info->bmiHeader.biXPelsPerMeter = 0;
+        info->bmiHeader.biYPelsPerMeter = 0;
+        info->bmiHeader.biClrUsed = 0;
+        info->bmiHeader.biClrImportant = 0;
+#endif
         /* generate alpha channel from the mask */
         info->bmiHeader.biBitCount = 1;
         info->bmiHeader.biSizeImage = width_bytes * cy;
@@ -1427,6 +1515,17 @@ static BOOL alpha_blend_image( HIMAGELIST himl, HDC dest_dc, int dest_x, int des
     ret = GdiAlphaBlend( dest_dc, dest_x, dest_y, cx, cy, hdc, 0, 0, cx, cy, func );
 
 done:
+#if defined(__REACTOS__) && defined(_M_SH)
+    if (work)
+    {
+        /* Back into the image list, unless another thread put one there */
+        if (InterlockedCompareExchangePointer( (void **)&himl->alpha_work, work, NULL ))
+            alpha_work_free( work );
+        if (mask) DeleteObject( mask );
+        heap_free( info );
+        return ret;
+    }
+#endif
     DeleteDC( hdc );
     if (bmp) DeleteObject( bmp );
     if (mask) DeleteObject( mask );
@@ -1584,6 +1683,32 @@ ImageList_DrawIndirect (IMAGELISTDRAWPARAMS *pimldp)
     /* we will use these DCs to access the images and masks in the ImageList */
     hImageListDC = himl->hdcImage;
     hMaskListDC  = himl->hdcMask;
+
+#if defined(__REACTOS__) && defined(_M_SH)
+    /* An image with alpha drawn transparent goes straight to
+       alpha_blend_image (as below): the DC and the bitmap made next are
+       not used for it, and cost two kernel objects each time */
+    if (!bMask && bIsTransparent && !(fState & ILS_SATURATE) && hImageListDC &&
+        (!himl->hbmMask || hMaskListDC) &&
+        ((himl->has_alpha && himl->has_alpha[pimldp->i]) || (fState & ILS_ALPHA)))
+    {
+        COLORREF blend_col = CLR_NONE;
+        BLENDFUNCTION func;
+
+        if (bBlend)
+        {
+            blend_col = pimldp->rgbFg;
+            if (blend_col == CLR_DEFAULT) blend_col = GetSysColor( COLOR_HIGHLIGHT );
+            else if (blend_col == CLR_NONE) blend_col = GetTextColor( pimldp->hdcDst );
+        }
+        func.BlendOp = AC_SRC_OVER;
+        func.BlendFlags = 0;
+        func.SourceConstantAlpha = (fState & ILS_ALPHA) ? pimldp->Frame : 255;
+        func.AlphaFormat = AC_SRC_ALPHA;
+        return alpha_blend_image( himl, hImageListDC, hMaskListDC, pimldp->hdcDst, pimldp->x, pimldp->y,
+                                  pt.x, pt.y, cx, cy, func, fStyle, blend_col );
+    }
+#endif
 
     /* these will accumulate the image and mask for the image we're drawing */
     hImageDC = CreateCompatibleDC( pimldp->hdcDst );
@@ -3604,6 +3729,9 @@ static ULONG WINAPI ImageListImpl_Release(IImageList2 *iface)
         This->usMagic = IMAGELIST_MAGIC_DESTROYED;
 #endif
         This->IImageList2_iface.lpVtbl = NULL;
+#if defined(__REACTOS__) && defined(_M_SH)
+        alpha_work_free( This->alpha_work );
+#endif
         heap_free(This->has_alpha);
         heap_free(This);
     }

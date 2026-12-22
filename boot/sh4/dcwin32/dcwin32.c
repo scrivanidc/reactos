@@ -4223,7 +4223,7 @@ DcProfileBegin(
     static const PCSTR KernelModules[] =
         { "ntoskrnl.exe", "hal.dll", "win32k.sys", "framebuf.dll", "ftfd.dll" };
     static const PCSTR UserModules[] =
-        { "ntdll.dll", "kernel32.dll", "gdi32.dll", "user32.dll" };
+        { "ntdll.dll", "kernel32.dll", "gdi32.dll", "user32.dll", "comctl32.dll" };
     PRTL_PROCESS_MODULES Modules;
     BOOLEAN Enabled;
     NTSTATUS Status;
@@ -4388,6 +4388,51 @@ DcProfileEnd(VOID)
     DcProfileCount = 0;
 }
 
+/* A 32x32 icon with an alpha channel: a disc with soft edges */
+static
+HICON
+DcBenchAlphaIcon(VOID)
+{
+    BITMAPINFO Info;
+    ICONINFO IconInfo;
+    HBITMAP Color, Mask;
+    PULONG Bits;
+    HICON Icon;
+    LONG x, y;
+
+    ZeroMemory(&Info, sizeof(Info));
+    Info.bmiHeader.biSize = sizeof(Info.bmiHeader);
+    Info.bmiHeader.biWidth = 32;
+    Info.bmiHeader.biHeight = 32;
+    Info.bmiHeader.biPlanes = 1;
+    Info.bmiHeader.biBitCount = 32;
+    Info.bmiHeader.biCompression = BI_RGB;
+    Color = CreateDIBSection(NULL, &Info, DIB_RGB_COLORS, (PVOID *)&Bits, NULL, 0);
+    if (!Color)
+        return NULL;
+    for (y = 0; y < 32; y++)
+    {
+        for (x = 0; x < 32; x++)
+        {
+            LONG d2 = (x - 16) * (x - 16) + (y - 16) * (y - 16);
+            ULONG Alpha = (d2 < 144) ? 255 : (d2 < 256) ? (ULONG)(255 * (256 - d2) / 112) : 0;
+
+            Bits[y * 32 + x] = (Alpha << 24) | ((0x30 * Alpha / 255) << 16) |
+                               ((0x90 * Alpha / 255) << 8) | (0xE0 * Alpha / 255);
+        }
+    }
+    Mask = CreateBitmap(32, 32, 1, 1, NULL);
+    ZeroMemory(&IconInfo, sizeof(IconInfo));
+    IconInfo.fIcon = TRUE;
+    IconInfo.hbmColor = Color;
+    IconInfo.hbmMask = Mask;
+    Icon = CreateIconIndirect(&IconInfo);
+    DeleteObject(Color);
+    if (Mask)
+        DeleteObject(Mask);
+    return Icon;
+}
+
 static
 VOID
 DcRunGdiBench(VOID)
@@ -4396,6 +4441,8 @@ DcRunGdiBench(VOID)
     HDC Dc, MemDc = NULL;
     HBITMAP Bitmap = NULL, OldBitmap = NULL;
     HBRUSH Brushes[2];
+    HICON Icon;
+    HMODULE ComCtl;
     ULONGLONG Start;
     ULONG Bpp, Pixel, Frame, Width, Height, i, Total = 0, Us;
     int OldMode;
@@ -4417,6 +4464,8 @@ DcRunGdiBench(VOID)
 
     Brushes[0] = CreateSolidBrush(RGB(0x20, 0x40, 0xA0));
     Brushes[1] = CreateSolidBrush(RGB(0xC0, 0x80, 0x20));
+    Icon = DcBenchAlphaIcon();
+    ComCtl = LoadLibraryA("comctl32.dll");
     MemDc = CreateCompatibleDC(Dc);
     Bitmap = CreateCompatibleBitmap(Dc, Width, Height);
     if (MemDc && Bitmap)
@@ -4514,6 +4563,48 @@ DcRunGdiBench(VOID)
         DcProfileStop("invert, full screen");
     }
 
+    /* Icons with an alpha channel (the desktop, menus, the taskbar), not
+       in the total */
+    if (Icon)
+    {
+        typedef HIMAGELIST (WINAPI *PFN_CREATE)(int, int, UINT, int, int);
+        typedef int (WINAPI *PFN_REPLACE)(HIMAGELIST, int, HICON);
+        typedef BOOL (WINAPI *PFN_DRAW)(HIMAGELIST, int, HDC, int, int, UINT);
+        typedef BOOL (WINAPI *PFN_DESTROY)(HIMAGELIST);
+        PFN_CREATE pCreate = ComCtl ? (PFN_CREATE)GetProcAddress(ComCtl, "ImageList_Create") : NULL;
+        PFN_REPLACE pReplace = ComCtl ? (PFN_REPLACE)GetProcAddress(ComCtl, "ImageList_ReplaceIcon") : NULL;
+        PFN_DRAW pDraw = ComCtl ? (PFN_DRAW)GetProcAddress(ComCtl, "ImageList_Draw") : NULL;
+        PFN_DESTROY pDestroy = ComCtl ? (PFN_DESTROY)GetProcAddress(ComCtl, "ImageList_Destroy") : NULL;
+        HIMAGELIST List = NULL;
+
+        DcProfileStart();
+        Start = DcBenchStart();
+        for (i = 0; i < 300; i++)
+            DrawIconEx(Dc, (i * 41) % (Width - 32), (i * 29) % (Height - 32), Icon, 32, 32, 0, NULL, DI_NORMAL);
+        Us = DcBenchUs(Start);
+        DcBenchReport("icon 32x32 alpha, DrawIconEx", 300, Us, 32 * 32 * Pixel);
+        DcProfileStop("icon 32x32 alpha, DrawIconEx");
+
+        if (pCreate && pReplace && pDraw && pDestroy)
+            List = pCreate(32, 32, ILC_COLOR32 | ILC_MASK, 1, 1);
+        if (List && pReplace(List, -1, Icon) == 0)
+        {
+            DcProfileStart();
+            Start = DcBenchStart();
+            for (i = 0; i < 300; i++)
+                pDraw(List, 0, Dc, (i * 37) % (Width - 32), (i * 31) % (Height - 32), ILD_NORMAL);
+            Us = DcBenchUs(Start);
+            DcBenchReport("icon 32x32 alpha, ImageList_Draw", 300, Us, 32 * 32 * Pixel);
+            DcProfileStop("icon 32x32 alpha, ImageList_Draw");
+        }
+        else
+        {
+            DcPrint("dcwin32: gdibench: no image list (comctl32 %p)\r\n", ComCtl);
+        }
+        if (List)
+            pDestroy(List);
+    }
+
     /* Text: the system font, transparent and opaque */
     SetTextColor(Dc, RGB(0xFF, 0xFF, 0xFF));
     SetBkColor(Dc, RGB(0x00, 0x00, 0x80));
@@ -4599,10 +4690,297 @@ DcRunGdiBench(VOID)
     SelectObject(Dc, GetStockObject(WHITE_BRUSH));
     DeleteObject(Brushes[0]);
     DeleteObject(Brushes[1]);
+    if (Icon)
+        DestroyIcon(Icon);
     ReleaseDC(NULL, Dc);
 
     /* Have the desktop and every window paint again */
     RedrawWindow(NULL, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+}
+
+/*
+ * "dcwin32 drag", started by hand on the desktop: drags a window by its
+ * title bar through the real move loop (DefWndDoSizeMove), with mouse
+ * input injected by a second thread, right, left, down, up and in a
+ * circle, first in the middle of the screen, then over the desktop icons
+ * (top left), whose repainting the uncovered strips need. For each: how
+ * many of the steps moved the window, how much of it was repainted, how
+ * long it took to catch up with the last step, and a profile. The mouse
+ * must not be touched meanwhile. "dcwin32 drag explorer" drags an open
+ * folder window instead (its repaints are not counted then).
+ */
+#define DC_DRAG_PHASES      10
+#define DC_DRAG_STEPS       8
+#define DC_DRAG_STEP        16
+#define DC_DRAG_STEP_MS     20
+
+static const PCSTR DcDragNames[DC_DRAG_PHASES] =
+    { "right", "left", "down", "up", "circle",
+      "icons right", "icons left", "icons down", "icons up", "icons circle" };
+static volatile LONG DcDragPhase = -1;
+static ULONG DcDragMoves[DC_DRAG_PHASES], DcDragPaints[DC_DRAG_PHASES];
+static ULONG DcDragPixels[DC_DRAG_PHASES], DcDragErases[DC_DRAG_PHASES];
+static LONG DcDragScreenX, DcDragScreenY;
+static HWND DcDragWindow;
+static BOOL DcDragOwnWindow;
+
+static
+LRESULT
+CALLBACK
+DcDragWndProc(
+    _In_ HWND Wnd,
+    _In_ UINT Msg,
+    _In_ WPARAM wParam,
+    _In_ LPARAM lParam)
+{
+    LONG Phase = DcDragPhase;
+
+    switch (Msg)
+    {
+        case WM_MOVE:
+            if (Phase >= 0)
+                DcDragMoves[Phase]++;
+            break;
+
+        case WM_ERASEBKGND:
+            if (Phase >= 0)
+                DcDragErases[Phase]++;
+            break;
+
+        case WM_PAINT:
+        {
+            PAINTSTRUCT Paint;
+            RECT Client;
+            HDC Dc = BeginPaint(Wnd, &Paint);
+            int y;
+
+            if (Phase >= 0)
+            {
+                DcDragPaints[Phase]++;
+                DcDragPixels[Phase] += (Paint.rcPaint.right - Paint.rcPaint.left) *
+                                       (Paint.rcPaint.bottom - Paint.rcPaint.top);
+            }
+            GetClientRect(Wnd, &Client);
+            for (y = 0; y < Client.bottom; y += 16)
+                TextOutA(Dc, 4, y, "drag test 0123456789 ABCDEFGHIJ", 31);
+            EndPaint(Wnd, &Paint);
+            return 0;
+        }
+
+        case WM_DESTROY:
+            PostQuitMessage(0);
+            return 0;
+    }
+    return DefWindowProcA(Wnd, Msg, wParam, lParam);
+}
+
+static
+VOID
+DcDragMouse(
+    _In_ LONG x,
+    _In_ LONG y,
+    _In_ DWORD Flags)
+{
+    INPUT Input;
+
+    ZeroMemory(&Input, sizeof(Input));
+    Input.type = INPUT_MOUSE;
+    Input.mi.dx = (LONG)((((LONGLONG)x << 16) + DcDragScreenX / 2) / DcDragScreenX);
+    Input.mi.dy = (LONG)((((LONGLONG)y << 16) + DcDragScreenY / 2) / DcDragScreenY);
+    Input.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | Flags;
+    SendInput(1, &Input, sizeof(Input));
+}
+
+/* The offset of step Step of a phase, from where it started */
+static
+VOID
+DcDragOffset(
+    _In_ ULONG Phase,
+    _In_ ULONG Step,
+    _Out_ PLONG dx,
+    _Out_ PLONG dy)
+{
+    /* A circle of 24 points (sines of 15 degree steps, times 1000) */
+    static const SHORT Sin[24] =
+        { 0, 259, 500, 707, 866, 966, 1000, 966, 866, 707, 500, 259,
+          0, -259, -500, -707, -866, -966, -1000, -966, -866, -707, -500, -259 };
+    LONG Distance = (LONG)Step * DC_DRAG_STEP;
+
+    *dx = *dy = 0;
+    switch (Phase % 5)
+    {
+        case 0: *dx = Distance; break;
+        case 1: *dx = -Distance; break;
+        case 2: *dy = Distance; break;
+        case 3: *dy = -Distance; break;
+        default:
+            /* Radius 60, starting at the left of the centre, a whole
+               turn in the steps */
+            Step = (Step * 24) / DC_DRAG_STEPS;
+            *dx = 60 - (60 * Sin[(Step + 6) % 24]) / 1000;
+            *dy = -(60 * Sin[Step % 24]) / 1000;
+            break;
+    }
+}
+
+static
+DWORD
+WINAPI
+DcDragThread(
+    _In_ PVOID Context)
+{
+    ULONG Phase, Step;
+    RECT Start, Now;
+    LONG GrabX, GrabY, dx, dy;
+    ULONGLONG Begin;
+    ULONG Us, SettleMs, LastMoves, Quiet;
+
+    UNREFERENCED_PARAMETER(Context);
+    Sleep(1000);
+    DcProfileBegin(FALSE);
+
+    for (Phase = 0; Phase < DC_DRAG_PHASES; Phase++)
+    {
+        /* The second half over the icons, at the top left */
+        if (Phase == 5)
+        {
+            SetWindowPos(DcDragWindow, NULL, 8, 70, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+            Sleep(1000);
+        }
+        GetWindowRect(DcDragWindow, &Start);
+        GrabX = Start.left + 60;
+        GrabY = Start.top + GetSystemMetrics(SM_CYFRAME) + GetSystemMetrics(SM_CYCAPTION) / 2;
+
+        /* Over the title bar, press, then the steps */
+        DcDragMouse(GrabX, GrabY, 0);
+        Sleep(200);
+        DcDragPhase = (LONG)Phase;
+        DcProfileStart();
+        Begin = DcBenchStart();
+        DcDragMouse(GrabX, GrabY, MOUSEEVENTF_LEFTDOWN);
+        Sleep(DC_DRAG_STEP_MS);
+        for (Step = 1; Step <= DC_DRAG_STEPS; Step++)
+        {
+            DcDragOffset(Phase, Step, &dx, &dy);
+            DcDragMouse(GrabX + dx, GrabY + dy, 0);
+            Sleep(DC_DRAG_STEP_MS);
+        }
+
+        /* Until the window is where the last step put it and has stopped
+           (the circle ends where it started) */
+        DcDragOffset(Phase, DC_DRAG_STEPS, &dx, &dy);
+        for (SettleMs = 0, LastMoves = MAXULONG, Quiet = 0; SettleMs < 3000; SettleMs += 5)
+        {
+            GetWindowRect(DcDragWindow, &Now);
+            if ((ULONG)(Now.left * 65536 + Now.top) != LastMoves)
+            {
+                LastMoves = (ULONG)(Now.left * 65536 + Now.top);
+                Quiet = 0;
+            }
+            else
+            {
+                Quiet += 5;
+            }
+            if (Now.left == Start.left + dx && Now.top == Start.top + dy && Quiet >= 60)
+                break;
+            Sleep(5);
+        }
+        SettleMs -= Quiet;
+        DcDragMouse(GrabX + dx, GrabY + dy, MOUSEEVENTF_LEFTUP);
+        Sleep(300);
+        Us = DcBenchUs(Begin);
+        DcProfileStop(DcDragNames[Phase]);
+        DcDragPhase = -1;
+
+        GetWindowRect(DcDragWindow, &Now);
+        DcPrint("dcwin32: drag %-12s %lu steps, %lu moves, %lu paints (%lu pixels), %lu erases, "
+                "caught up %lu ms after the last step, moved %ld,%ld, %lu ms in all\r\n",
+                DcDragNames[Phase], (ULONG)DC_DRAG_STEPS, DcDragMoves[Phase], DcDragPaints[Phase],
+                DcDragPixels[Phase], DcDragErases[Phase], SettleMs,
+                Now.left - Start.left, Now.top - Start.top, Us / 1000);
+    }
+
+    DcProfileEnd();
+    if (DcDragOwnWindow)
+        PostMessageA(DcDragWindow, WM_CLOSE, 0, 0);
+    return 0;
+}
+
+static
+VOID
+DcRunDragTest(
+    _In_ BOOL Explorer)
+{
+    WNDCLASSA Class;
+    HANDLE Thread;
+    MSG Msg;
+
+    QueryPerformanceFrequency(&DcBenchFrequency);
+    DcDragScreenX = GetSystemMetrics(SM_CXSCREEN);
+    DcDragScreenY = GetSystemMetrics(SM_CYSCREEN);
+
+    if (Explorer)
+    {
+        RECT Rect;
+
+        /* An open folder window, moved to the middle first */
+        DcDragWindow = FindWindowA("CabinetWClass", NULL);
+        if (!DcDragWindow)
+            DcDragWindow = FindWindowA("ExploreWClass", NULL);
+        if (!DcDragWindow)
+        {
+            DcPrint("dcwin32: drag: no folder window open\r\n");
+            return;
+        }
+        GetWindowRect(DcDragWindow, &Rect);
+        SetForegroundWindow(DcDragWindow);
+        SetWindowPos(DcDragWindow, NULL, 190, 130, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
+        DcPrint("dcwin32: drag test of a folder window %ldx%ld on %ldx%ld, %lu KB free\r\n",
+                Rect.right - Rect.left, Rect.bottom - Rect.top, DcDragScreenX, DcDragScreenY,
+                DcFreeKb());
+        DcDragThread(NULL);
+        DcPrint("dcwin32: drag test done\r\n");
+        return;
+    }
+    DcDragOwnWindow = TRUE;
+
+    ZeroMemory(&Class, sizeof(Class));
+    Class.lpfnWndProc = DcDragWndProc;
+    Class.hInstance = GetModuleHandleA(NULL);
+    Class.hCursor = LoadCursorA(NULL, (PCSTR)IDC_ARROW);
+    Class.hbrBackground = (HBRUSH)(COLOR_WINDOW + 1);
+    Class.lpszClassName = "DcDragTest";
+    if (!RegisterClassA(&Class))
+        return;
+
+    /* Room for the steps on every side, at 640x480 */
+    DcDragWindow = CreateWindowExA(0, Class.lpszClassName, "dcwin32 drag test",
+                                   WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                                   DcDragScreenX / 2 - 130, DcDragScreenY / 2 - 110, 260, 180,
+                                   NULL, NULL, Class.hInstance, NULL);
+    if (!DcDragWindow)
+    {
+        DcPrint("dcwin32: drag: no window, error %lu\r\n", GetLastError());
+        return;
+    }
+    SetForegroundWindow(DcDragWindow);
+    UpdateWindow(DcDragWindow);
+    DcPrint("dcwin32: drag test on %ldx%ld, %lu KB free\r\n", DcDragScreenX, DcDragScreenY, DcFreeKb());
+
+    Thread = CreateThread(NULL, 0, DcDragThread, NULL, 0, NULL);
+    if (!Thread)
+    {
+        DestroyWindow(DcDragWindow);
+        return;
+    }
+    while (GetMessageA(&Msg, NULL, 0, 0) > 0)
+    {
+        TranslateMessage(&Msg);
+        DispatchMessageA(&Msg);
+    }
+    WaitForSingleObject(Thread, INFINITE);
+    CloseHandle(Thread);
+    DcPrint("dcwin32: drag test done\r\n");
 }
 
 DWORD
@@ -4652,6 +5030,13 @@ DcWin32Startup(VOID)
     if (strstr(CommandLine, " gdibench"))
     {
         DcRunGdiBench();
+        ExitProcess(0);
+    }
+
+    /* Started by hand: window drags in each direction */
+    if (strstr(CommandLine, " drag"))
+    {
+        DcRunDragTest(strstr(CommandLine, " explorer") != NULL);
         ExitProcess(0);
     }
 
