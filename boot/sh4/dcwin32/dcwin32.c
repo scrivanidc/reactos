@@ -4131,7 +4131,7 @@ DcBenchReport(
  */
 #define DC_PROFILE_MAX          12
 #define DC_PROFILE_SHIFT        8
-#define DC_PROFILE_TOP          40
+#define DC_PROFILE_TOP          12
 
 typedef struct _DC_PROFILE
 {
@@ -4156,11 +4156,17 @@ DcProfileAdd(
     _In_ ULONG Shift)
 {
     DC_PROFILE *Profile;
-    ULONG Buckets;
+    ULONG Buckets, i;
     NTSTATUS Status;
 
     if (DcProfileCount >= DC_PROFILE_MAX || !Size)
         return;
+    /* hal.dll is in the kernel's image */
+    for (i = 0; Base && i < DcProfileCount; i++)
+    {
+        if (DcProfiles[i].Base == Base)
+            return;
+    }
     Profile = &DcProfiles[DcProfileCount];
     Buckets = (ULONG)((((ULONGLONG)Size) + (1ULL << Shift) - 1) >> Shift);
     Profile->Buffer = VirtualAlloc(NULL, Buckets * sizeof(ULONG), MEM_COMMIT | MEM_RESERVE,
@@ -4240,22 +4246,33 @@ DcProfileBegin(VOID)
                      DC_PROFILE_SHIFT);
     }
 
-    /* Every half millisecond */
+    /* Every half millisecond; each test starts and stops them */
     NtSetIntervalProfile(5000, ProfileTime);
+    DcPrint("dcwin32: gdibench: %lu profiles, %lu KB free\r\n", DcProfileCount, DcFreeKb());
+}
+
+static
+VOID
+DcProfileStart(VOID)
+{
+    NTSTATUS Status;
+    ULONG i;
+
     for (i = 0; i < DcProfileCount; i++)
     {
+        RtlZeroMemory(DcProfiles[i].Buffer, DcProfiles[i].Buckets * sizeof(ULONG));
         Status = NtStartProfile(DcProfiles[i].Handle);
         if (!NT_SUCCESS(Status))
             DcPrint("dcwin32: gdibench: profile of %s not started, status %08lx\r\n",
                     DcProfiles[i].Name, Status);
     }
-    DcPrint("dcwin32: gdibench: %lu profiles started, %lu KB free\r\n", DcProfileCount,
-            DcFreeKb());
 }
 
+/* The profile of one test: its samples by module, and its busiest buckets */
 static
 VOID
-DcProfileEnd(VOID)
+DcProfileStop(
+    _In_ PCSTR Test)
 {
     static const PCSTR Areas[16] =
         { "user", "user", "user", "user", "user", "user", "user", "user",
@@ -4266,7 +4283,8 @@ DcProfileEnd(VOID)
         ULONG Profile;
         ULONG Bucket;
     } Top[DC_PROFILE_TOP];
-    ULONG i, j, k, Total = 0, User = 0, P1 = 0, P3 = 0, Covered = 0, Sum;
+    CHAR Line[256];
+    ULONG i, j, k, Total = 0, User = 0, Covered = 0, Sum, Length;
 
     if (!DcProfileCount)
         return;
@@ -4281,31 +4299,25 @@ DcProfileEnd(VOID)
             Total += DcProfiles[0].Buffer[i];
             if (Areas[i][0] == 'u')
                 User += DcProfiles[0].Buffer[i];
-            else if (Areas[i][1] == '1')
-                P1 += DcProfiles[0].Buffer[i];
-            else if (Areas[i][1] == '3')
-                P3 += DcProfiles[0].Buffer[i];
         }
     }
-    DcPrint("dcwin32: profile: %lu samples (every 0.5 ms): user mode %lu, kernel P1 %lu, kernel P3 %lu\r\n",
-            Total, User, P1, P3);
     if (!Total)
         Total = 1;
 
-    /* Per module */
+    /* Per module, on one line */
+    Length = wsprintfA(Line, "dcwin32: profile %s: %lu samples, user %lu", Test, Total, User);
     for (i = 1; i < DcProfileCount; i++)
     {
         Sum = 0;
         for (j = 0; j < DcProfiles[i].Buckets; j++)
             Sum += DcProfiles[i].Buffer[j];
         Covered += Sum;
-        DcPrint("dcwin32: profile: %-12s %08lx-%08lx %6lu samples, %3lu.%lu%%\r\n",
-                DcProfiles[i].Name, (ULONG)DcProfiles[i].Base,
-                (ULONG)(DcProfiles[i].Base + DcProfiles[i].Size), Sum,
-                Sum * 1000 / Total / 10, Sum * 1000 / Total % 10);
+        if (Sum && Length < sizeof(Line) - 40)
+            Length += wsprintfA(Line + Length, ", %s %lu", DcProfiles[i].Name, Sum);
     }
-    DcPrint("dcwin32: profile: elsewhere %lu samples\r\n",
-            Total > Covered ? Total - Covered : 0);
+    if (Length < sizeof(Line) - 40)
+        wsprintfA(Line + Length, ", elsewhere %lu", Total > Covered ? Total - Covered : 0);
+    DcPrint("%s\r\n", Line);
 
     /* The busiest buckets */
     RtlZeroMemory(Top, sizeof(Top));
@@ -4328,11 +4340,17 @@ DcProfileEnd(VOID)
     {
         DC_PROFILE *Profile = &DcProfiles[Top[k].Profile];
 
-        DcPrint("dcwin32: profile: %2lu %-12s +%06lx (%08lx) %6lu %3lu.%lu%%\r\n",
-                k + 1, Profile->Name, Top[k].Bucket << Profile->Shift,
-                (ULONG)(Profile->Base + (Top[k].Bucket << Profile->Shift)), Top[k].Count,
-                Top[k].Count * 1000 / Total / 10, Top[k].Count * 1000 / Total % 10);
+        DcPrint("dcwin32: profile %s %2lu %-12s +%06lx %5lu %3lu%%\r\n",
+                Test, k + 1, Profile->Name, Top[k].Bucket << Profile->Shift,
+                Top[k].Count, Top[k].Count * 100 / Total);
     }
+}
+
+static
+VOID
+DcProfileEnd(VOID)
+{
+    ULONG i;
 
     for (i = 0; i < DcProfileCount; i++)
     {
@@ -4379,6 +4397,7 @@ DcRunGdiBench(VOID)
     DcProfileBegin();
 
     /* Full screen fills: the bandwidth of writes to the video RAM */
+    DcProfileStart();
     Start = DcBenchStart();
     for (i = 0; i < 20; i++)
     {
@@ -4388,8 +4407,10 @@ DcRunGdiBench(VOID)
     Us = DcBenchUs(Start);
     Total += Us;
     DcBenchReport("fill, full screen", 20, Us, Frame);
+    DcProfileStop("fill, full screen");
 
     /* Small fills: the cost of a call (menus, buttons, list items) */
+    DcProfileStart();
     Start = DcBenchStart();
     for (i = 0; i < 1000; i++)
     {
@@ -4399,42 +4420,52 @@ DcRunGdiBench(VOID)
     Us = DcBenchUs(Start);
     Total += Us;
     DcBenchReport("fill, 16x16", 1000, Us, 16 * 16 * Pixel);
+    DcProfileStop("fill, 16x16");
 
     /* Scrolling: screen to screen, reads and writes of the video RAM */
+    DcProfileStart();
     Start = DcBenchStart();
     for (i = 0; i < 20; i++)
         BitBlt(Dc, 0, 0, Width, Height - 16, Dc, 0, 16, SRCCOPY);
     Us = DcBenchUs(Start);
     Total += Us;
     DcBenchReport("scroll, screen to screen", 20, Us, (Height - 16) * Width * Pixel);
+    DcProfileStop("scroll, screen to screen");
 
     /* Moving a window: screen to screen, sideways */
+    DcProfileStart();
     Start = DcBenchStart();
     for (i = 0; i < 20; i++)
         BitBlt(Dc, (i & 1) ? 8 : 0, 40, 400, 300, Dc, (i & 1) ? 0 : 8, 40, SRCCOPY);
     Us = DcBenchUs(Start);
     Total += Us;
     DcBenchReport("move 400x300, screen", 20, Us, 400 * 300 * Pixel);
+    DcProfileStop("move 400x300, screen");
 
     if (OldBitmap)
     {
         /* Saving what a menu covers: screen to memory, reads the video RAM */
+        DcProfileStart();
         Start = DcBenchStart();
         for (i = 0; i < 10; i++)
             BitBlt(MemDc, 0, 0, Width, Height, Dc, 0, 0, SRCCOPY);
         Us = DcBenchUs(Start);
         Total += Us;
         DcBenchReport("screen to memory", 10, Us, Frame);
+        DcProfileStop("screen to memory");
 
         /* Painting from a back buffer: memory to screen */
+        DcProfileStart();
         Start = DcBenchStart();
         for (i = 0; i < 10; i++)
             BitBlt(Dc, 0, 0, Width, Height, MemDc, 0, 0, SRCCOPY);
         Us = DcBenchUs(Start);
         Total += Us;
         DcBenchReport("memory to screen", 10, Us, Frame);
+        DcProfileStop("memory to screen");
 
         /* Icons and small bitmaps */
+        DcProfileStart();
         Start = DcBenchStart();
         for (i = 0; i < 1000; i++)
             BitBlt(Dc, (i * 41) % (Width - 32), (i * 29) % (Height - 32), 32, 32,
@@ -4442,33 +4473,40 @@ DcRunGdiBench(VOID)
         Us = DcBenchUs(Start);
         Total += Us;
         DcBenchReport("32x32, memory to screen", 1000, Us, 32 * 32 * Pixel);
+        DcProfileStop("32x32, memory to screen");
 
         /* Inverting a selection: read, change and write the video RAM */
+        DcProfileStart();
         Start = DcBenchStart();
         for (i = 0; i < 20; i++)
             PatBlt(Dc, 0, 0, Width, Height, DSTINVERT);
         Us = DcBenchUs(Start);
         Total += Us;
         DcBenchReport("invert, full screen", 20, Us, Frame);
+        DcProfileStop("invert, full screen");
     }
 
     /* Text: the system font, transparent and opaque */
     SetTextColor(Dc, RGB(0xFF, 0xFF, 0xFF));
     SetBkColor(Dc, RGB(0x00, 0x00, 0x80));
     OldMode = SetBkMode(Dc, TRANSPARENT);
+    DcProfileStart();
     Start = DcBenchStart();
     for (i = 0; i < 300; i++)
         TextOutA(Dc, (i * 13) % (Width / 2), (i * 17) % (Height - 20), Text, sizeof(Text) - 1);
     Us = DcBenchUs(Start);
     Total += Us;
     DcBenchReport("text, transparent (54 ch)", 300, Us, 0);
+    DcProfileStop("text, transparent (54 ch)");
     SetBkMode(Dc, OPAQUE);
+    DcProfileStart();
     Start = DcBenchStart();
     for (i = 0; i < 300; i++)
         TextOutA(Dc, (i * 13) % (Width / 2), (i * 17) % (Height - 20), Text, sizeof(Text) - 1);
     Us = DcBenchUs(Start);
     Total += Us;
     DcBenchReport("text, opaque (54 ch)", 300, Us, 0);
+    DcProfileStop("text, opaque (54 ch)");
     SetBkMode(Dc, OldMode);
 
     DcProfileEnd();

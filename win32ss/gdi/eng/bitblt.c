@@ -817,6 +817,11 @@ IntEngBitBlt(
 
 /**** REACTOS FONT RENDERING CODE *********************************************/
 
+#if defined(_M_SH)
+ULONG FASTCALL EXLATEOBJ_iXlateRGBto565(PEXLATEOBJ pxlo, ULONG iColor);
+ULONG FASTCALL EXLATEOBJ_iXlate565toRGB(PEXLATEOBJ pexlo, ULONG iColor);
+#endif
+
 /* renders the alpha mask bitmap */
 static BOOLEAN APIENTRY
 AlphaBltMask(SURFOBJ* psoDest,
@@ -840,6 +845,54 @@ AlphaBltMask(SURFOBJ* psoDest,
 
     dx = prclDest->right  - prclDest->left;
     dy = prclDest->bottom - prclDest->top;
+
+#if defined(_M_SH)
+    /* A 16-bit 565 destination (the display at 16 bits per pixel): the same
+       arithmetic as below, with the pixels read and written in place and the
+       two conversions called directly, not through the pixel and translation
+       function tables for every pixel of every glyph */
+    if (psoMask != NULL && psoDest->iBitmapFormat == BMF_16BPP &&
+        pxloRGB2Dest != NULL && pxloBrush != NULL &&
+        ((PEXLATEOBJ)pxloRGB2Dest)->pfnXlate == EXLATEOBJ_iXlateRGBto565 &&
+        ((PEXLATEOBJ)pxloBrush)->pfnXlate == EXLATEOBJ_iXlate565toRGB)
+    {
+        ULONG Solid = pbo ? pbo->iSolidColor : 0;
+        PBYTE DestLine = (PBYTE)psoDest->pvScan0 + prclDest->top * psoDest->lDelta +
+                         prclDest->left * 2;
+        PUSHORT Pixel;
+        int Alpha;
+
+        BrushColor = XLATEOBJ_iXlate(pxloBrush, Solid);
+        r = (int)GetRValue(BrushColor);
+        g = (int)GetGValue(BrushColor);
+        b = (int)GetBValue(BrushColor);
+
+        tMask = (PBYTE)psoMask->pvScan0 + (pptlMask->y * psoMask->lDelta) + pptlMask->x;
+        for (j = 0; j < dy; j++, tMask += psoMask->lDelta, DestLine += psoDest->lDelta)
+        {
+            lMask = tMask;
+            Pixel = (PUSHORT)DestLine;
+            for (i = 0; i < dx; i++, lMask++, Pixel++)
+            {
+                Alpha = *lMask;
+                if (Alpha == 0)
+                    continue;
+                if (Alpha == 0xff)
+                {
+                    *Pixel = (USHORT)Solid;
+                    continue;
+                }
+                Background = EXLATEOBJ_iXlate565toRGB(NULL, *Pixel);
+                NewColor =
+                    RGB((Alpha * (r - GetRValue(Background)) >> 8) + GetRValue(Background),
+                        (Alpha * (g - GetGValue(Background)) >> 8) + GetGValue(Background),
+                        (Alpha * (b - GetBValue(Background)) >> 8) + GetBValue(Background));
+                *Pixel = (USHORT)EXLATEOBJ_iXlateRGBto565(NULL, NewColor);
+            }
+        }
+        return TRUE;
+    }
+#endif
 
     if (psoMask != NULL)
     {

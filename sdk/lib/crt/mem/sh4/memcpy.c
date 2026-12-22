@@ -48,6 +48,36 @@ MemCopyForward(unsigned char *d, const unsigned char *s, size_t n)
         }
         dw = (MEM_WORD *)d;
         sw = (const MEM_WORD *)s;
+        /* A cache line at a time, the next line of the source prefetched:
+           reads of video RAM (scrolls, saving what a menu covers) otherwise
+           wait for each line fill. The prefetch stays inside the source, so
+           it never touches an address the copy would not read. */
+        while (n >= 32)
+        {
+            MEM_WORD w0, w1, w2, w3, w4, w5, w6, w7;
+
+            if (n >= 64)
+                __builtin_prefetch(sw + 8);
+            w0 = sw[0];
+            w1 = sw[1];
+            w2 = sw[2];
+            w3 = sw[3];
+            w4 = sw[4];
+            w5 = sw[5];
+            w6 = sw[6];
+            w7 = sw[7];
+            dw[0] = w0;
+            dw[1] = w1;
+            dw[2] = w2;
+            dw[3] = w3;
+            dw[4] = w4;
+            dw[5] = w5;
+            dw[6] = w6;
+            dw[7] = w7;
+            dw += 8;
+            sw += 8;
+            n -= 32;
+        }
         while (n >= 16)
         {
             MEM_WORD w0 = sw[0], w1 = sw[1], w2 = sw[2], w3 = sw[3];
@@ -134,6 +164,33 @@ MemCopyBackward(unsigned char *d, const unsigned char *s, size_t n)
         }
         dw = (MEM_WORD *)d;
         sw = (const MEM_WORD *)s;
+        /* As in MemCopyForward, downwards */
+        while (n >= 32)
+        {
+            MEM_WORD w0, w1, w2, w3, w4, w5, w6, w7;
+
+            if (n >= 64)
+                __builtin_prefetch(sw - 16);
+            w0 = sw[-1];
+            w1 = sw[-2];
+            w2 = sw[-3];
+            w3 = sw[-4];
+            w4 = sw[-5];
+            w5 = sw[-6];
+            w6 = sw[-7];
+            w7 = sw[-8];
+            dw[-1] = w0;
+            dw[-2] = w1;
+            dw[-3] = w2;
+            dw[-4] = w3;
+            dw[-5] = w4;
+            dw[-6] = w5;
+            dw[-7] = w6;
+            dw[-8] = w7;
+            dw -= 8;
+            sw -= 8;
+            n -= 32;
+        }
         while (n >= 16)
         {
             MEM_WORD w0 = sw[-1], w1 = sw[-2], w2 = sw[-3], w3 = sw[-4];

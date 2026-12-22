@@ -652,6 +652,11 @@ public:
         if (!icon)
             icon = static_cast<HICON>(LoadImageW(NULL, MAKEINTRESOURCEW(OIC_SAMPLE), IMAGE_ICON, 0, 0, LR_SHARED | LR_DEFAULTSIZE));
         TaskItem->IconIndex = ImageList_ReplaceIcon(m_ImageList, TaskItem->IconIndex, icon);
+#if defined(_M_SH)
+        if (TaskItem->IconIndex < 0)
+            ERR("Taskbar: no icon for window %p, icon %p, error %lu\n",
+                TaskItem->hWnd, icon, GetLastError());
+#endif
         tbbi.iImage = TaskItem->IconIndex;
 
         if (!m_TaskBar.SetButtonInfo(TaskItem->Index, &tbbi))
@@ -797,6 +802,11 @@ public:
         if (!icon)
             icon = static_cast<HICON>(LoadImageW(NULL, MAKEINTRESOURCEW(OIC_SAMPLE), IMAGE_ICON, 0, 0, LR_SHARED | LR_DEFAULTSIZE));
         TaskItem->IconIndex = ImageList_ReplaceIcon(m_ImageList, -1, icon);
+#if defined(_M_SH)
+        if (TaskItem->IconIndex < 0)
+            ERR("Taskbar: no icon for new window %p, icon %p, error %lu\n",
+                TaskItem->hWnd, icon, GetLastError());
+#endif
 
         tbBtn.iBitmap = TaskItem->IconIndex;
         tbBtn.fsState = TBSTATE_ENABLED | TBSTATE_ELLIPSES;

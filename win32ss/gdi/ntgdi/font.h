@@ -55,6 +55,9 @@ typedef struct _FONT_CACHE_HASHED
 typedef struct _FONT_CACHE_ENTRY
 {
     LIST_ENTRY ListEntry;
+#if defined(_M_SH)
+    LIST_ENTRY HashEntry; /* In its bucket of g_FontCacheHash (freetype.c) */
+#endif
     FT_BitmapGlyph BitmapGlyph;
     DWORD dwHash;
     FONT_CACHE_HASHED Hashed;

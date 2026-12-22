@@ -384,9 +384,24 @@ PORTING-SH4.md, history in `git log`):
   - Zeroing a page through its P1 address now writes back the cache lines
     before it is mapped uncached (stale dirty lines overwrote it later).
   - The temporary timing traces in mciavi32 and MME-Buddy are gone.
-  - Left for this stage: the text path in win32k (per-glyph surfaces,
-    BltMask), 16 bpp fill and line fast paths, store queues, the taskbar
-    button without an icon after a live mode switch.
+* Stage 6b, text (console-confirmed, build 20261221_2102, tag
+  console-ok-stage6b-text): gdibench 5.07 s in all at 16 bpp (7.8 s);
+  a 54-character TextOut 2.6 ms transparent (6.9 ms), 3.7 ms opaque
+  (8.2 ms).
+  - IntExtTextOutW points one glyph surface at each glyph's bits (it
+    created and deleted a GDI bitmap per character); the glyph cache has
+    64 hash buckets (a walk of up to 256 entries per character); the
+    kerning of 256 glyph pairs is cached by face, size metrics and glyphs;
+    AlphaBltMask blends a 565 destination in place.
+  - gdibench profiles each test on its own. The copies and fills are 90%
+    the copy and fill loops themselves: video RAM moves 23-27 MB/s with
+    32-bit stores, and the source prefetch added to memmove changed
+    nothing. A 16x16 fill costs 118 us, spread over the GDI call path
+    (xlate and brush setup, object locks, the user batch).
+  - Live switches between 16 and 32 bpp keep the taskbar icons (explorer
+    reports an icon the image list refuses, "Taskbar: no icon").
+  - Left for this stage: faster writes to video RAM (store queues,
+    measured first), the per-call cost of small GDI operations.
 
 ### Open issues (found in the stage 3 tests)
 

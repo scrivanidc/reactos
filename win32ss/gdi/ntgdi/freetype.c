@@ -239,6 +239,95 @@ do { \
 static RTL_STATIC_LIST_HEAD(g_FontCacheListHead);
 static UINT g_FontCacheNumEntries;
 
+#if defined(_M_SH)
+/*
+ * The glyph cache is also kept in hash buckets: finding a glyph walked
+ * the one list of up to MAX_FONT_CACHE entries, for every character drawn
+ * or measured. g_FontCacheListHead stays the order entries are evicted in.
+ */
+#define FONT_CACHE_HASH_SIZE 64
+static LIST_ENTRY g_FontCacheHash[FONT_CACHE_HASH_SIZE];
+#define FONT_CACHE_BUCKET(dwHash) \
+    (&g_FontCacheHash[((dwHash) ^ ((dwHash) >> 12)) % FONT_CACHE_HASH_SIZE])
+
+/*
+ * The kerning of the last glyph pairs: FT_Get_Kerning searches the font's
+ * kerning table for every pair of characters drawn or measured. The result
+ * depends only on the face, its size metrics and the two glyphs.
+ */
+#define KERNING_CACHE_SIZE 256
+
+typedef struct _KERNING_CACHE_ENTRY
+{
+    FT_Face Face;
+    FT_Fixed XScale;
+    FT_Fixed YScale;
+    ULONG Ppem;
+    FT_UInt Left;
+    FT_UInt Right;
+    FT_Pos X;
+    FT_Pos Y;
+} KERNING_CACHE_ENTRY;
+
+static KERNING_CACHE_ENTRY g_KerningCache[KERNING_CACHE_SIZE];
+
+static VOID
+IntGetKerning(
+    _In_ FT_Face Face,
+    _In_ FT_UInt Left,
+    _In_ FT_UInt Right,
+    _Out_ FT_Vector *Delta)
+{
+    FT_Size_Metrics *Metrics = &Face->size->metrics;
+    ULONG Ppem = Metrics->x_ppem | ((ULONG)Metrics->y_ppem << 16);
+    KERNING_CACHE_ENTRY *Entry;
+
+    ASSERT_FREETYPE_LOCK_HELD();
+
+    Entry = &g_KerningCache[(Left * 31 + Right + ((ULONG_PTR)Face >> 4)) % KERNING_CACHE_SIZE];
+    if (Entry->Face != Face || Entry->Left != Left || Entry->Right != Right ||
+        Entry->XScale != Metrics->x_scale || Entry->YScale != Metrics->y_scale ||
+        Entry->Ppem != Ppem)
+    {
+        FT_Vector Kerning;
+
+        /* On an error it leaves 0, which the callers used as well */
+        FT_Get_Kerning(Face, Left, Right, FT_KERNING_DEFAULT, &Kerning);
+        Entry->Face = Face;
+        Entry->XScale = Metrics->x_scale;
+        Entry->YScale = Metrics->y_scale;
+        Entry->Ppem = Ppem;
+        Entry->Left = Left;
+        Entry->Right = Right;
+        Entry->X = Kerning.x;
+        Entry->Y = Kerning.y;
+    }
+    Delta->x = Entry->X;
+    Delta->y = Entry->Y;
+}
+
+/* Before a face is freed: its address may come back for another one */
+static VOID
+IntFlushKerningCache(_In_ FT_Face Face)
+{
+    ULONG i;
+
+    ASSERT_FREETYPE_LOCK_HELD();
+
+    for (i = 0; i < KERNING_CACHE_SIZE; i++)
+    {
+        if (g_KerningCache[i].Face == Face)
+            g_KerningCache[i].Face = NULL;
+    }
+}
+
+#define IntGetKerningDefault(Face, Left, Right, Delta) \
+    IntGetKerning((Face), (Left), (Right), (Delta))
+#else
+#define IntGetKerningDefault(Face, Left, Right, Delta) \
+    FT_Get_Kerning((Face), (Left), (Right), FT_KERNING_DEFAULT, (Delta))
+#endif
+
 static PWCHAR g_ElfScripts[32] =   /* These are in the order of the fsCsb[0] bits */
 {
     L"Western", /* 00 */
@@ -465,6 +554,9 @@ RemoveCachedEntry(PFONT_CACHE_ENTRY Entry)
 
     FT_Done_Glyph((FT_Glyph)Entry->BitmapGlyph);
     RemoveEntryList(&Entry->ListEntry);
+#if defined(_M_SH)
+    RemoveEntryList(&Entry->HashEntry);
+#endif
     ExFreePoolWithTag(Entry, TAG_FONT);
     g_FontCacheNumEntries--;
     ASSERT(g_FontCacheNumEntries <= MAX_FONT_CACHE);
@@ -537,6 +629,9 @@ SharedFace_Release(PSHARED_FACE Ptr, BOOL bDoLock)
     {
         DPRINT("Releasing SharedFace for %s\n", Ptr->Face->family_name ? Ptr->Face->family_name : "<NULL>");
         RemoveCacheEntries(Ptr->Face);
+#if defined(_M_SH)
+        IntFlushKerningCache(Ptr->Face);
+#endif
         FT_Done_Face(Ptr->Face);
         SharedMem_Release(Ptr->Memory);
         SharedFaceCache_Release(&Ptr->EnglishUS);
@@ -950,6 +1045,14 @@ InitFontSupport(VOID)
     ULONG ulError;
 
     g_FontCacheNumEntries = 0;
+#if defined(_M_SH)
+    {
+        ULONG i;
+
+        for (i = 0; i < FONT_CACHE_HASH_SIZE; i++)
+            InitializeListHead(&g_FontCacheHash[i]);
+    }
+#endif
 
     g_FreeTypeLock = ExAllocatePoolWithTag(NonPagedPool, sizeof(FAST_MUTEX), TAG_INTERNAL_SYNC);
     if (g_FreeTypeLock == NULL)
@@ -1959,6 +2062,9 @@ IntGdiLoadFontByIndexFromMemory(PGDI_LOAD_FONT pLoadFont, FT_Long FontIndex)
     if (!Face->charmap)
     {
         /* Fail font creation */
+#if defined(_M_SH)
+        IntFlushKerningCache(Face);
+#endif
         FT_Done_Face(Face);
         IntUnLockFreeType();
         WARN("Could not find default charmap!\n");
@@ -3786,6 +3892,36 @@ IntFindGlyphCache(IN const FONT_CACHE_ENTRY *pCache)
 
     ASSERT_FREETYPE_LOCK_HELD();
 
+#if defined(_M_SH)
+    {
+        PLIST_ENTRY Bucket = FONT_CACHE_BUCKET(dwHash);
+
+        for (CurrentEntry = Bucket->Flink;
+             CurrentEntry != Bucket;
+             CurrentEntry = CurrentEntry->Flink)
+        {
+            FontEntry = CONTAINING_RECORD(CurrentEntry, FONT_CACHE_ENTRY, HashEntry);
+            if (FontEntry->dwHash == dwHash &&
+                FontEntry->Hashed.GlyphIndex == pCache->Hashed.GlyphIndex &&
+                FontEntry->Hashed.Face == pCache->Hashed.Face &&
+                FontEntry->Hashed.lfHeight == pCache->Hashed.lfHeight &&
+                FontEntry->Hashed.lfWidth == pCache->Hashed.lfWidth &&
+                FontEntry->Hashed.AspectValue == pCache->Hashed.AspectValue &&
+                memcmp(&FontEntry->Hashed.matTransform, &pCache->Hashed.matTransform,
+                       sizeof(FT_Matrix)) == 0)
+            {
+                /* Most recently used first, in its bucket and for eviction */
+                RemoveEntryList(CurrentEntry);
+                InsertHeadList(Bucket, CurrentEntry);
+                RemoveEntryList(&FontEntry->ListEntry);
+                InsertHeadList(&g_FontCacheListHead, &FontEntry->ListEntry);
+                return FontEntry->BitmapGlyph;
+            }
+        }
+        return NULL;
+    }
+#endif
+
     for (CurrentEntry = g_FontCacheListHead.Flink;
          CurrentEntry != &g_FontCacheListHead;
          CurrentEntry = CurrentEntry->Flink)
@@ -3870,6 +4006,9 @@ IntGetBitmapGlyphWithCache(
     NewEntry->Hashed = Cache->Hashed;
 
     InsertHeadList(&g_FontCacheListHead, &NewEntry->ListEntry);
+#if defined(_M_SH)
+    InsertHeadList(FONT_CACHE_BUCKET(NewEntry->dwHash), &NewEntry->HashEntry);
+#endif
     if (++g_FontCacheNumEntries > MAX_FONT_CACHE)
     {
         NewEntry = CONTAINING_RECORD(g_FontCacheListHead.Blink, FONT_CACHE_ENTRY, ListEntry);
@@ -5052,7 +5191,7 @@ TextIntGetTextExtentPoint(
         if (use_kerning && previous && glyph_index)
         {
             FT_Vector delta;
-            FT_Get_Kerning(Cache.Hashed.Face, previous, glyph_index, 0, &delta);
+            IntGetKerningDefault(Cache.Hashed.Face, previous, glyph_index, &delta);
             TotalWidth64 += delta.x;
         }
 
@@ -6627,7 +6766,7 @@ IntGetTextDisposition(
         /* Retrieve kerning distance */
         if (use_kerning && previous && glyph_index)
         {
-            FT_Get_Kerning(face, previous, glyph_index, 0, &delta);
+            IntGetKerningDefault(face, previous, glyph_index, &delta);
             X64 += delta.x;
             Y64 -= delta.y;
         }
@@ -6934,6 +7073,10 @@ IntExtTextOutW(
     Y64 = RealYStart64;
     previous = 0;
     DoBreak = FALSE;
+#if defined(_M_SH)
+    hbmGlyph = NULL;
+    psoGlyph = NULL;
+#endif
     bResult = TRUE; /* Assume success */
     for (i = 0; i < Count; ++i)
     {
@@ -6963,7 +7106,7 @@ IntExtTextOutW(
         /* retrieve kerning distance and move pen position */
         if (use_kerning && previous && glyph_index && NULL == Dx)
         {
-            FT_Get_Kerning(face, previous, glyph_index, 0, &delta);
+            IntGetKerningDefault(face, previous, glyph_index, &delta);
             X64 += delta.x;
             Y64 -= delta.y;
         }
@@ -7010,6 +7153,23 @@ IntExtTextOutW(
              * glyph size. Then use memset with 0 to clear it and sourcerect to
              * limit the work of the transbitblt.
              */
+#if defined(_M_SH)
+            /* One glyph surface for the whole string, pointed at the bits of
+               each glyph in turn, as SURFACE_AllocSurface sets them up: a
+               GDI object, its handle and its pool block per character cost
+               more than drawing a small glyph */
+            if (hbmGlyph)
+            {
+                psoGlyph->sizlBitmap = glyphSize;
+                psoGlyph->lDelta = WIDTH_BYTES_ALIGN32(realglyph->bitmap.pitch, 8);
+                psoGlyph->cjBits = psoGlyph->lDelta * glyphSize.cy;
+                psoGlyph->pvBits = realglyph->bitmap.buffer;
+                psoGlyph->pvScan0 = realglyph->bitmap.buffer;
+                psoGlyph->iUniq++;
+            }
+            else
+#endif
+            {
             hbmGlyph = EngCreateBitmap(glyphSize, realglyph->bitmap.pitch,
                                        BMF_8BPP, BMF_TOPDOWN,
                                        realglyph->bitmap.buffer);
@@ -7024,9 +7184,13 @@ IntExtTextOutW(
             if (!psoGlyph)
             {
                 EngDeleteSurface((HSURF)hbmGlyph);
+#if defined(_M_SH)
+                hbmGlyph = NULL;
+#endif
                 DPRINT1("WARNING: EngLockSurface() failed!\n");
                 bResult = FALSE;
                 break;
+            }
             }
 
             /*
@@ -7063,8 +7227,10 @@ IntExtTextOutW(
                 DPRINT1("Failed to MaskBlt a glyph!\n");
             }
 
+#if !defined(_M_SH)
             EngUnlockSurface(psoGlyph);
             EngDeleteSurface((HSURF)hbmGlyph);
+#endif
         }
 
         if (DoBreak)
@@ -7098,6 +7264,13 @@ IntExtTextOutW(
 
         previous = glyph_index;
     }
+#if defined(_M_SH)
+    if (hbmGlyph)
+    {
+        EngUnlockSurface(psoGlyph);
+        EngDeleteSurface((HSURF)hbmGlyph);
+    }
+#endif
     /* Don't update position if String == NULL. Fixes CORE-19721. */
     if ((pdcattr->flTextAlign & TA_UPDATECP) && String)
         pdcattr->ptlCurrent.x = DestRect.right - dc->ptlDCOrig.x;
