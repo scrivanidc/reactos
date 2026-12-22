@@ -471,6 +471,27 @@ PORTING-SH4.md, history in `git log`):
     over the icon column (labels and icons). Windows open over the icons
     at the top left, so moving right or down uncovers icons and costs
     more than left or up.
+* Stage 6b, fonts (console-confirmed, build 20261222_1119 kernel, tag
+  console-ok-stage6b): creating, selecting and drawing with a new font
+  object 1.61 ms (5.57 ms with the new cache off). Realizing a font (the
+  first SelectObject of a new font object) compared every installed font,
+  reading its names, building its outline metrics and setting its size:
+  4.08 ms a font, now 0.31 ms (94 of 100 from the cache). Text looks
+  right everywhere (bold captions, menus, icon labels, Marlett buttons).
+  - win32k: the style and unique names cached with the family and full
+    names (each read scanned the font's whole name table); a cache of 16
+    realized fonts (LOGFONT to font object), emptied when the system font
+    list changes and not used by a process with private fonts; counters of
+    the font work (fonts realized by process, caller and font, outline
+    metrics, name reads, size requests, glyphs rendered) reported and
+    switched by a private ExtEscape (0x53480001 on a NULL DC).
+  - dcwin32: gdibench "font, new each time" with the cache off and on;
+    the font report after each drag phase; the drag test turns full
+    window drag on for itself and puts the user's setting back.
+  - Drag: explorer realizes 16 to 33 fonts a phase, all from the cache
+    (about 1 ms); FreeType is no longer a visible cost of the trails.
+    Turning off "show window contents while dragging" removes the trails.
+    Stage 6b is closed here.
 
 ### Open issues (found in the stage 3 tests)
 

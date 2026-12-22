@@ -4297,6 +4297,17 @@ DcProfileStart(VOID)
 }
 
 /* The profile of one test: its samples by module, and its busiest buckets */
+/* win32k's report of its font work since the last one (freetype.c,
+   FtSh4TextEscape): 0 report, 1 realization cache on, 2 off, 3 start again */
+#define DC_TEXT_ESCAPE 0x53480001
+static
+VOID
+DcTextReport(
+    _In_ INT Command)
+{
+    ExtEscape(NULL, DC_TEXT_ESCAPE, Command, NULL, 0, NULL);
+}
+
 static
 VOID
 DcProfileStop(
@@ -4644,6 +4655,37 @@ DcRunGdiBench(VOID)
         SetBkMode(MemDc, OldMode);
     }
 
+    /* A new font object for each line, as many programs do when they
+       paint (not in the total): first with win32k's realization cache
+       off, then on, each with its font work report */
+    {
+        static const PCSTR Names[2] = { "font, new each time (cache off)",
+                                        "font, new each time (cache on)" };
+        ULONG Pass;
+
+        for (Pass = 0; Pass < 2; Pass++)
+        {
+            DcTextReport(Pass ? 1 : 2);
+            DcTextReport(3);
+            DcProfileStart();
+            Start = DcBenchStart();
+            for (i = 0; i < 100; i++)
+            {
+                HFONT Font = CreateFontA(-11 - (LONG)(i % 3), 0, 0, 0, (i & 1) ? FW_BOLD : FW_NORMAL,
+                                         0, 0, 0, DEFAULT_CHARSET, 0, 0, 0, 0, "Tahoma");
+                HFONT Old = (HFONT)SelectObject(Dc, Font);
+
+                TextOutA(Dc, (i * 13) % (Width / 2), (i * 17) % (Height - 20), "Font", 4);
+                SelectObject(Dc, Old);
+                DeleteObject(Font);
+            }
+            Us = DcBenchUs(Start);
+            DcBenchReport(Names[Pass], 100, Us, 0);
+            DcProfileStop(Names[Pass]);
+            DcTextReport(0);
+        }
+    }
+
     DcProfileEnd();
 
     /* Fine profiles of the small calls, where the time is the call itself
@@ -4723,6 +4765,27 @@ static ULONG DcDragPixels[DC_DRAG_PHASES], DcDragErases[DC_DRAG_PHASES];
 static LONG DcDragScreenX, DcDragScreenY;
 static HWND DcDragWindow;
 static BOOL DcDragOwnWindow;
+
+/* The test moves windows with their contents, whatever the user's setting
+   ("show window contents while dragging"): set for the test only */
+static BOOL DcDragFullBefore;
+
+static
+VOID
+DcDragFullWindows(
+    _In_ BOOL Start)
+{
+    if (Start)
+    {
+        DcDragFullBefore = TRUE;
+        SystemParametersInfoA(SPI_GETDRAGFULLWINDOWS, 0, &DcDragFullBefore, 0);
+        SystemParametersInfoA(SPI_SETDRAGFULLWINDOWS, TRUE, NULL, 0);
+    }
+    else
+    {
+        SystemParametersInfoA(SPI_SETDRAGFULLWINDOWS, DcDragFullBefore, NULL, 0);
+    }
+}
 
 static
 LRESULT
@@ -4855,6 +4918,7 @@ DcDragThread(
         DcDragMouse(GrabX, GrabY, 0);
         Sleep(200);
         DcDragPhase = (LONG)Phase;
+        DcTextReport(3);
         DcProfileStart();
         Begin = DcBenchStart();
         DcDragMouse(GrabX, GrabY, MOUSEEVENTF_LEFTDOWN);
@@ -4890,6 +4954,7 @@ DcDragThread(
         Sleep(300);
         Us = DcBenchUs(Begin);
         DcProfileStop(DcDragNames[Phase]);
+        DcTextReport(0);
         DcDragPhase = -1;
 
         GetWindowRect(DcDragWindow, &Now);
@@ -4938,7 +5003,9 @@ DcRunDragTest(
         DcPrint("dcwin32: drag test of a folder window %ldx%ld on %ldx%ld, %lu KB free\r\n",
                 Rect.right - Rect.left, Rect.bottom - Rect.top, DcDragScreenX, DcDragScreenY,
                 DcFreeKb());
+        DcDragFullWindows(TRUE);
         DcDragThread(NULL);
+        DcDragFullWindows(FALSE);
         DcPrint("dcwin32: drag test done\r\n");
         return;
     }
@@ -4967,9 +5034,11 @@ DcRunDragTest(
     UpdateWindow(DcDragWindow);
     DcPrint("dcwin32: drag test on %ldx%ld, %lu KB free\r\n", DcDragScreenX, DcDragScreenY, DcFreeKb());
 
+    DcDragFullWindows(TRUE);
     Thread = CreateThread(NULL, 0, DcDragThread, NULL, 0, NULL);
     if (!Thread)
     {
+        DcDragFullWindows(FALSE);
         DestroyWindow(DcDragWindow);
         return;
     }
@@ -4980,6 +5049,7 @@ DcRunDragTest(
     }
     WaitForSingleObject(Thread, INFINITE);
     CloseHandle(Thread);
+    DcDragFullWindows(FALSE);
     DcPrint("dcwin32: drag test done\r\n");
 }
 

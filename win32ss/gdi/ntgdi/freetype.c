@@ -31,6 +31,168 @@
 #include <debug.h>
 DBG_DEFAULT_CHANNEL(GdiFont);
 
+#if defined(_M_SH)
+/*
+ * SH-4 port: a measurement of the font work, reported when dcwin32 asks
+ * (FtSh4TextEscape, a private escape of NtGdiExtEscape): fonts realized
+ * (each one compared every installed font with the logical font: names,
+ * outline metrics and a size request each), by process, caller and
+ * logical font; outline metrics built; font names read from the font
+ * file; size requests; glyphs rendered. Times in microseconds.
+ *
+ * Also the realization cache: the font a logical font was matched with,
+ * kept for the next font object with the same LOGFONT (16 of them, under
+ * the FreeType lock, emptied when the system font list changes, not used
+ * by a process with private fonts).
+ */
+#define FTSH4_SLOTS 6
+typedef struct _FTSH4_SLOT
+{
+    CHAR Name[24];
+    ULONG Count;
+} FTSH4_SLOT;
+
+typedef struct _FTSH4_STAT
+{
+    ULONG Count;
+    ULONGLONG Ticks;
+} FTSH4_STAT;
+
+static struct
+{
+    FTSH4_STAT Realize, Outline, Names, Size, Glyph;
+    ULONG RealizeCached, NameIds[4];
+    FTSH4_SLOT ByProcess[FTSH4_SLOTS + 1];
+    FTSH4_SLOT ByCaller[FTSH4_SLOTS + 1];
+    FTSH4_SLOT ByFont[FTSH4_SLOTS + 1];
+} FtSh4;
+
+#define FTSH4_REALIZE_CACHE 16
+typedef struct _FTSH4_REALIZED
+{
+    LOGFONTW LogFont;
+    FONTOBJ *Font;
+} FTSH4_REALIZED;
+static FTSH4_REALIZED FtSh4Realized[FTSH4_REALIZE_CACHE];
+static ULONG FtSh4RealizedCount, FtSh4RealizedNext;
+static BOOLEAN FtSh4RealizeCacheOn = TRUE;
+
+static __inline ULONGLONG
+FtSh4Now(VOID)
+{
+    return (ULONGLONG)KeQueryPerformanceCounter(NULL).QuadPart;
+}
+
+static __inline VOID
+FtSh4Add(FTSH4_STAT *Stat, ULONGLONG Start)
+{
+    Stat->Count++;
+    Stat->Ticks += FtSh4Now() - Start;
+}
+
+/* One more for Name in a table of a few, the rest under "other" */
+static VOID
+FtSh4CountName(FTSH4_SLOT *Slots, PCSTR Name)
+{
+    ULONG i;
+
+    for (i = 0; i < FTSH4_SLOTS; i++)
+    {
+        if (!Slots[i].Count)
+        {
+            RtlStringCbCopyA(Slots[i].Name, sizeof(Slots[i].Name), Name);
+            Slots[i].Count = 1;
+            return;
+        }
+        if (!strcmp(Slots[i].Name, Name))
+        {
+            Slots[i].Count++;
+            return;
+        }
+    }
+    Slots[FTSH4_SLOTS].Count++;
+}
+
+/* A font realized: who asked, for what */
+static VOID
+FtSh4CountRealize(PVOID Caller, const LOGFONTW *LogFont)
+{
+    CHAR Name[24];
+
+    FtSh4CountName(FtSh4.ByProcess, (PCSTR)PsGetCurrentProcess()->ImageFileName);
+    RtlStringCbPrintfA(Name, sizeof(Name), "%p", Caller);
+    FtSh4CountName(FtSh4.ByCaller, Name);
+    RtlStringCbPrintfA(Name, sizeof(Name), "%.12S %ld %ld", LogFont->lfFaceName,
+                       LogFont->lfHeight, LogFont->lfWeight);
+    FtSh4CountName(FtSh4.ByFont, Name);
+}
+
+static BOOLEAN
+FtSh4SameLogFont(const LOGFONTW *a, const LOGFONTW *b)
+{
+    return RtlCompareMemory(a, b, FIELD_OFFSET(LOGFONTW, lfFaceName)) ==
+               FIELD_OFFSET(LOGFONTW, lfFaceName) &&
+           wcsncmp(a->lfFaceName, b->lfFaceName, LF_FACESIZE) == 0;
+}
+
+/* Under the FreeType lock */
+static FONTOBJ *
+FtSh4FindRealized(const LOGFONTW *LogFont)
+{
+    ULONG i;
+
+    if (!FtSh4RealizeCacheOn)
+        return NULL;
+    for (i = 0; i < FtSh4RealizedCount; i++)
+    {
+        if (FtSh4SameLogFont(&FtSh4Realized[i].LogFont, LogFont))
+            return FtSh4Realized[i].Font;
+    }
+    return NULL;
+}
+
+static VOID
+FtSh4KeepRealized(const LOGFONTW *LogFont, FONTOBJ *Font)
+{
+    FtSh4Realized[FtSh4RealizedNext].LogFont = *LogFont;
+    FtSh4Realized[FtSh4RealizedNext].Font = Font;
+    FtSh4RealizedNext = (FtSh4RealizedNext + 1) % FTSH4_REALIZE_CACHE;
+    if (FtSh4RealizedCount < FTSH4_REALIZE_CACHE)
+        FtSh4RealizedCount++;
+}
+
+/* The system font list changed: under the FreeType lock */
+static VOID
+FtSh4ForgetRealized(VOID)
+{
+    FtSh4RealizedCount = 0;
+    FtSh4RealizedNext = 0;
+}
+
+static VOID
+FtSh4PrintSlots(PCSTR Title, FTSH4_SLOT *Slots)
+{
+    CHAR Line[256];
+    ULONG i, Length;
+
+    Length = (ULONG)sprintf(Line, "Text %s:", Title);
+    for (i = 0; i < FTSH4_SLOTS && Slots[i].Count; i++)
+        Length += (ULONG)sprintf(Line + Length, " %s %lu,", Slots[i].Name, Slots[i].Count);
+    sprintf(Line + Length, " other %lu\n", Slots[FTSH4_SLOTS].Count);
+    DbgPrint("%s", Line);
+}
+
+static ULONG
+FtSh4Us(ULONGLONG Ticks)
+{
+    LARGE_INTEGER Frequency;
+
+    KeQueryPerformanceCounter(&Frequency);
+    return Frequency.QuadPart ? (ULONG)(Ticks * 1000000 / (ULONGLONG)Frequency.QuadPart) : 0;
+}
+
+#endif
+
 typedef struct _FONTLINK
 {
     LIST_ENTRY ListEntry; //< Entry in the FONTLINK_CHAIN::FontLinkList
@@ -502,6 +664,10 @@ SharedFaceCache_Init(PSHARED_FACE_CACHE Cache)
     Cache->OutlineRequiredSize = 0;
     RtlInitUnicodeString(&Cache->FontFamily, NULL);
     RtlInitUnicodeString(&Cache->FullName, NULL);
+#if defined(_M_SH)
+    RtlInitUnicodeString(&Cache->StyleName, NULL);
+    RtlInitUnicodeString(&Cache->UniqueName, NULL);
+#endif
 }
 
 static PSHARED_FACE
@@ -609,6 +775,10 @@ SharedFaceCache_Release(PSHARED_FACE_CACHE Cache)
 {
     RtlFreeUnicodeString(&Cache->FontFamily);
     RtlFreeUnicodeString(&Cache->FullName);
+#if defined(_M_SH)
+    RtlFreeUnicodeString(&Cache->StyleName);
+    RtlFreeUnicodeString(&Cache->UniqueName);
+#endif
 }
 
 static void
@@ -1947,6 +2117,9 @@ IntGdiLoadFontsFromMemory(PGDI_LOAD_FONT pLoadFont,
     {
         /* global font */
         InsertTailList(&g_FontListHead, &Entry->ListEntry);
+#if defined(_M_SH)
+        FtSh4ForgetRealized();
+#endif
     }
     IntUnLockFreeType();
 
@@ -2430,6 +2603,9 @@ IntGdiRemoveFontResourceSingle(
         ASSERT(FontGDI);
         if (FontGDI->Filename && _wcsicmp(FontGDI->Filename, pszFileTitle) == 0)
         {
+#if defined(_M_SH)
+            FtSh4ForgetRealized();
+#endif
             RemoveEntryList(&FontEntry->ListEntry);
             CleanupFontEntry(FontEntry);
             if (dwFlags & AFRX_WRITE_REGISTRY)
@@ -3283,6 +3459,9 @@ IntGetOutlineTextMetrics(PFONTGDI FontGDI,
     if (!bLocked)
         IntLockFreeType();
 
+#if defined(_M_SH)
+    FtSh4.Outline.Count++;
+#endif
     IntInitFontNames(&FontNames, SharedFace);
     Cache->OutlineRequiredSize = FontNames.OtmSize;
 
@@ -3427,6 +3606,16 @@ IntGetFontLocalizedName(PUNICODE_STRING pNameW, PSHARED_FACE SharedFace,
         return IntDuplicateUnicodeString(&Cache->FontFamily, pNameW);
     if (NameID == TT_NAME_ID_FULL_NAME && Cache->FullName.Buffer)
         return IntDuplicateUnicodeString(&Cache->FullName, pNameW);
+#if defined(_M_SH)
+    /* The style and unique names too: every outline metrics (each font
+       compared in each realization) read all four from the font */
+    if (NameID == TT_NAME_ID_FONT_SUBFAMILY && Cache->StyleName.Buffer)
+        return IntDuplicateUnicodeString(&Cache->StyleName, pNameW);
+    if (NameID == TT_NAME_ID_UNIQUE_ID && Cache->UniqueName.Buffer)
+        return IntDuplicateUnicodeString(&Cache->UniqueName, pNameW);
+    {
+    ULONGLONG FtSh4Start = FtSh4Now();
+#endif
 
     BestIndex = -1;
     BestScore = 0;
@@ -3541,8 +3730,29 @@ IntGetFontLocalizedName(PUNICODE_STRING pNameW, PSHARED_FACE SharedFace,
             if (!Cache->FullName.Buffer)
                 IntDuplicateUnicodeString(pNameW, &Cache->FullName);
         }
+#if defined(_M_SH)
+        else if (NameID == TT_NAME_ID_FONT_SUBFAMILY)
+        {
+            ASSERT_FREETYPE_LOCK_HELD();
+            if (!Cache->StyleName.Buffer)
+                IntDuplicateUnicodeString(pNameW, &Cache->StyleName);
+        }
+        else if (NameID == TT_NAME_ID_UNIQUE_ID)
+        {
+            ASSERT_FREETYPE_LOCK_HELD();
+            if (!Cache->UniqueName.Buffer)
+                IntDuplicateUnicodeString(pNameW, &Cache->UniqueName);
+        }
+#endif
     }
 
+#if defined(_M_SH)
+    FtSh4Add(&FtSh4.Names, FtSh4Start);
+    FtSh4.NameIds[NameID == TT_NAME_ID_FONT_FAMILY ? 0 :
+                  NameID == TT_NAME_ID_FULL_NAME ? 1 :
+                  NameID == TT_NAME_ID_FONT_SUBFAMILY ? 2 : 3]++;
+    }
+#endif
     return Status;
 }
 
@@ -4357,7 +4567,15 @@ IntRequestFontSizeEx(
     req.height         = (EmHeight << 6);
     req.horiResolution = 0;
     req.vertResolution = 0;
+#if defined(_M_SH)
+    {
+        ULONGLONG FtSh4Start = FtSh4Now();
+        error = FT_Request_Size(face, &req);
+        FtSh4Add(&FtSh4.Size, FtSh4Start);
+    }
+#else
     error = FT_Request_Size(face, &req);
+#endif
     if (error)
     {
         ERR("%s: Failed to request font size.\n", face->family_name);
@@ -5080,6 +5298,9 @@ IntGetRealGlyph(
     if (realglyph)
         return realglyph;
 
+#if defined(_M_SH)
+    FtSh4.Glyph.Count++;
+#endif
     error = FT_Load_Glyph(Cache->Hashed.Face, Cache->Hashed.GlyphIndex, FT_LOAD_DEFAULT);
     if (error)
     {
@@ -6170,8 +6391,28 @@ TextIntRealizeFont(HFONT FontHandle, PTEXTOBJ pTextObj)
 
     Win32Process = PsGetCurrentProcessWin32Process();
 
-    /* Search private fonts */
+#if defined(_M_SH)
+    {
+    ULONGLONG FtSh4Start = FtSh4Now();
+    BOOLEAN Private;
+
     IntLockFreeType();
+    FtSh4CountRealize(_ReturnAddress(), &SubstitutedLogFont);
+    IntLockProcessPrivateFonts(Win32Process);
+    Private = !IsListEmpty(&Win32Process->PrivateFontListHead);
+    IntUnLockProcessPrivateFonts(Win32Process);
+    if (!Private && (TextObj->Font = FtSh4FindRealized(&SubstitutedLogFont)) != NULL)
+    {
+        /* Matched before: the same font again */
+        FtSh4.RealizeCached++;
+    }
+    else
+    {
+#endif
+    /* Search private fonts */
+#if !defined(_M_SH)
+    IntLockFreeType();
+#endif
     IntLockProcessPrivateFonts(Win32Process);
     FindBestFontFromList(&TextObj->Font, &MatchPenalty, &SubstitutedLogFont,
                          &Win32Process->PrivateFontListHead);
@@ -6180,6 +6421,13 @@ TextIntRealizeFont(HFONT FontHandle, PTEXTOBJ pTextObj)
     /* Search system fonts */
     FindBestFontFromList(&TextObj->Font, &MatchPenalty, &SubstitutedLogFont,
                          &g_FontListHead);
+#if defined(_M_SH)
+        if (!Private && TextObj->Font && FtSh4RealizeCacheOn)
+            FtSh4KeepRealized(&SubstitutedLogFont, TextObj->Font);
+    }
+    FtSh4Add(&FtSh4.Realize, FtSh4Start);
+    }
+#endif
     IntUnLockFreeType();
 
     if (NULL == TextObj->Font)
@@ -7824,3 +8072,43 @@ GreGetGlyphIndicesW(
 
     return cwc;
 }
+
+#if defined(_M_SH)
+/* The font work report (see FtSh4 at the top) */
+/* Command 0: report and start again, 1: cache on, 2: cache off, 3: start again */
+INT
+FASTCALL
+FtSh4TextEscape(INT Command)
+{
+    if (Command == 1 || Command == 2)
+    {
+        IntLockFreeType();
+        FtSh4RealizeCacheOn = (Command == 1);
+        FtSh4ForgetRealized();
+        IntUnLockFreeType();
+        return 1;
+    }
+    if (Command == 0)
+    {
+        DbgPrint("Text: %lu fonts realized in %lu us (%lu from the cache, cache %s), "
+                 "%lu outline metrics in %lu us, %lu name reads in %lu us "
+                 "(family %lu, full %lu, style %lu, unique %lu), %lu size requests in %lu us, "
+                 "%lu glyphs rendered in %lu us\n",
+                 FtSh4.Realize.Count, FtSh4Us(FtSh4.Realize.Ticks), FtSh4.RealizeCached,
+                 FtSh4RealizeCacheOn ? "on" : "off",
+                 FtSh4.Outline.Count, FtSh4Us(FtSh4.Outline.Ticks),
+                 FtSh4.Names.Count, FtSh4Us(FtSh4.Names.Ticks),
+                 FtSh4.NameIds[0], FtSh4.NameIds[1], FtSh4.NameIds[2], FtSh4.NameIds[3],
+                 FtSh4.Size.Count, FtSh4Us(FtSh4.Size.Ticks),
+                 FtSh4.Glyph.Count, FtSh4Us(FtSh4.Glyph.Ticks));
+        if (FtSh4.Realize.Count)
+        {
+            FtSh4PrintSlots("fonts realized by process", FtSh4.ByProcess);
+            FtSh4PrintSlots("fonts realized by caller", FtSh4.ByCaller);
+            FtSh4PrintSlots("fonts realized", FtSh4.ByFont);
+        }
+    }
+    RtlZeroMemory(&FtSh4, sizeof(FtSh4));
+    return 1;
+}
+#endif

@@ -75,6 +75,12 @@ NtGdiEscape(HDC  hDC,
   return ret;
 }
 
+#if defined(_M_SH)
+/* freetype.c: the font work report and switches dcwin32 asks for */
+#define FTSH4_ESCAPE 0x53480001
+INT FASTCALL FtSh4TextEscape(INT Command);
+#endif
+
 INT
 APIENTRY
 NtGdiExtEscape(
@@ -93,6 +99,12 @@ NtGdiExtEscape(
    INT      Result;
    PPDEVOBJ ppdev;
    PSURFACE psurf;
+
+#if defined(_M_SH)
+   /* No buffer: the command is the input size */
+   if (hDC == NULL && Escape == FTSH4_ESCAPE)
+      return FtSh4TextEscape(InSize);
+#endif
 
    /* Validate input parameters */
    if ((InSize < 0) || (OutSize < 0) || (UnsafeInData == NULL && InSize != 0))

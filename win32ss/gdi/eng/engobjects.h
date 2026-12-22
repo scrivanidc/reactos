@@ -126,6 +126,10 @@ typedef struct _SHARED_FACE_CACHE {
     UINT OutlineRequiredSize;
     UNICODE_STRING FontFamily;
     UNICODE_STRING FullName;
+#if defined(_M_SH)
+    UNICODE_STRING StyleName;
+    UNICODE_STRING UniqueName;
+#endif
 } SHARED_FACE_CACHE, *PSHARED_FACE_CACHE;
 
 typedef struct _SHARED_FACE {
