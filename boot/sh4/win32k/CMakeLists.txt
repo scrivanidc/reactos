@@ -140,7 +140,9 @@ add_library(sh4_framebuf_objs OBJECT
     ${FRAMEBUF_DIR}/palette.c
     ${FRAMEBUF_DIR}/pointer.c
     ${FRAMEBUF_DIR}/screen.c
-    ${FRAMEBUF_DIR}/surface.c)
+    ${FRAMEBUF_DIR}/surface.c
+    # Fills and copies through the store queues
+    ${FRAMEBUF_DIR}/dcsq.c)
 target_include_directories(sh4_framebuf_objs PRIVATE ${FRAMEBUF_DIR} ${W32K_DIR}/include)
 target_compile_options(sh4_framebuf_objs PRIVATE ${SH4_KERNEL_OPTIONS} ${SH4_KDATA_INCLUDE})
 # Runs in win32k's context, may use float like it

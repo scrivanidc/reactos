@@ -89,10 +89,20 @@ Vector100Entry:
      * accessed, load it with ldtlb (PTEH already holds the faulting VPN and
      * the ASID) and return. An invalid PDE or PTE takes the general path,
      * where the memory manager resolves the fault.
+     *
+     * The store queue area 0xE0000000-0xE07FFFFF is translated through the
+     * TLB too: it gets the video RAM (8 MB at 0x05000000) in 1 MB pages,
+     * privileged, uncached, without the memory manager. The display driver
+     * writes the frame buffer in 32 byte bursts there (dcvideo, framebuf).
      */
     .org    0x400
     mov.l   TlbTeaAddress, r1
     mov.l   @r1, r2                 /* r2 = faulting address */
+    mov.l   TlbSqWindowMask, r3
+    and     r2, r3
+    mov.l   TlbSqArea, r4
+    cmp/eq  r4, r3
+    bt      TlbStoreQueue
     mov.l   TlbTtbAddress, r1
     mov.l   @r1, r1                 /* r1 = page directory */
     mov     r2, r0
@@ -138,6 +148,18 @@ Vector100Entry:
     rte
     nop
 
+TlbStoreQueue:
+    mov.l   TlbSqPageMask, r3
+    and     r2, r3                  /* r3 = 1 MB page in the window */
+    mov.l   TlbSqPtel, r4
+    or      r4, r3
+    mov.l   TlbPtelAddress, r1
+    mov.l   r3, @r1                 /* PTEL = video RAM page */
+    ldtlb
+    nop
+    rte
+    nop
+
 TlbSlowPath:
     mov.l   Vector400Event, r2
     mov.l   Vector400Dispatch, r3
@@ -160,6 +182,14 @@ TlbPtelAddress:
     .long   SH4_PTEL
 TlbFillCounter:
     .long   PCR_FIRST_LEVEL_TB_FILLS
+TlbSqWindowMask:
+    .long   0xFF800000
+TlbSqArea:
+    .long   0xE0000000
+TlbSqPageMask:
+    .long   0x00700000
+TlbSqPtel:
+    .long   0x05000000 + 0x1B6      /* V, SZ = 1 MB, PR = privileged RW, D, SH */
 Vector400Event:
     .long   SH4_EXPEVT
 Vector400Dispatch:

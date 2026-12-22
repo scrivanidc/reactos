@@ -34,6 +34,9 @@ static DRVFN DrvFunctionTable[] =
    {INDEX_DrvMovePointer, (PFN)DrvMovePointer},
    {INDEX_DrvEnableDirectDraw, (PFN)DrvEnableDirectDraw},
    {INDEX_DrvDisableDirectDraw, (PFN)DrvDisableDirectDraw},
+#if defined(_M_SH)
+   {INDEX_DrvBitBlt, (PFN)DrvBitBlt},
+#endif
 
 };
 

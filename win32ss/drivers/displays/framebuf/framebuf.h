@@ -30,6 +30,11 @@
 
 //#define EXPERIMENTAL_MOUSE_CURSOR_SUPPORT
 
+#if defined(_M_SH)
+/* The longest screen row the store queue blits take (dcsq.c) */
+#define DCSQ_MAX_ROW (640 * 4)
+#endif
+
 typedef struct _PDEV
 {
    HANDLE hDriver;
@@ -65,6 +70,12 @@ typedef struct _PDEV
    VIDEOMEMORY* pvmList;
    BOOL bDDInitialized;
    DDPIXELFORMAT ddpfDisplay;
+
+#if defined(_M_SH)
+   /* Store queue alias of ScreenPtr (0: none) and a row buffer (dcsq.c) */
+   ULONG_PTR SqFrameBuffer;
+   ULONG SqRow[DCSQ_MAX_ROW / 4 + 1];
+#endif
 } PDEV, *PPDEV;
 
 #define DEVICE_NAME	L"framebuf"
@@ -170,5 +181,11 @@ IntSetPalette(
    IN PPALETTEENTRY ppalent,
    IN ULONG iStart,
    IN ULONG cColors);
+
+#if defined(_M_SH)
+BOOL
+DcSqEnable(
+   IN PPDEV ppdev);
+#endif
 
 #endif /* _FRAMEBUF_PCH_ */

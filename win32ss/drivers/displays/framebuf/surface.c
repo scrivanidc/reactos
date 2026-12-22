@@ -41,6 +41,7 @@ DrvEnableSurface(
    VIDEO_MEMORY VideoMemory;
    VIDEO_MEMORY_INFORMATION VideoMemoryInfo;
    ULONG ulTemp;
+   FLONG flHooks = 0;
 
    /*
     * Set video mode of our adapter.
@@ -104,11 +105,17 @@ DrvEnableSurface(
       return NULL;
    }
 
+#if defined(_M_SH)
+   /* Fills and copies to the screen through the store queues (dcsq.c) */
+   if (DcSqEnable(ppdev))
+      flHooks |= HOOK_BITBLT;
+#endif
+
    /*
     * Associate the surface with our device.
     */
 
-   if (!EngAssociateSurface(hSurface, ppdev->hDevEng, 0))
+   if (!EngAssociateSurface(hSurface, ppdev->hDevEng, flHooks))
    {
       EngDeleteSurface(hSurface);
       return NULL;

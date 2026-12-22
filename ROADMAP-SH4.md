@@ -402,6 +402,26 @@ PORTING-SH4.md, history in `git log`):
     reports an icon the image list refuses, "Taskbar: no icon").
   - Left for this stage: faster writes to video RAM (store queues,
     measured first), the per-call cost of small GDI operations.
+* Stage 6b, store queues (console-confirmed, build 20261221_2154, tag
+  console-ok-stage6b-sq): at 16 bpp a full screen fill 12.4 ms (23 ms),
+  a full screen scroll 25 ms (40 ms), a full screen memory to screen copy
+  9.5 ms (23 ms); window moves, menus and scrolling draw correctly.
+  - The boot stub measures the video RAM by write method (MMU off):
+    single 16/32/64-bit writes 16-33 MB/s, store queues and movca.l line
+    write-backs 81 MB/s, cached reads 42-48 MB/s, uncached 8 MB/s.
+  - The TLB miss handler maps the store queue area 0xE0000000-0xE07FFFFF
+    to the video RAM in 1 MB pages, outside the memory manager; dcvideo
+    tests two bursts at load and hands the alias to framebuf
+    (DcStoreQueues = 0 in the Device0 key switches it off).
+  - framebuf hooks DrvBitBlt: solid fills and same-format copies to the
+    screen write the 32-byte middle of each row through the store queues
+    and invalidate those cached lines; everything else goes to EngBitBlt.
+  - Fine profiles (64-byte buckets) of small fills and copies: no single
+    hotspot in the per-call cost.
+  - Seen in this run: text 5.2 ms transparent, with AlphaBltMask's mask
+    reads stalling, after a working set trim that left 10071 kernel
+    mappings uncached for their page color: ARM3 page faults still take
+    pages of any color.
 
 ### Open issues (found in the stage 3 tests)
 

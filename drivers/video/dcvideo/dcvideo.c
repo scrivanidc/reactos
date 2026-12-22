@@ -22,11 +22,19 @@
  * blending, the pixels under the pointer) come from the cache instead of
  * the slow bus. DcVramCache = 0 (REG_DWORD, in the Device0 key) gives the
  * uncached P2 alias instead, as before.
+ *
+ * Single writes to the video RAM go at about 32 MB/s whatever their width;
+ * the SH-4 store queues send 32 bytes in one burst, at about 81 MB/s. The
+ * kernel's TLB miss handler maps the video RAM in the store queue area
+ * (ke/sh4/trap.S); after a self-test, IOCTL_DCVIDEO_QUERY_STORE_QUEUES
+ * tells the display driver where the frame buffer is there.
+ * DcStoreQueues = 0 (REG_DWORD, Device0 key) switches that off.
  */
 
 #include <ntddk.h>
 #include <ntddvdeo.h>
 #include <drivers/sh4/dcpnp.h>
+#include <drivers/sh4/dcvideo.h>
 #include <sh4/dreamcast.h>
 
 #define NDEBUG
@@ -38,6 +46,11 @@
 #define DCVIDEO_FRAME_SIZE      (DCVIDEO_MAX_STRIDE * DCVIDEO_HEIGHT)
 #define DCVIDEO_VRAM_P2         ((PVOID)(0xA0000000UL | PVR_VRAM_PHYS_BASE))
 #define DCVIDEO_TAG             'diVD'
+
+/* The video RAM in the store queue area, and where the self-test writes
+   (past any frame buffer, never displayed) */
+#define DCVIDEO_SQ_AREA         0xE0000000UL
+#define DCVIDEO_SQ_TEST_OFFSET  0x00400000UL
 
 /* Where the display driver configuration lives (dreamcast.inf) */
 #define DCVIDEO_SETTINGS_KEY \
@@ -74,6 +87,9 @@ static ULONG DcVideoCurrentMode;
 
 /* The framebuffer as the display driver sees it */
 static PVOID DcVideoFrameBuffer = DCVIDEO_VRAM_P2;
+
+/* Its store queue alias, 0 when not to be used */
+static ULONG_PTR DcVideoStoreQueues;
 
 static
 ULONG
@@ -296,6 +312,18 @@ DcVideoDeviceControl(
             return DcVideoComplete(Irp, STATUS_SUCCESS, sizeof(VIDEO_MEMORY_INFORMATION));
         }
 
+        case IOCTL_DCVIDEO_QUERY_STORE_QUEUES:
+        {
+            PDCVIDEO_STORE_QUEUES Queues = Buffer;
+
+            if (!DcVideoStoreQueues)
+                return DcVideoComplete(Irp, STATUS_NOT_SUPPORTED, 0);
+            if (OutputLength < sizeof(DCVIDEO_STORE_QUEUES))
+                return DcVideoComplete(Irp, STATUS_BUFFER_TOO_SMALL, 0);
+            Queues->FrameBuffer = DcVideoStoreQueues;
+            return DcVideoComplete(Irp, STATUS_SUCCESS, sizeof(DCVIDEO_STORE_QUEUES));
+        }
+
         case IOCTL_VIDEO_ENUM_MONITOR_PDO:
         {
             /* No monitor device objects: an empty list, freed by win32k */
@@ -360,13 +388,49 @@ DcVideoRegisterDevice(VOID)
     return Status;
 }
 
+/*
+ * Two bursts through the store queues to video RAM past the frame buffer,
+ * read back uncached: the TLB mapping and the bus take them as they should
+ * before the display driver draws that way. A write to a queue waits for
+ * its previous burst (as KallistiOS sq_wait does).
+ */
+static
+BOOLEAN
+DcVideoTestStoreQueues(VOID)
+{
+    volatile ULONG *Queue = (volatile ULONG *)(DCVIDEO_SQ_AREA + DCVIDEO_SQ_TEST_OFFSET);
+    volatile ULONG *Check = (volatile ULONG *)(0xA0000000UL |
+                                               (PVR_VRAM_PHYS_BASE + DCVIDEO_SQ_TEST_OFFSET));
+    ULONG i;
+
+    for (i = 0; i < 16; i++)
+        Check[i] = 0;
+    for (i = 0; i < 16; i++)
+        Queue[i] = 0x5AC30000UL ^ (i * 0x01010101UL);
+    __asm__ __volatile__("pref @%0" : : "r"(&Queue[0]) : "memory");
+    __asm__ __volatile__("pref @%0" : : "r"(&Queue[8]) : "memory");
+    Queue[0] = 0;
+    Queue[8] = 0;
+
+    for (i = 0; i < 16; i++)
+    {
+        if (Check[i] != (0x5AC30000UL ^ (i * 0x01010101UL)))
+        {
+            DPRINT1("DcVideo: store queue self-test failed at word %lu: %08lx\n",
+                    i, Check[i]);
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
 /* The framebuffer mapping for the display driver (see the top) */
 static
 VOID
 DcVideoMapFrameBuffer(VOID)
 {
-    RTL_QUERY_REGISTRY_TABLE Table[2];
-    ULONG Cached = 1, Default = 1;
+    RTL_QUERY_REGISTRY_TABLE Table[3];
+    ULONG Cached = 1, StoreQueues = 1, Default = 1;
     PHYSICAL_ADDRESS Physical;
     PVOID Mapping;
 
@@ -377,7 +441,17 @@ DcVideoMapFrameBuffer(VOID)
     Table[0].DefaultType = REG_DWORD;
     Table[0].DefaultData = &Default;
     Table[0].DefaultLength = sizeof(ULONG);
+    Table[1].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    Table[1].Name = L"DcStoreQueues";
+    Table[1].EntryContext = &StoreQueues;
+    Table[1].DefaultType = REG_DWORD;
+    Table[1].DefaultData = &Default;
+    Table[1].DefaultLength = sizeof(ULONG);
     RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE, DCVIDEO_SETTINGS_KEY, Table, NULL, NULL);
+
+    /* The frame buffer is at the start of the video RAM */
+    if (StoreQueues && DcVideoTestStoreQueues())
+        DcVideoStoreQueues = DCVIDEO_SQ_AREA;
 
     if (!Cached)
         return;
@@ -429,5 +503,6 @@ DriverEntry(
     DPRINT1("DcVideo: %ux%u, %lu modes, frame buffer at %p (%s)\n",
             DCVIDEO_WIDTH, DCVIDEO_HEIGHT, (ULONG)DCVIDEO_MODE_COUNT, DcVideoFrameBuffer,
             (DcVideoFrameBuffer == DCVIDEO_VRAM_P2) ? "uncached" : "cached write-through");
+    DPRINT1("DcVideo: store queues %s\n", DcVideoStoreQueues ? "on" : "off");
     return STATUS_SUCCESS;
 }

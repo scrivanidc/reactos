@@ -278,6 +278,305 @@ static void DcReportSdSpeed(void)
     DcPrintf(")\n");
 }
 
+/*
+ * How fast the SH-4 writes and reads the video RAM, by method: what the
+ * display drivers should write with (the kernel writes the frame buffer
+ * through a cached write-through mapping, 23-27 MB/s). 256 KB of the video
+ * RAM 4 MB in, past any frame buffer and never displayed, DC_VRAM_PASSES
+ * times per method, timed with TMU2 at Pphi/4 as DcReportSdSpeed. The MMU
+ * is still off here: the store queues need only QACR0/1, and P0 is the
+ * physical address space, cached as CCR.WT says (P1 as CCR.CB says).
+ */
+#define DC_VRAM_TEST_PHYS   0x05400000u
+#define DC_VRAM_TEST_SIZE   (256u * 1024u)
+#define DC_VRAM_PASSES      4u
+#define DC_VRAM_P0(Phys)    ((uintptr_t)(Phys))
+#define DC_VRAM_P1(Phys)    ((uintptr_t)(Phys) | 0x80000000u)
+#define DC_VRAM_P2(Phys)    ((uintptr_t)(Phys) | 0xA0000000u)
+
+static volatile uint32_t DcVramSink;
+
+static void DcFastTimerStart(void)
+{
+    volatile uint8_t *Tstr = (volatile uint8_t *)SH4_REG_TMU_TSTR;
+
+    *Tstr &= (uint8_t)~0x04;
+    *(volatile uint16_t *)SH4_REG_TMU_TCR2 = 0;     /* Pphi/4, no interrupt */
+    *(volatile uint32_t *)SH4_REG_TMU_TCOR2 = 0xFFFFFFFF;
+    *(volatile uint32_t *)SH4_REG_TMU_TCNT2 = 0xFFFFFFFF;
+    *Tstr |= 0x04;
+}
+
+static uint32_t DcFastTimerStop(void)
+{
+    uint32_t Ticks = 0xFFFFFFFF - DcRead32(SH4_REG_TMU_TCNT2);
+
+    *(volatile uint8_t *)SH4_REG_TMU_TSTR &= (uint8_t)~0x04;
+    return Ticks;
+}
+
+/* Write back and drop the test area's lines from the operand cache */
+static void DcVramPurge(uintptr_t Base)
+{
+    uintptr_t Line;
+
+    for (Line = Base; Line < Base + DC_VRAM_TEST_SIZE; Line += 32)
+        __asm__ __volatile__("ocbp @%0" : : "r" (Line) : "memory");
+}
+
+static __attribute__((noinline)) uint32_t DcVramWrite32(uintptr_t Base)
+{
+    uint32_t Pass;
+
+    DcFastTimerStart();
+    for (Pass = 0; Pass < DC_VRAM_PASSES; Pass++)
+    {
+        volatile uint32_t *Word = (volatile uint32_t *)Base;
+        volatile uint32_t *End = Word + DC_VRAM_TEST_SIZE / 4;
+
+        while (Word < End)
+        {
+            Word[0] = Pass;
+            Word[1] = Pass;
+            Word[2] = Pass;
+            Word[3] = Pass;
+            Word[4] = Pass;
+            Word[5] = Pass;
+            Word[6] = Pass;
+            Word[7] = Pass;
+            Word += 8;
+        }
+    }
+    return DcFastTimerStop();
+}
+
+static __attribute__((noinline)) uint32_t DcVramWrite16(uintptr_t Base)
+{
+    uint32_t Pass;
+
+    DcFastTimerStart();
+    for (Pass = 0; Pass < DC_VRAM_PASSES; Pass++)
+    {
+        volatile uint16_t *Half = (volatile uint16_t *)Base;
+        volatile uint16_t *End = Half + DC_VRAM_TEST_SIZE / 2;
+
+        while (Half < End)
+        {
+            Half[0] = (uint16_t)Pass;
+            Half[1] = (uint16_t)Pass;
+            Half[2] = (uint16_t)Pass;
+            Half[3] = (uint16_t)Pass;
+            Half[4] = (uint16_t)Pass;
+            Half[5] = (uint16_t)Pass;
+            Half[6] = (uint16_t)Pass;
+            Half[7] = (uint16_t)Pass;
+            Half += 8;
+        }
+    }
+    return DcFastTimerStop();
+}
+
+/* 64-bit stores: the FPU with FPSCR.SZ set (fmov.s then moves a pair) */
+static __attribute__((noinline)) uint32_t DcVramWrite64(uintptr_t Base)
+{
+    uint32_t Pass, Old, Sz;
+
+    DcFastTimerStart();
+    for (Pass = 0; Pass < DC_VRAM_PASSES; Pass++)
+    {
+        uintptr_t Address = Base, End = Base + DC_VRAM_TEST_SIZE;
+
+        __asm__ __volatile__(
+            "sts     fpscr, %[old]\n\t"
+            "mov     #1, %[sz]\n\t"
+            "shll16  %[sz]\n\t"
+            "shll2   %[sz]\n\t"
+            "shll2   %[sz]\n\t"
+            "lds     %[sz], fpscr\n\t"      /* SZ = 1, PR = 0 */
+            "fldi0   fr0\n\t"
+            "fldi0   fr1\n\t"
+            "1:\n\t"
+            "fmov.s  fr0, @%[a]\n\t"
+            "add     #8, %[a]\n\t"
+            "fmov.s  fr0, @%[a]\n\t"
+            "add     #8, %[a]\n\t"
+            "fmov.s  fr0, @%[a]\n\t"
+            "add     #8, %[a]\n\t"
+            "fmov.s  fr0, @%[a]\n\t"
+            "add     #8, %[a]\n\t"
+            "cmp/hs  %[e], %[a]\n\t"
+            "bf      1b\n\t"
+            "lds     %[old], fpscr\n\t"
+            : [a] "+r" (Address), [old] "=&r" (Old), [sz] "=&r" (Sz)
+            : [e] "r" (End)
+            : "memory", "t");
+    }
+    return DcFastTimerStop();
+}
+
+/* The store queues: 32 bytes into SQ0 or SQ1, then one burst to memory */
+static __attribute__((noinline)) uint32_t DcVramWriteSq(void)
+{
+    uint32_t Qacr0 = DcRead32(SH4_REG_QACR0), Qacr1 = DcRead32(SH4_REG_QACR1);
+    uint32_t Area = ((DC_VRAM_TEST_PHYS >> 26) & 7) << 2;
+    uint32_t Pass, Ticks;
+
+    DcWrite32(SH4_REG_QACR0, Area);
+    DcWrite32(SH4_REG_QACR1, Area);
+    DcFastTimerStart();
+    for (Pass = 0; Pass < DC_VRAM_PASSES; Pass++)
+    {
+        volatile uint32_t *Queue =
+            (volatile uint32_t *)(0xE0000000u | (DC_VRAM_TEST_PHYS & 0x03FFFFE0u));
+        volatile uint32_t *End = Queue + DC_VRAM_TEST_SIZE / 4;
+
+        while (Queue < End)
+        {
+            Queue[0] = Pass;
+            Queue[1] = Pass;
+            Queue[2] = Pass;
+            Queue[3] = Pass;
+            Queue[4] = Pass;
+            Queue[5] = Pass;
+            Queue[6] = Pass;
+            Queue[7] = Pass;
+            __asm__ __volatile__("pref @%0" : : "r" (Queue) : "memory");
+            Queue += 8;
+        }
+    }
+    Ticks = DcFastTimerStop();
+    DcWrite32(SH4_REG_QACR0, Qacr0);
+    DcWrite32(SH4_REG_QACR1, Qacr1);
+    return Ticks;
+}
+
+/* A copy-back area written a whole line at a time: movca.l allocates the
+   line without reading it, ocbwb writes it out in one burst */
+static __attribute__((noinline)) uint32_t DcVramWriteLines(uintptr_t Base)
+{
+    uint32_t Pass;
+
+    DcFastTimerStart();
+    for (Pass = 0; Pass < DC_VRAM_PASSES; Pass++)
+    {
+        volatile uint32_t *Word = (volatile uint32_t *)Base;
+        volatile uint32_t *End = Word + DC_VRAM_TEST_SIZE / 4;
+
+        while (Word < End)
+        {
+            __asm__ __volatile__("movca.l %1, @%0" : : "r" (Word), "z" (Pass) : "memory");
+            Word[1] = Pass;
+            Word[2] = Pass;
+            Word[3] = Pass;
+            Word[4] = Pass;
+            Word[5] = Pass;
+            Word[6] = Pass;
+            Word[7] = Pass;
+            __asm__ __volatile__("ocbwb @%0" : : "r" (Word) : "memory");
+            Word += 8;
+        }
+    }
+    return DcFastTimerStop();
+}
+
+static __attribute__((noinline)) uint32_t DcVramRead32(uintptr_t Base, int Prefetch)
+{
+    uint32_t Pass, Sum = 0;
+
+    DcFastTimerStart();
+    for (Pass = 0; Pass < DC_VRAM_PASSES; Pass++)
+    {
+        volatile uint32_t *Word = (volatile uint32_t *)Base;
+        volatile uint32_t *End = Word + DC_VRAM_TEST_SIZE / 4;
+
+        while (Word < End)
+        {
+            if (Prefetch && Word + 8 < End)
+                __asm__ __volatile__("pref @%0" : : "r" (Word + 8));
+            Sum += Word[0] + Word[1] + Word[2] + Word[3] +
+                   Word[4] + Word[5] + Word[6] + Word[7];
+            Word += 8;
+        }
+    }
+    DcVramSink = Sum;
+    return DcFastTimerStop();
+}
+
+/* ", Name N" in KB/s, or ", Name n/a" */
+static void DcVramRate(const char *Name, int First, int Valid, uint32_t Ticks)
+{
+    uint32_t Microseconds = Ticks / 12 - Ticks / 300;     /* Ticks / 12.5 */
+
+    if (Microseconds == 0)
+        Microseconds = 1;
+    if (Valid)
+        DcPrintf("%s%s %u", First ? "" : ", ", Name,
+                 (unsigned)((DC_VRAM_TEST_SIZE / 1024u * DC_VRAM_PASSES * 1000000u) / Microseconds));
+    else
+        DcPrintf("%s%s n/a", First ? "" : ", ", Name);
+}
+
+static void DcReportVramSpeed(uint32_t Sr)
+{
+    uint32_t Ccr = DcRead32(SH4_REG_CCR);
+    int Cached = (Ccr & SH4_CCR_OCE) != 0;
+    int Fpu = !(Sr & SH4_SR_FD);
+    int MmuOff = !(DcRead32(SH4_REG_MMUCR) & 1);
+    uintptr_t WriteThrough = 0, CopyBack = 0;
+    uint32_t Ticks;
+
+    /* A cached alias of the test area of each write mode, if any */
+    if (Cached)
+    {
+        if (Ccr & SH4_CCR_CB)
+            CopyBack = DC_VRAM_P1(DC_VRAM_TEST_PHYS);
+        else
+            WriteThrough = DC_VRAM_P1(DC_VRAM_TEST_PHYS);
+        if (MmuOff)
+        {
+            if (Ccr & SH4_CCR_WT)
+                WriteThrough = DC_VRAM_P0(DC_VRAM_TEST_PHYS);
+            else
+                CopyBack = DC_VRAM_P0(DC_VRAM_TEST_PHYS);
+        }
+    }
+
+    DcLabel("VRAM writes KB/s");
+    DcVramRate("32-bit", 1, 1, DcVramWrite32(DC_VRAM_P2(DC_VRAM_TEST_PHYS)));
+    DcVramRate("16-bit", 0, 1, DcVramWrite16(DC_VRAM_P2(DC_VRAM_TEST_PHYS)));
+    Ticks = Fpu ? DcVramWrite64(DC_VRAM_P2(DC_VRAM_TEST_PHYS)) : 0;
+    DcVramRate("64-bit", 0, Fpu, Ticks);
+    DcPrintf(" (uncached)\n");
+
+    DcLabel("VRAM writes KB/s");
+    Ticks = MmuOff ? DcVramWriteSq() : 0;
+    DcVramRate("store queues", 1, MmuOff, Ticks);
+    Ticks = 0;
+    if (WriteThrough)
+    {
+        Ticks = DcVramWrite32(WriteThrough);
+        DcVramPurge(WriteThrough);
+    }
+    DcVramRate("write-through", 0, WriteThrough != 0, Ticks);
+    Ticks = 0;
+    if (CopyBack)
+    {
+        Ticks = DcVramWriteLines(CopyBack);
+        DcVramPurge(CopyBack);
+    }
+    DcVramRate("lines", 0, CopyBack != 0, Ticks);
+    DcPrintf("\n");
+
+    DcLabel("VRAM reads KB/s");
+    DcVramRate("uncached", 1, 1, DcVramRead32(DC_VRAM_P2(DC_VRAM_TEST_PHYS), 0));
+    DcVramRate("cached", 0, Cached, Cached ? DcVramRead32(DC_VRAM_P1(DC_VRAM_TEST_PHYS), 0) : 0);
+    DcVramRate("prefetched", 0, Cached,
+               Cached ? DcVramRead32(DC_VRAM_P1(DC_VRAM_TEST_PHYS), 1) : 0);
+    DcPrintf("\n");
+    if (Cached)
+        DcVramPurge(DC_VRAM_P1(DC_VRAM_TEST_PHYS));
+}
+
 /* The SD card: on the serial port (SCIF) if a card answers there, else on
    the SCI (the order DOSBox DC uses). Report it and, if it holds an MBR
    partition table, make it the boot disk. A card on the SCIF takes the
@@ -580,6 +879,7 @@ static void DcDiagnosticScreen(const DC_VIDEO_MODE *Mode, uint32_t Sr, uint32_t 
 
     DcReportSdCard(1);
     DcReportG1Disk();
+    DcReportVramSpeed(Sr);
     DcHoldScreen(DC_REPORT_HOLD_SEC);
 
     DcConPuts("\n");

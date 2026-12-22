@@ -4131,7 +4131,10 @@ DcBenchReport(
  */
 #define DC_PROFILE_MAX          12
 #define DC_PROFILE_SHIFT        8
-#define DC_PROFILE_TOP          12
+#define DC_PROFILE_TOP          32
+
+/* Buckets listed per test: 12, or 30 in the fine profiles */
+static ULONG DcProfileTop = 12;
 
 typedef struct _DC_PROFILE
 {
@@ -4191,9 +4194,31 @@ DcProfileAdd(
     DcProfileCount++;
 }
 
+/*
+ * The bucket size of a module, as a shift; 0 leaves it out. The fine
+ * profiles keep to the modules of a GDI call: win32k and gdi32 in 64-byte
+ * buckets, ntoskrnl and ntdll in 128-byte ones (about 170 KB of buffers,
+ * locked while the profile runs).
+ */
+static
+ULONG
+DcProfileShift(
+    _In_ PCSTR Name,
+    _In_ BOOLEAN Fine)
+{
+    if (!Fine)
+        return DC_PROFILE_SHIFT;
+    if (lstrcmpiA(Name, "win32k.sys") == 0 || lstrcmpiA(Name, "gdi32.dll") == 0)
+        return 6;
+    if (lstrcmpiA(Name, "ntoskrnl.exe") == 0 || lstrcmpiA(Name, "ntdll.dll") == 0)
+        return 7;
+    return 0;
+}
+
 static
 VOID
-DcProfileBegin(VOID)
+DcProfileBegin(
+    _In_ BOOLEAN Fine)
 {
     static const PCSTR KernelModules[] =
         { "ntoskrnl.exe", "hal.dll", "win32k.sys", "framebuf.dll", "ftfd.dll" };
@@ -4225,9 +4250,10 @@ DcProfileBegin(VOID)
 
             for (j = 0; j < ARRAYSIZE(KernelModules); j++)
             {
-                if (lstrcmpiA(File, KernelModules[j]) == 0)
+                if (lstrcmpiA(File, KernelModules[j]) == 0 &&
+                    DcProfileShift(KernelModules[j], Fine))
                     DcProfileAdd(KernelModules[j], (ULONG_PTR)Module->ImageBase,
-                                 Module->ImageSize, DC_PROFILE_SHIFT);
+                                 Module->ImageSize, DcProfileShift(KernelModules[j], Fine));
             }
         }
     }
@@ -4239,15 +4265,17 @@ DcProfileBegin(VOID)
         HMODULE Module = GetModuleHandleA(UserModules[j]);
         PIMAGE_NT_HEADERS Headers;
 
-        if (!Module)
+        if (!Module || !DcProfileShift(UserModules[j], Fine))
             continue;
         Headers = (PIMAGE_NT_HEADERS)((PUCHAR)Module + ((PIMAGE_DOS_HEADER)Module)->e_lfanew);
         DcProfileAdd(UserModules[j], (ULONG_PTR)Module, Headers->OptionalHeader.SizeOfImage,
-                     DC_PROFILE_SHIFT);
+                     DcProfileShift(UserModules[j], Fine));
     }
 
-    /* Every half millisecond; each test starts and stops them */
-    NtSetIntervalProfile(5000, ProfileTime);
+    /* Every half millisecond, or every 0.1 ms for the fine profiles; each
+       test starts and stops them */
+    NtSetIntervalProfile(Fine ? 1000 : 5000, ProfileTime);
+    DcProfileTop = Fine ? 30 : 12;
     DcPrint("dcwin32: gdibench: %lu profiles, %lu KB free\r\n", DcProfileCount, DcFreeKb());
 }
 
@@ -4327,16 +4355,16 @@ DcProfileStop(
         {
             ULONG Count = DcProfiles[i].Buffer[j];
 
-            if (Count <= Top[DC_PROFILE_TOP - 1].Count)
+            if (Count <= Top[DcProfileTop - 1].Count)
                 continue;
-            for (k = DC_PROFILE_TOP - 1; k > 0 && Top[k - 1].Count < Count; k--)
+            for (k = DcProfileTop - 1; k > 0 && Top[k - 1].Count < Count; k--)
                 Top[k] = Top[k - 1];
             Top[k].Count = Count;
             Top[k].Profile = i;
             Top[k].Bucket = j;
         }
     }
-    for (k = 0; k < DC_PROFILE_TOP && Top[k].Count; k++)
+    for (k = 0; k < DcProfileTop && Top[k].Count; k++)
     {
         DC_PROFILE *Profile = &DcProfiles[Top[k].Profile];
 
@@ -4394,7 +4422,7 @@ DcRunGdiBench(VOID)
     if (MemDc && Bitmap)
         OldBitmap = SelectObject(MemDc, Bitmap);
 
-    DcProfileBegin();
+    DcProfileBegin(FALSE);
 
     /* Full screen fills: the bandwidth of writes to the video RAM */
     DcProfileStart();
@@ -4510,6 +4538,40 @@ DcRunGdiBench(VOID)
     SetBkMode(Dc, OldMode);
 
     DcProfileEnd();
+
+    /* Fine profiles of the small calls, where the time is the call itself
+       and a 1000-call test gets a sample every four calls: five times the
+       calls, a sample every 0.1 ms, small buckets (not in the total) */
+    DcProfileBegin(TRUE);
+    DcProfileStart();
+    Start = DcBenchStart();
+    for (i = 0; i < 5000; i++)
+    {
+        SelectObject(Dc, Brushes[i & 1]);
+        PatBlt(Dc, (i * 37) % (Width - 16), (i * 23) % (Height - 16), 16, 16, PATCOPY);
+    }
+    DcBenchReport("fine: fill, 16x16", 5000, DcBenchUs(Start), 16 * 16 * Pixel);
+    DcProfileStop("fine fill 16x16");
+    if (OldBitmap)
+    {
+        DcProfileStart();
+        Start = DcBenchStart();
+        for (i = 0; i < 5000; i++)
+            BitBlt(Dc, (i * 41) % (Width - 32), (i * 29) % (Height - 32), 32, 32,
+                   MemDc, (i * 7) % (Width - 32), (i * 11) % (Height - 32), SRCCOPY);
+        DcBenchReport("fine: 32x32, memory to screen", 5000, DcBenchUs(Start), 32 * 32 * Pixel);
+        DcProfileStop("fine 32x32");
+    }
+    OldMode = SetBkMode(Dc, TRANSPARENT);
+    DcProfileStart();
+    Start = DcBenchStart();
+    for (i = 0; i < 300; i++)
+        TextOutA(Dc, (i * 13) % (Width / 2), (i * 17) % (Height - 20), Text, sizeof(Text) - 1);
+    DcBenchReport("fine: text, transparent", 300, DcBenchUs(Start), 0);
+    DcProfileStop("fine text");
+    SetBkMode(Dc, OldMode);
+    DcProfileEnd();
+
     DcPrint("dcwin32: gdibench done, %lu bits per pixel, %lu ms in all\r\n", Bpp, Total / 1000);
 
     if (OldBitmap)
