@@ -422,6 +422,30 @@ PORTING-SH4.md, history in `git log`):
     reads stalling, after a working set trim that left 10071 kernel
     mappings uncached for their page color: ARM3 page faults still take
     pages of any color.
+* Stage 6b, page colors and screen reads (console-confirmed, build
+  20261222_1119, tag console-ok-stage6b-colors): gdibench 3.8 s in all at
+  16 bpp (5.8 s); a 54-character TextOut 2.8 ms transparent (5.2 ms),
+  3.4 ms opaque (5.9 ms), 2.4 ms into a memory bitmap; full screen fill
+  9.2 ms (12.4 ms), invert 21.7 ms (39 ms), a 400x300 window move 10.8 ms
+  (14.4 ms). Kernel mappings made uncached for their color: 40 in a whole
+  session (10071 before the benchmark).
+  - The uncached kernel mappings were not page faults (those already ask
+    for the address color) but short mappings of existing pages at
+    addresses of another color: the zeroing and copying of pages through
+    a system PTE (MiZeroPfn, MiCopyPfn), hyperspace (MiZeroPhysicalPage)
+    and MDL mappings. The first three now go through the page's P1 address
+    (cached, always its own color) and write back and drop its lines when
+    done, since the page may next be read uncached: a new page table whose
+    PDE is written through MmSystemPagePtes (outside the self map, unseen
+    by MiSh4PrepareValidPte) kept its zeros in the cache and asserted in
+    MiAddMappedPtes in the first try. MDL mappings take system PTEs of the
+    color of their first page (three more reserved, the ends released).
+  - The trim report lists the most frequent callers of both kinds of
+    color miss. Pages handed out in another color: about 290 in a
+    session, two thirds of them by MmAllocPage (the ROS memory manager).
+  - framebuf: DSTINVERT and solid PATINVERT through the store queues; rows
+    read from the screen (dy = 0 moves, inversions) a cache line ahead
+    with word loads. AlphaBltMask blends 565 pixels inline.
 
 ### Open issues (found in the stage 3 tests)
 

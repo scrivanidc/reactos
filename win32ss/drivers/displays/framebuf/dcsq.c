@@ -10,9 +10,11 @@
  * diagnostic screen). dcvideo maps the video RAM in the store queue area
  * (the TLB miss handler gives it 1 MB pages) and, if its self-test passed,
  * tells us where the frame buffer is there. We then take solid fills and
- * plain source copies to the screen: the 32 byte aligned middle of every
- * row goes out through the store queues, the two ends with ordinary
- * stores. Every other operation is left to EngBitBlt.
+ * plain source copies to the screen, and inversions (DSTINVERT, PATINVERT
+ * with a solid brush): the 32 byte aligned middle of every row goes out
+ * through the store queues, the two ends with ordinary stores. Every other
+ * operation is left to EngBitBlt. Rows read from the screen are read
+ * through the cache a line ahead (pref).
  *
  * The frame buffer mapping is cached write-through, so the cache may hold
  * the old contents of a line written through the store queues: each such
@@ -33,12 +35,15 @@
 #define DCSQ_ROP4_WHITENESS     0xFFFF
 #define DCSQ_ROP4_PATCOPY       0xF0F0
 #define DCSQ_ROP4_SRCCOPY       0xCCCC
+#define DCSQ_ROP4_DSTINVERT     0x5555
+#define DCSQ_ROP4_PATINVERT     0x5A5A
 
 typedef struct _DCSQ_BLT
 {
     PPDEV ppdev;
     ULONG Bpp;              /* Bytes per pixel: 2 or 4 */
-    ULONG Pattern;          /* Fill: the colour repeated over 32 bits */
+    ULONG Pattern;          /* Fill, XOR: the colour repeated over 32 bits */
+    BOOLEAN Xor;            /* The target XOR Pattern, not Pattern */
     SURFOBJ *psoSrc;        /* Copy: the source; NULL for a fill */
     LONG dx, dy;            /* Copy: target position minus source position */
     BOOLEAN Up;             /* Rows from the bottom one up */
@@ -132,6 +137,58 @@ DcSqFillRow(PBYTE Dst, ULONG_PTR Sq, ULONG Bytes, ULONG Pattern)
         *(volatile USHORT *)Dst = (USHORT)Pattern;
 }
 
+/* The target XOR Pattern, Bytes bytes (even) at Dst and Sq */
+static VOID
+DcSqXorRow(PBYTE Dst, ULONG_PTR Sq, ULONG Bytes, ULONG Pattern)
+{
+    if (((ULONG_PTR)Dst & 2) && Bytes >= 2)
+    {
+        *(volatile USHORT *)Dst ^= (USHORT)Pattern;
+        Dst += 2;
+        Sq += 2;
+        Bytes -= 2;
+    }
+    while (((ULONG_PTR)Dst & (DCSQ_LINE - 1)) && Bytes >= 4)
+    {
+        *(volatile ULONG *)Dst ^= Pattern;
+        Dst += 4;
+        Sq += 4;
+        Bytes -= 4;
+    }
+
+    while (Bytes >= DCSQ_LINE)
+    {
+        volatile ULONG *Queue = (volatile ULONG *)Sq;
+        const ULONG *S = (const ULONG *)Dst;
+
+        /* The next line of the row comes into the cache meanwhile */
+        if (Bytes >= 2 * DCSQ_LINE)
+            __asm__ __volatile__("pref @%0" : : "r"(Dst + DCSQ_LINE));
+        Queue[0] = S[0] ^ Pattern;
+        Queue[1] = S[1] ^ Pattern;
+        Queue[2] = S[2] ^ Pattern;
+        Queue[3] = S[3] ^ Pattern;
+        Queue[4] = S[4] ^ Pattern;
+        Queue[5] = S[5] ^ Pattern;
+        Queue[6] = S[6] ^ Pattern;
+        Queue[7] = S[7] ^ Pattern;
+        DcSqFlush(Queue);
+        DcSqInvalidate(Dst);
+        Dst += DCSQ_LINE;
+        Sq += DCSQ_LINE;
+        Bytes -= DCSQ_LINE;
+    }
+
+    while (Bytes >= 4)
+    {
+        *(volatile ULONG *)Dst ^= Pattern;
+        Dst += 4;
+        Bytes -= 4;
+    }
+    if (Bytes >= 2)
+        *(volatile USHORT *)Dst ^= (USHORT)Pattern;
+}
+
 /* The same with the pixels of Src (at least 16 bit aligned) */
 static VOID
 DcSqCopyRow(PBYTE Dst, ULONG_PTR Sq, const BYTE *Src, ULONG Bytes)
@@ -211,26 +268,71 @@ DcSqCopyRow(PBYTE Dst, ULONG_PTR Sq, const BYTE *Src, ULONG Bytes)
         *(volatile USHORT *)Dst = *(const USHORT *)Src;
 }
 
-/* A screen row into the row buffer, in pixel sized reads */
+/* A screen row (at least 16 bit aligned, Bytes even) into the row buffer,
+   a cache line ahead: word loads from the screen, word or halfword stores
+   to the buffer as its alignment allows */
 static VOID
-DcSqReadRow(PBYTE Buffer, const BYTE *Src, ULONG Bytes, ULONG Bpp)
+DcSqReadRow(PBYTE Buffer, const BYTE *Src, ULONG Bytes)
 {
-    if (Bpp == 4)
+    if (((ULONG_PTR)Src & 2) && Bytes >= 2)
     {
-        ULONG *D = (ULONG *)Buffer;
-        const ULONG *S = (const ULONG *)Src;
+        *(USHORT *)Buffer = *(const USHORT *)Src;
+        Buffer += 2;
+        Src += 2;
+        Bytes -= 2;
+    }
 
-        for (; Bytes; Bytes -= 4)
-            *D++ = *S++;
+    if (!((ULONG_PTR)Buffer & 3))
+    {
+        while (Bytes >= DCSQ_LINE)
+        {
+            const ULONG *S = (const ULONG *)Src;
+            ULONG *D = (ULONG *)Buffer;
+
+            if (Bytes >= 2 * DCSQ_LINE)
+                __asm__ __volatile__("pref @%0" : : "r"(Src + DCSQ_LINE));
+            D[0] = S[0];
+            D[1] = S[1];
+            D[2] = S[2];
+            D[3] = S[3];
+            D[4] = S[4];
+            D[5] = S[5];
+            D[6] = S[6];
+            D[7] = S[7];
+            Buffer += DCSQ_LINE;
+            Src += DCSQ_LINE;
+            Bytes -= DCSQ_LINE;
+        }
+        while (Bytes >= 4)
+        {
+            *(ULONG *)Buffer = *(const ULONG *)Src;
+            Buffer += 4;
+            Src += 4;
+            Bytes -= 4;
+        }
     }
     else
     {
-        USHORT *D = (USHORT *)Buffer;
-        const USHORT *S = (const USHORT *)Src;
+        while (Bytes >= 4)
+        {
+            ULONG Word;
+            ULONG i, n = min(Bytes, DCSQ_LINE) / 4;
 
-        for (; Bytes; Bytes -= 2)
-            *D++ = *S++;
+            if (Bytes >= 2 * DCSQ_LINE)
+                __asm__ __volatile__("pref @%0" : : "r"(Src + DCSQ_LINE));
+            for (i = 0; i < n; i++)
+            {
+                Word = ((const ULONG *)Src)[i];
+                ((USHORT *)Buffer)[2 * i] = (USHORT)Word;
+                ((USHORT *)Buffer)[2 * i + 1] = (USHORT)(Word >> 16);
+            }
+            Buffer += 4 * n;
+            Src += 4 * n;
+            Bytes -= 4 * n;
+        }
     }
+    if (Bytes >= 2)
+        *(USHORT *)Buffer = *(const USHORT *)Src;
 }
 
 static VOID
@@ -268,7 +370,11 @@ DcSqBltRect(DCSQ_BLT *Blt, const RECTL *prcl)
         PBYTE Dst = (PBYTE)ppdev->ScreenPtr + Offset;
         ULONG_PTR Sq = ppdev->SqFrameBuffer + Offset;
 
-        if (!Src)
+        if (Blt->Xor)
+        {
+            DcSqXorRow(Dst, Sq, Bytes, Blt->Pattern);
+        }
+        else if (!Src)
         {
             DcSqFillRow(Dst, Sq, Bytes, Blt->Pattern);
         }
@@ -277,7 +383,7 @@ DcSqBltRect(DCSQ_BLT *Blt, const RECTL *prcl)
             /* Aligned like the target, for whole word loads */
             PBYTE Buffer = (PBYTE)ppdev->SqRow + ((ULONG_PTR)Dst & 3);
 
-            DcSqReadRow(Buffer, Src, Bytes, Blt->Bpp);
+            DcSqReadRow(Buffer, Src, Bytes);
             DcSqCopyRow(Dst, Sq, Buffer, Bytes);
         }
         else
@@ -343,6 +449,18 @@ DcSqBitBlt(
 
         case DCSQ_ROP4_WHITENESS:
             Blt.Pattern = 0xFFFFFFFF;
+            break;
+
+        case DCSQ_ROP4_DSTINVERT:
+            Blt.Pattern = 0xFFFFFFFF;
+            Blt.Xor = TRUE;
+            break;
+
+        case DCSQ_ROP4_PATINVERT:
+            if (!pbo || pbo->iSolidColor == 0xFFFFFFFF)
+                return FALSE;
+            Blt.Pattern = pbo->iSolidColor;
+            Blt.Xor = TRUE;
             break;
 
         case DCSQ_ROP4_SRCCOPY:

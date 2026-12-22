@@ -66,12 +66,110 @@ ULONG MiSh4ColorMismatches[2];
 /* See MI_SH4_SET_NEXT_COLOR */
 volatile LONG MiSh4NextPageColor = -1;
 
+/* Diagnostic: who makes kernel mappings uncached for their color, and who
+   gets pages of another color than asked (the most frequent callers, by
+   return address; a replaced entry keeps its count, an upper bound) */
+typedef struct _MI_SH4_CALLER
+{
+    PVOID Caller;
+    ULONG Count;
+} MI_SH4_CALLER;
+
+#define MI_SH4_CALLERS 8
+static MI_SH4_CALLER MiSh4MismatchCallers[MI_SH4_CALLERS];
+static MI_SH4_CALLER MiSh4ColorMissCallers[MI_SH4_CALLERS];
+static ULONG MiSh4ColorMisses;
+
 /* The system RAM is area 3 (0x0C000000-0x0FFFFFFF, with its mirrors):
    every other physical page is device memory */
 #define MI_SH4_RAM_FIRST_PFN    (0x0C000000UL >> PAGE_SHIFT)
 #define MI_SH4_RAM_END_PFN      (0x10000000UL >> PAGE_SHIFT)
 
 /* CACHE COHERENCY ***********************************************************/
+
+static
+VOID
+MiSh4CountCaller(
+    _Inout_ MI_SH4_CALLER *Table,
+    _In_ PVOID Caller)
+{
+    ULONG i, Low = 0;
+
+    for (i = 0; i < MI_SH4_CALLERS; i++)
+    {
+        if (Table[i].Caller == Caller)
+        {
+            Table[i].Count++;
+            return;
+        }
+        if (Table[i].Count < Table[Low].Count)
+            Low = i;
+    }
+    Table[Low].Caller = Caller;
+    Table[Low].Count++;
+}
+
+VOID
+NTAPI
+MiSh4NoteColorMiss(
+    _In_ PVOID Caller)
+{
+    MiSh4ColorMisses++;
+    MiSh4CountCaller(MiSh4ColorMissCallers, Caller);
+}
+
+static
+VOID
+MiSh4PrintCallers(
+    _In_ PCSTR What,
+    _In_ const MI_SH4_CALLER *T)
+{
+    DbgPrint("Mm colors: %s by caller: %p %lu, %p %lu, %p %lu, %p %lu, %p %lu, %p %lu, %p %lu, %p %lu\n",
+             What, T[0].Caller, T[0].Count, T[1].Caller, T[1].Count, T[2].Caller, T[2].Count,
+             T[3].Caller, T[3].Count, T[4].Caller, T[4].Count, T[5].Caller, T[5].Count,
+             T[6].Caller, T[6].Count, T[7].Caller, T[7].Count);
+}
+
+/* Called with the working set trim report */
+VOID
+NTAPI
+MiSh4ReportColors(VOID)
+{
+    DbgPrint("Mm colors: %lu user and %lu kernel mappings made uncached for their color, "
+             "%lu pages handed out in another color\n",
+             MiSh4ColorMismatches[0], MiSh4ColorMismatches[1], MiSh4ColorMisses);
+    MiSh4PrintCallers("uncached kernel mappings", MiSh4MismatchCallers);
+    MiSh4PrintCallers("pages of another color", MiSh4ColorMissCallers);
+}
+
+/*
+ * NumberOfPtes system PTEs, the first of which maps an address of cache
+ * color Color: a buffer of pages of consecutive colors (a user buffer, the
+ * pool) is then mapped cached all through, instead of uncached for three
+ * mappings in four. Reserves three more and releases the ends.
+ */
+PMMPTE
+NTAPI
+MiSh4ReserveColoredSystemPtes(
+    _In_ ULONG NumberOfPtes,
+    _In_ ULONG Color)
+{
+    const ULONG Extra = MI_SH4_CACHE_COLORS - 1;
+    PMMPTE First, PointerPte;
+    ULONG Lead;
+
+    First = MiReserveSystemPtes(NumberOfPtes + Extra, SystemPteSpace);
+    if (!First)
+        return MiReserveSystemPtes(NumberOfPtes, SystemPteSpace);
+
+    Lead = (Color - MI_SH4_CACHE_COLOR(MiPteToAddress(First))) & Extra;
+    PointerPte = First + Lead;
+    if (Lead)
+        MiReleaseSystemPtes(First, Lead, SystemPteSpace);
+    if (Extra - Lead)
+        MiReleaseSystemPtes(PointerPte + NumberOfPtes, Extra - Lead, SystemPteSpace);
+    return PointerPte;
+}
 
 /*
  * Called by MI_WRITE_VALID_PTE, MI_UPDATE_VALID_PTE and MI_WRITE_VALID_PDE
@@ -182,6 +280,8 @@ MiSh4PrepareValidPte(
     {
         TempPte->u.Hard.Cached = 0;
         MiSh4ColorMismatches[UserPage ? 0 : 1]++;
+        if (!UserPage)
+            MiSh4CountCaller(MiSh4MismatchCallers, _ReturnAddress());
     }
 
     if (UserPage)

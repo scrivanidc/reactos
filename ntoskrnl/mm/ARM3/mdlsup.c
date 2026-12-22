@@ -710,7 +710,13 @@ MmMapLockedPagesSpecifyCache(IN PMDL Mdl,
         //
         // Reserve the PTEs
         //
+#if defined(_M_SH)
+        /* In the cache color of the first page */
+        PointerPte = MiSh4ReserveColoredSystemPtes(PageCount,
+                                                   (ULONG)(MdlPages[0] & (MI_SH4_CACHE_COLORS - 1)));
+#else
         PointerPte = MiReserveSystemPtes(PageCount, SystemPteSpace);
+#endif
         if (!PointerPte)
         {
             //

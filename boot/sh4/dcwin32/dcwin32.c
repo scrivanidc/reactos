@@ -4537,6 +4537,22 @@ DcRunGdiBench(VOID)
     DcProfileStop("text, opaque (54 ch)");
     SetBkMode(Dc, OldMode);
 
+    if (OldBitmap)
+    {
+        /* The same text into a bitmap in memory: the cost of text without
+           the video RAM (not in the total, which stays comparable) */
+        SetTextColor(MemDc, RGB(0xFF, 0xFF, 0xFF));
+        OldMode = SetBkMode(MemDc, TRANSPARENT);
+        DcProfileStart();
+        Start = DcBenchStart();
+        for (i = 0; i < 300; i++)
+            TextOutA(MemDc, (i * 13) % (Width / 2), (i * 17) % (Height - 20), Text, sizeof(Text) - 1);
+        Us = DcBenchUs(Start);
+        DcBenchReport("text, memory (54 ch)", 300, Us, 0);
+        DcProfileStop("text, memory (54 ch)");
+        SetBkMode(MemDc, OldMode);
+    }
+
     DcProfileEnd();
 
     /* Fine profiles of the small calls, where the time is the call itself

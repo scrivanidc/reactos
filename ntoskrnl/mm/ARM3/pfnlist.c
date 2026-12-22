@@ -524,6 +524,7 @@ MiRemoveAnyPage(IN ULONG Color)
             PageIndex = MiSh4RemoveStandbyPage(WantedColor, FALSE);
             if (PageIndex)
                 return PageIndex;
+            MiSh4NoteColorMiss(_ReturnAddress());
 #endif
             /* Check the free list */
             ASSERT_LIST_INVARIANT(&MmFreePageListHead);
@@ -602,6 +603,7 @@ MiRemoveZeroPage(IN ULONG Color)
             MiZeroPhysicalPage(PageIndex);
             return PageIndex;
         }
+        MiSh4NoteColorMiss(_ReturnAddress());
     }
 #endif
 

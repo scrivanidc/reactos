@@ -822,6 +822,19 @@ ULONG FASTCALL EXLATEOBJ_iXlateRGBto565(PEXLATEOBJ pxlo, ULONG iColor);
 ULONG FASTCALL EXLATEOBJ_iXlate565toRGB(PEXLATEOBJ pexlo, ULONG iColor);
 #endif
 
+#if defined(_M_SH)
+/* The 5 and 6 to 8 bit expansions of EXLATEOBJ_iXlate565toRGB (xlateobj.c) */
+static const BYTE gajBlt5to8[32] =
+{  0,  8, 16, 25, 33, 41, 49, 58, 66, 74, 82, 90, 99,107,115,123,
+ 132,140,148,156,165,173,181,189,197,206,214,222,231,239,247,255};
+
+static const BYTE gajBlt6to8[64] =
+{ 0,  4,  8, 12, 16, 20, 24, 28, 32, 36, 40, 45, 49, 52, 57, 61,
+ 65, 69, 73, 77, 81, 85, 89, 93, 97,101,105,109,113,117,121,125,
+130,134,138,142,146,150,154,158,162,166,170,174,178,182,186,190,
+194,198,202,207,210,215,219,223,227,231,235,239,243,247,251,255};
+#endif
+
 /* renders the alpha mask bitmap */
 static BOOLEAN APIENTRY
 AlphaBltMask(SURFOBJ* psoDest,
@@ -849,7 +862,7 @@ AlphaBltMask(SURFOBJ* psoDest,
 #if defined(_M_SH)
     /* A 16-bit 565 destination (the display at 16 bits per pixel): the same
        arithmetic as below, with the pixels read and written in place and the
-       two conversions called directly, not through the pixel and translation
+       two conversions done inline, not through the pixel and translation
        function tables for every pixel of every glyph */
     if (psoMask != NULL && psoDest->iBitmapFormat == BMF_16BPP &&
         pxloRGB2Dest != NULL && pxloBrush != NULL &&
@@ -882,12 +895,19 @@ AlphaBltMask(SURFOBJ* psoDest,
                     *Pixel = (USHORT)Solid;
                     continue;
                 }
-                Background = EXLATEOBJ_iXlate565toRGB(NULL, *Pixel);
-                NewColor =
-                    RGB((Alpha * (r - GetRValue(Background)) >> 8) + GetRValue(Background),
-                        (Alpha * (g - GetGValue(Background)) >> 8) + GetGValue(Background),
-                        (Alpha * (b - GetBValue(Background)) >> 8) + GetBValue(Background));
-                *Pixel = (USHORT)EXLATEOBJ_iXlateRGBto565(NULL, NewColor);
+                /* EXLATEOBJ_iXlate565toRGB, the blend, EXLATEOBJ_iXlateRGBto565,
+                   inline: the same result without two calls a pixel */
+                {
+                    ULONG Old = *Pixel;
+                    int OldR = gajBlt5to8[Old >> 11];
+                    int OldG = gajBlt6to8[(Old >> 5) & 0x3F];
+                    int OldB = gajBlt5to8[Old & 0x1F];
+                    ULONG NewR = (ULONG)(((Alpha * (r - OldR)) >> 8) + OldR) & 0xFF;
+                    ULONG NewG = (ULONG)(((Alpha * (g - OldG)) >> 8) + OldG) & 0xFF;
+                    ULONG NewB = (ULONG)(((Alpha * (b - OldB)) >> 8) + OldB) & 0xFF;
+
+                    *Pixel = (USHORT)(((NewR & 0xF8) << 8) | ((NewG & 0xFC) << 3) | (NewB >> 3));
+                }
             }
         }
         return TRUE;

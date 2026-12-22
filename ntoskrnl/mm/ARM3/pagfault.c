@@ -511,6 +511,20 @@ MiZeroPfn(IN PFN_NUMBER PageFrameNumber)
     Pfn1 = MiGetPfnEntry(PageFrameNumber);
     ASSERT(Pfn1);
 
+#if defined(_M_SH)
+    /* A cached RAM page through its P1 address, in its own color: a system
+       PTE of another color would map it uncached */
+    if ((Pfn1->u3.e1.CacheAttribute != MiWriteCombined) &&
+        (Pfn1->u3.e1.CacheAttribute != MiNonCached) &&
+        MI_SH4_IS_RAM_PFN(PageFrameNumber))
+    {
+        KeZeroPages(MI_SH4_P1_PAGE(PageFrameNumber), PAGE_SIZE);
+        MI_SH4_P1_DONE(MI_SH4_P1_PAGE(PageFrameNumber));
+        MiSh4TracePfn(PageFrameNumber, 'z');
+        return;
+    }
+#endif
+
     /* Grab a system PTE we can use to zero the page */
     ZeroPte = MiReserveSystemPtes(1, SystemPteSpace);
     ASSERT(ZeroPte);
@@ -562,6 +576,20 @@ MiCopyPfn(
     ASSERT(DestPfn);
     SrcPfn = MiGetPfnEntry(SrcPage);
     ASSERT(SrcPfn);
+
+#if defined(_M_SH)
+    /* Cached RAM pages through their P1 addresses (see MiZeroPfn) */
+    if ((DestPfn->u3.e1.CacheAttribute != MiWriteCombined) &&
+        (DestPfn->u3.e1.CacheAttribute != MiNonCached) &&
+        (SrcPfn->u3.e1.CacheAttribute != MiNonCached) &&
+        MI_SH4_IS_RAM_PFN(DestPage) && MI_SH4_IS_RAM_PFN(SrcPage))
+    {
+        RtlCopyMemory(MI_SH4_P1_PAGE(DestPage), MI_SH4_P1_PAGE(SrcPage), PAGE_SIZE);
+        MI_SH4_P1_DONE(MI_SH4_P1_PAGE(DestPage));
+        MI_SH4_P1_DONE(MI_SH4_P1_PAGE(SrcPage));
+        return;
+    }
+#endif
 
     /* Grab 2 system PTEs */
     SysPtes = MiReserveSystemPtes(2, SystemPteSpace);

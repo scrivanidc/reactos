@@ -39,6 +39,17 @@ MiMapPageInHyperSpace(IN PEPROCESS Process,
     ASSERT(Page != 0);
     ASSERT(MiGetPfnEntry(Page) != NULL);
 
+#if defined(_M_SH)
+    /* A RAM page through its P1 address: cached in its own color, no PTE,
+       TLB entry or cache flush. The lock keeps the callers' IRQL. */
+    if (MI_SH4_IS_RAM_PFN(Page))
+    {
+        ASSERT(Process == PsGetCurrentProcess());
+        KeAcquireSpinLock(&Process->HyperSpaceLock, OldIrql);
+        return MI_SH4_P1_PAGE(Page);
+    }
+#endif
+
     //
     // Build the PTE
     //
@@ -97,6 +108,11 @@ MiUnmapPageInHyperSpace(IN PEPROCESS Process,
     //
     // Blow away the mapping
     //
+#if defined(_M_SH)
+    if (MI_SH4_IS_P1(Address))
+        MI_SH4_P1_DONE(Address);
+    else
+#endif
     MiAddressToPte(Address)->u.Long = 0;
 
     //

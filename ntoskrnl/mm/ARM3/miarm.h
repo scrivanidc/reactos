@@ -2678,6 +2678,27 @@ extern volatile LONG MiSh4NextPageColor;
 
 /* Mappings made uncached because of their color: user, kernel */
 extern ULONG MiSh4ColorMismatches[2];
+
+/* Diagnostic: a page handed out in another color than the one asked for
+   (none of that color was free, zeroed or reusable on the standby list) */
+VOID NTAPI MiSh4NoteColorMiss(_In_ PVOID Caller);
+VOID NTAPI MiSh4ReportColors(VOID);
+
+/* System PTEs whose first one maps an address of cache color Color */
+PMMPTE NTAPI MiSh4ReserveColoredSystemPtes(_In_ ULONG NumberOfPtes, _In_ ULONG Color);
+
+/* A RAM page through P1: cached, in the page's own color, so coherent
+   with its other cached mappings, and needs no PTE (sh4/init.c). Its
+   lines are written back and dropped when done (MI_SH4_P1_DONE): the page
+   may be read uncached next (a page table, through P2 or a PDE that
+   MiSh4PrepareValidPte does not see, such as MmSystemPagePtes). */
+#define MI_SH4_IS_RAM_PFN(Pfn) \
+    (((Pfn) >= (0x0C000000UL >> PAGE_SHIFT)) && ((Pfn) < (0x10000000UL >> PAGE_SHIFT)))
+#define MI_SH4_P1_PAGE(Pfn)    ((PVOID)SH4_P1((ULONG_PTR)(Pfn) << PAGE_SHIFT))
+#define MI_SH4_IS_P1(Address) \
+    (((ULONG_PTR)(Address) >= SH4_P1_BASE) && ((ULONG_PTR)(Address) < SH4_P2_BASE))
+#define MI_SH4_P1_DONE(Address) \
+    KiSh4FlushDcacheRange(PAGE_ALIGN(Address), PAGE_SIZE, TRUE, TRUE)
 VOID NTAPI MiSh4ReleasePageFileCopy(_In_ PMMPFN Pfn1);
 BOOLEAN NTAPI MiSh4IsReusableStandbyPage(_In_ PMMPFN Pfn1);
 VOID NTAPI MiSh4FreeStandbyPage(_In_ PMMPFN Pfn1);
