@@ -519,6 +519,14 @@ PORTING-SH4.md, history in `git log`):
     bring-up test (Services\dcaica SelfTest), DcG1's 1 MB speed test
     (Services\DcG1 SelfTest; the check of reads in pieces stays, over
     64 KB). dcwin32 drag accepts a window a pixel off (it waited 3 s).
+* SD card speed on the SCIF (console-confirmed, same build, tag
+  console-ok-sd-scif), the system booted from that card through GDEMU
+  (DreamShell: SD IO read 735 KB/s, file system write 1194, read 735):
+  SD IO read 672 KB/s (499 before), file system write 1127 KB/s (940),
+  read 653 KB/s (572), 89-94% of DreamShell. The bit loop is the same as
+  KallistiOS's (two port writes and a read a bit, nothing in between);
+  the rest is the system itself running from the same card during the
+  test (paging, its own reads) and the profile interrupts.
 
 ### Open issues (found in the stage 3 tests)
 
