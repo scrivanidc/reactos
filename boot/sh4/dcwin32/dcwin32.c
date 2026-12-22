@@ -30,6 +30,7 @@
 #define WIN32_NO_STATUS
 #define COBJMACROS  /* before windows.h, which brings objidl.h */
 #include <windows.h>
+#include <winioctl.h>
 #include <commctrl.h>
 #include <shlobj.h>
 #include <setupapi.h>
@@ -47,6 +48,7 @@
 #include <ndk/cmfuncs.h>
 #include <ndk/obfuncs.h>
 #include <ndk/setypes.h>
+#include <drivers/sh4/dcsd.h>
 
 /* From ntdll.dll */
 int __cdecl _vsnprintf(char *Buffer, size_t Count, const char *Format, va_list Arguments);
@@ -4444,6 +4446,219 @@ DcBenchAlphaIcon(VOID)
     return Icon;
 }
 
+/*
+ * "dcwin32 sdtest", started by hand: the SD card speed, measured the way
+ * DreamShell's speed test does it: 512 KB read raw from the start of the
+ * first partition, then a 2 MB file written and read back 256 KB at a time
+ * on the card's volume, unbuffered so that every byte goes to the card.
+ * Each test runs with the driver's earlier transfers, then with the fast
+ * ones, with a profile and the driver's counters. The results also come up
+ * in a message box: with the card on the serial port there is no serial
+ * output.
+ */
+#define DC_SD_RAW_BYTES     (512 * 1024)
+#define DC_SD_FILE_BYTES    (2 * 1024 * 1024)
+#define DC_SD_FILE_BUFFER   (256 * 1024)
+
+static HANDLE DcSdDisk;
+static CHAR DcSdSummary[1024];
+
+static
+BOOLEAN
+DcSdTestControl(
+    _In_ ULONG Command,
+    _Out_ PDCSD_STATISTICS Statistics)
+{
+    IO_STATUS_BLOCK Io;
+
+    return NT_SUCCESS(NtDeviceIoControlFile(DcSdDisk, NULL, NULL, NULL, &Io, IOCTL_DCSD_CONTROL,
+                                            &Command, sizeof(Command),
+                                            Statistics, sizeof(*Statistics)));
+}
+
+static
+VOID
+DcSdTestReport(
+    _In_ PCSTR Test,
+    _In_ ULONG Bytes,
+    _In_ ULONG Us,
+    _In_ BOOL Ok,
+    _In_ ULONG Error)
+{
+    DCSD_STATISTICS Statistics;
+    ULONG Rate = Us ? (ULONG)(((ULONGLONG)Bytes * 1000000 / 1024) / Us) : 0;
+    SIZE_T Used = lstrlenA(DcSdSummary);
+
+    DcProfileStop(Test);
+    if (!Ok)
+    {
+        DcPrint("dcwin32: sdtest %-28s failed, error %lu (0x%08lx)\r\n", Test, Error, Error);
+        if (Used + 64 < sizeof(DcSdSummary))
+            wsprintfA(DcSdSummary + Used, "%s: failed (%lu)\n", Test, Error);
+        return;
+    }
+
+    DcPrint("dcwin32: sdtest %-28s %5lu KB in %5lu ms = %5lu KB/s, this thread %lu%%\r\n",
+            Test, Bytes / 1024, Us / 1000, Rate,
+            Us ? (ULONG)((DcBenchCpu / 10) * 100 / Us) : 0);
+    if (DcSdTestControl(DCSD_CONTROL_QUERY, &Statistics))
+    {
+        DcPrint("dcwin32: sdtest driver: %lu reads (%lu sectors) %lu ms, %lu writes (%lu sectors) "
+                "%lu ms, %lu commands, %lu retries, DMA %s\r\n",
+                Statistics.Reads, Statistics.ReadSectors, Statistics.ReadUs / 1000,
+                Statistics.Writes, Statistics.WriteSectors, Statistics.WriteUs / 1000,
+                Statistics.Commands, Statistics.Retries, Statistics.Dma ? "on" : "off");
+    }
+    if (Used + 64 < sizeof(DcSdSummary))
+        wsprintfA(DcSdSummary + Used, "%s: %lu KB/s (%lu ms)\n", Test, Rate, Us / 1000);
+}
+
+static
+VOID
+DcRunSdTest(VOID)
+{
+    static const PCSTR Modes[2] = { "earlier", "fast" };
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\Device\\Harddisk0\\Partition0");
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK Io;
+    DCSD_STATISTICS Statistics;
+    LARGE_INTEGER Offset;
+    PUCHAR Buffer;
+    ULONG Pass, Done, Us, PartitionStart = 0, WasFast;
+    ULONGLONG Begin;
+    CHAR Drive[3] = "C:", Target[MAX_PATH], Path[MAX_PATH] = "", Test[64];
+    HANDLE File;
+    NTSTATUS Status;
+    DWORD Moved, Error;
+    BOOL Ok;
+
+    QueryPerformanceFrequency(&DcBenchFrequency);
+    DcSdSummary[0] = 0;
+
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = NtOpenFile(&DcSdDisk, FILE_READ_DATA | SYNCHRONIZE, &Attributes, &Io,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE,
+                        FILE_SYNCHRONOUS_IO_NONALERT | FILE_NO_INTERMEDIATE_BUFFERING);
+    if (!NT_SUCCESS(Status))
+    {
+        DcPrint("dcwin32: sdtest: disk 0 not opened, status %08lx\r\n", Status);
+        MessageBoxA(NULL, "No disk 0 (no SD card?)", "dcwin32 sdtest", MB_OK | MB_ICONERROR);
+        return;
+    }
+    if (!DcSdTestControl(DCSD_CONTROL_QUERY, &Statistics))
+    {
+        DcPrint("dcwin32: sdtest: disk 0 is not the SD card\r\n");
+        MessageBoxA(NULL, "Disk 0 is not the SD card", "dcwin32 sdtest", MB_OK | MB_ICONERROR);
+        NtClose(DcSdDisk);
+        return;
+    }
+    WasFast = Statistics.Fast;
+
+    Buffer = VirtualAlloc(NULL, DC_SD_RAW_BYTES, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!Buffer)
+    {
+        DcPrint("dcwin32: sdtest: no 512 KB buffer, %lu KB free\r\n", DcFreeKb());
+        NtClose(DcSdDisk);
+        return;
+    }
+
+    /* The first partition, from the partition table */
+    Offset.QuadPart = 0;
+    Status = NtReadFile(DcSdDisk, NULL, NULL, NULL, &Io, Buffer, 512, &Offset, NULL);
+    if (NT_SUCCESS(Status) && Buffer[510] == 0x55 && Buffer[511] == 0xAA)
+    {
+        PartitionStart = Buffer[454] | (Buffer[455] << 8) | (Buffer[456] << 16) |
+                         ((ULONG)Buffer[457] << 24);
+    }
+
+    /* The card's volume: the drive letter of its first partition */
+    for (Drive[0] = 'C'; Drive[0] <= 'Z'; Drive[0]++)
+    {
+        if (QueryDosDeviceA(Drive, Target, sizeof(Target)) &&
+            lstrcmpiA(Target, "\\Device\\Harddisk0\\Partition1") == 0)
+        {
+            wsprintfA(Path, "%s\\dcsdtest.tmp", Drive);
+            break;
+        }
+    }
+
+    DcPrint("dcwin32: sdtest: SD card on the %s, DMA %s, CRC %s, partition 1 at sector %lu, "
+            "test file %s, %lu KB free\r\n",
+            Statistics.Port ? "SCIF" : "SCI", Statistics.Dma ? "on" : "off",
+            Statistics.Crc ? "checked" : "unchecked", PartitionStart,
+            Path[0] ? Path : "none (no drive letter)", DcFreeKb());
+    wsprintfA(DcSdSummary, "SD card on the %s\n\n", Statistics.Port ? "SCIF" : "SCI");
+
+    DcProfileBegin(FALSE);
+
+    for (Pass = 0; Pass < 2; Pass++)
+    {
+        DcSdTestControl(Pass ? DCSD_CONTROL_FAST_ON : DCSD_CONTROL_FAST_OFF, &Statistics);
+
+        /* SD IO read: 512 KB in one request */
+        DcSdTestControl(DCSD_CONTROL_RESET, &Statistics);
+        wsprintfA(Test, "SD IO read, %s", Modes[Pass]);
+        DcProfileStart();
+        Begin = DcBenchStart();
+        Offset.QuadPart = (ULONGLONG)PartitionStart * 512;
+        Status = NtReadFile(DcSdDisk, NULL, NULL, NULL, &Io, Buffer, DC_SD_RAW_BYTES, &Offset, NULL);
+        Us = DcBenchUs(Begin);
+        DcSdTestReport(Test, DC_SD_RAW_BYTES, Us, NT_SUCCESS(Status), (ULONG)Status);
+
+        if (!Path[0])
+            continue;
+
+        /* File system write: 2 MB, 256 KB a call */
+        File = CreateFileA(Path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_FLAG_NO_BUFFERING, NULL);
+        Error = GetLastError();
+        DcSdTestControl(DCSD_CONTROL_RESET, &Statistics);
+        wsprintfA(Test, "File system write, %s", Modes[Pass]);
+        DcProfileStart();
+        Begin = DcBenchStart();
+        Ok = (File != INVALID_HANDLE_VALUE);
+        for (Done = 0; Ok && Done < DC_SD_FILE_BYTES; Done += DC_SD_FILE_BUFFER)
+        {
+            Ok = WriteFile(File, Buffer, DC_SD_FILE_BUFFER, &Moved, NULL) &&
+                 Moved == DC_SD_FILE_BUFFER;
+            if (!Ok)
+                Error = GetLastError();
+        }
+        Us = DcBenchUs(Begin);
+        if (File != INVALID_HANDLE_VALUE)
+            CloseHandle(File);
+        DcSdTestReport(Test, DC_SD_FILE_BYTES, Us, Ok, Error);
+
+        /* File system read: the same 2 MB back */
+        File = CreateFileA(Path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                           FILE_FLAG_NO_BUFFERING, NULL);
+        Error = GetLastError();
+        DcSdTestControl(DCSD_CONTROL_RESET, &Statistics);
+        wsprintfA(Test, "File system read, %s", Modes[Pass]);
+        DcProfileStart();
+        Begin = DcBenchStart();
+        Ok = (File != INVALID_HANDLE_VALUE);
+        for (Done = 0; Ok && Done < DC_SD_FILE_BYTES; Done += DC_SD_FILE_BUFFER)
+        {
+            Ok = ReadFile(File, Buffer, DC_SD_FILE_BUFFER, &Moved, NULL) &&
+                 Moved == DC_SD_FILE_BUFFER;
+            if (!Ok)
+                Error = GetLastError();
+        }
+        Us = DcBenchUs(Begin);
+        if (File != INVALID_HANDLE_VALUE)
+            CloseHandle(File);
+        DcSdTestReport(Test, DC_SD_FILE_BYTES, Us, Ok, Error);
+        DeleteFileA(Path);
+    }
+
+    DcProfileEnd();
+    DcSdTestControl(WasFast ? DCSD_CONTROL_FAST_ON : DCSD_CONTROL_FAST_OFF, &Statistics);
+    VirtualFree(Buffer, 0, MEM_RELEASE);
+    NtClose(DcSdDisk);
+    DcPrint("dcwin32: sdtest done\r\n");
+    MessageBoxA(NULL, DcSdSummary, "dcwin32 sdtest", MB_OK | MB_ICONINFORMATION);
+}
+
 static
 VOID
 DcRunGdiBench(VOID)
@@ -4945,7 +5160,10 @@ DcDragThread(
             {
                 Quiet += 5;
             }
-            if (Now.left == Start.left + dx && Now.top == Start.top + dy && Quiet >= 60)
+            /* Within a pixel: SendInput's absolute coordinates are rounded */
+            if (Now.left - (Start.left + dx) <= 1 && (Start.left + dx) - Now.left <= 1 &&
+                Now.top - (Start.top + dy) <= 1 && (Start.top + dy) - Now.top <= 1 &&
+                Quiet >= 60)
                 break;
             Sleep(5);
         }
@@ -5100,6 +5318,13 @@ DcWin32Startup(VOID)
     if (strstr(CommandLine, " gdibench"))
     {
         DcRunGdiBench();
+        ExitProcess(0);
+    }
+
+    /* Started by hand: the SD card speed */
+    if (strstr(CommandLine, " sdtest"))
+    {
+        DcRunSdTest();
         ExitProcess(0);
     }
 

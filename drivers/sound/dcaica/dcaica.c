@@ -1567,6 +1567,28 @@ DcaSelfTest(VOID)
     return Position[3];
 }
 
+/* Services\dcaica, SelfTest = 1: the bring-up checks at start (200 ms) */
+static
+BOOLEAN
+DcaSelfTestWanted(
+    _In_opt_ PUNICODE_STRING RegistryPath)
+{
+    RTL_QUERY_REGISTRY_TABLE Table[2];
+    ULONG Value = 0, Off = 0;
+
+    if (!RegistryPath || !RegistryPath->Buffer)
+        return FALSE;
+    RtlZeroMemory(Table, sizeof(Table));
+    Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    Table[0].Name = L"SelfTest";
+    Table[0].EntryContext = &Value;
+    Table[0].DefaultType = REG_DWORD;
+    Table[0].DefaultData = &Off;
+    Table[0].DefaultLength = sizeof(ULONG);
+    RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE, RegistryPath->Buffer, Table, NULL, NULL);
+    return (Value != 0);
+}
+
 NTSTATUS
 NTAPI
 DriverEntry(
@@ -1579,8 +1601,6 @@ DriverEntry(
     PDEVICE_OBJECT DeviceObject;
     NTSTATUS Status;
     ULONG Moved;
-
-    UNREFERENCED_PARAMETER(RegistryPath);
 
     KeInitializeSpinLock(&Device->Lock);
     InitializeListHead(&Device->Queue);
@@ -1608,9 +1628,17 @@ DriverEntry(
     }
 
     DcaResetAica();
-    Moved = DcaSelfTest();
-    DPRINT1("dcaica: AICA reset, play position %lu after 20 ms at 44100 Hz (about 882 expected)\n",
-            Moved);
+    if (DcaSelfTestWanted(RegistryPath))
+    {
+        Moved = DcaSelfTest();
+        DPRINT1("dcaica: AICA reset, play position %lu after 20 ms at 44100 Hz "
+                "(about 882 expected)\n", Moved);
+    }
+    else
+    {
+        /* The ring silent, as the checks leave it */
+        DcaRingStore(DCA_RING_ADDRESS(0, 0), 0, NULL, DCA_RING_SAMPLES);
+    }
 
     DriverObject->MajorFunction[IRP_MJ_CREATE] = DcaDispatchCreate;
     DriverObject->MajorFunction[IRP_MJ_CLEANUP] = DcaDispatchCleanup;

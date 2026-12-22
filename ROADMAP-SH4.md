@@ -492,6 +492,33 @@ PORTING-SH4.md, history in `git log`):
     (about 1 ms); FreeType is no longer a visible cost of the trails.
     Turning off "show window contents while dragging" removes the trails.
     Stage 6b is closed here.
+* SD card speed on the SCI (console-confirmed, build 20261222_1947, tag
+  console-ok-sd-sci), against DreamShell's speed test on the same console
+  and card (SD IO read 1395 KB/s, file system write 1007, read 1395):
+  `dcwin32 sdtest` SD IO read 1395 KB/s (817 before), file system write
+  1292 KB/s (878), read 1339 KB/s (951); no retry, no CRC error.
+  - sdspi.c fast transfers, after KallistiOS's SCI driver: a block read
+    by DMA straight into its destination (P1, lines dropped first), the
+    bytes 64 behind the transfer bit-reversed in place and added to a
+    table CRC16 while the CPU clocks the next ones in; a block to write
+    bit-reversed into one of two cached buffers while the other goes out
+    by DMA; the pause when the SCI switches direction 1.5 us (7). Off
+    (Services\DcSd FastTransfers = 0, or IOCTL_DCSD_CONTROL) the earlier
+    transfers. The boot stub now moves data blocks by DMA too.
+  - dcsd: reads of up to 256 sectors a command straight into the pages
+    of the request (8 through a buffer before); data to write read
+    through P1 after its lines are written back and dropped.
+  - dcwin32 sdtest: DreamShell's three tests (512 KB raw from the first
+    partition, a 2 MB file written and read 256 KB at a time, unbuffered),
+    with the earlier and the fast transfers, profiles, the driver's
+    counters and a message box (no serial output with the card on the
+    SCIF).
+  - Debug output at 781250 baud (SCBRR2 = 1, exact; 57600 before): the
+    log is polled, every byte kept the processor waiting (about 4.4 s up
+    to the shell). Boot-time checks off unless asked for: dcaica's 200 ms
+    bring-up test (Services\dcaica SelfTest), DcG1's 1 MB speed test
+    (Services\DcG1 SelfTest; the check of reads in pieces stays, over
+    64 KB). dcwin32 drag accepts a window a pixel off (it waited 3 s).
 
 ### Open issues (found in the stage 3 tests)
 

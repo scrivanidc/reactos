@@ -116,15 +116,15 @@ static CHAR DcNtBootPath[] = "\\ReactOS\\";
    on the SCIF, the serial port is not for debugging. MININT when the
    SYSTEM hive is the carried one: the registry hives are then opened
    read-only and kept in memory. */
-static CHAR DcLoadOptions[] = "DEBUG DEBUGPORT=SCREEN DEBUGPORT=COM1 BAUDRATE=57600 SOS";
+static CHAR DcLoadOptions[] = "DEBUG DEBUGPORT=SCREEN DEBUGPORT=COM1 BAUDRATE=781250 SOS";
 static CHAR DcLoadOptionsNoSerial[] = "DEBUG DEBUGPORT=SCREEN SOS";
-static CHAR DcLoadOptionsVolatile[] = "DEBUG DEBUGPORT=SCREEN DEBUGPORT=COM1 BAUDRATE=57600 SOS MININT";
+static CHAR DcLoadOptionsVolatile[] = "DEBUG DEBUGPORT=SCREEN DEBUGPORT=COM1 BAUDRATE=781250 SOS MININT";
 static CHAR DcLoadOptionsVolatileNoSerial[] = "DEBUG DEBUGPORT=SCREEN SOS MININT";
 /* A plain boot: the kernel's boot logo and progress bar, debug output on
    the SCIF only (with the card on the SCIF, the text console stays: the
    screen is the only debug output then) */
-static CHAR DcLoadOptionsLogo[] = "DEBUG DEBUGPORT=COM1 BAUDRATE=57600";
-static CHAR DcLoadOptionsLogoVolatile[] = "DEBUG DEBUGPORT=COM1 BAUDRATE=57600 MININT";
+static CHAR DcLoadOptionsLogo[] = "DEBUG DEBUGPORT=COM1 BAUDRATE=781250";
+static CHAR DcLoadOptionsLogoVolatile[] = "DEBUG DEBUGPORT=COM1 BAUDRATE=781250 MININT";
 static int DcVerbose = 1;
 static ULONG DcSdPort;
 /* First sector of the boot partition, 0 if none */

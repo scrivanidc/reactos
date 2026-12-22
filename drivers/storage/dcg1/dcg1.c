@@ -116,6 +116,7 @@ static BOOLEAN DcG1BootDisk;           /* The system boots from this disk */
 /* Services\DcG1 DmaPieces (1 unless 0): one command for pages that are not
    contiguous, the DMA engine started again for each run of them */
 static BOOLEAN DcG1DmaPieces;
+static BOOLEAN DcG1SelfTest;           /* Services\DcG1 SelfTest: the 1 MB speed test */
 static ULONG DcG1PieceCommands;
 /* Under DcG1Lock: a request of DCG1_RUN_SECTORS spans at most one page more */
 static DC_G1_PIECE DcG1Pieces[DCG1_RUN_SECTORS * DCG1_SECTOR_SIZE / PAGE_SIZE + 1];
@@ -1294,13 +1295,13 @@ DcG1CreateDevice(
     return STATUS_SUCCESS;
 }
 
-/* Services\DcG1: WriteEnabled, DmaPieces */
+/* Services\DcG1: WriteEnabled, DmaPieces, SelfTest */
 static
 VOID
 DcG1ReadSettings(VOID)
 {
-    RTL_QUERY_REGISTRY_TABLE Table[3];
-    ULONG WriteEnabled = 0, Off = 0, DmaPieces = 1, On = 1;
+    RTL_QUERY_REGISTRY_TABLE Table[4];
+    ULONG WriteEnabled = 0, Off = 0, DmaPieces = 1, On = 1, SelfTest = 0;
 
     RtlZeroMemory(Table, sizeof(Table));
     Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT;
@@ -1315,9 +1316,16 @@ DcG1ReadSettings(VOID)
     Table[1].DefaultType = REG_DWORD;
     Table[1].DefaultData = &On;
     Table[1].DefaultLength = sizeof(ULONG);
+    Table[2].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    Table[2].Name = L"SelfTest";
+    Table[2].EntryContext = &SelfTest;
+    Table[2].DefaultType = REG_DWORD;
+    Table[2].DefaultData = &Off;
+    Table[2].DefaultLength = sizeof(ULONG);
     RtlQueryRegistryValues(RTL_REGISTRY_SERVICES, L"DcG1", Table, NULL, NULL);
     DcG1WriteEnabled = (WriteEnabled != 0);
     DcG1DmaPieces = (DmaPieces != 0);
+    DcG1SelfTest = (SelfTest != 0);
 }
 
 /* A link for dcwin32, which writes the device nodes of what is there */
@@ -1390,7 +1398,7 @@ DcG1DiskPiecesCheck(
     }
 
     Start = KeQueryPerformanceCounter(&Frequency);
-    for (Sector = 0; Sector < 2048; Sector += 128)
+    for (Sector = DcG1SelfTest ? 0 : 1920; Sector < 2048; Sector += 128)
     {
         KiSh4FlushDcacheRange(Pages, 64 * 1024, TRUE, TRUE);
         if (!NT_SUCCESS(DcG1DiskPiecesRetry(Sector, 128, Pieces, 16, FALSE)))
@@ -1415,6 +1423,8 @@ DcG1DiskPiecesCheck(
         }
     }
 
+    if (!DcG1SelfTest)
+        return;
     Microseconds = (ULONG)(((End.QuadPart - Start.QuadPart) * 1000000) / Frequency.QuadPart);
     if (!Microseconds)
         Microseconds = 1;
@@ -1445,7 +1455,9 @@ DcG1DiskSpeed(VOID)
     Physical = MmGetPhysicalAddress(Buffer);
 
     Start = KeQueryPerformanceCounter(&Frequency);
-    for (Sector = 0; Sector < 2048; Sector += 128)
+    /* Without the speed test only the last 64 KB, which the check of the
+       reads in pieces compares against */
+    for (Sector = DcG1SelfTest ? 0 : 1920; Sector < 2048; Sector += 128)
     {
         KiSh4FlushDcacheRange(DCG1_P1(Physical.LowPart), 64 * 1024, TRUE, TRUE);
         if (!NT_SUCCESS(DcG1DiskDmaRetry(Sector, 128, Physical.LowPart, FALSE)))
@@ -1458,11 +1470,15 @@ DcG1DiskSpeed(VOID)
         MmFreeContiguousMemory(Buffer);
         return;
     }
-    Microseconds = (ULONG)(((End.QuadPart - Start.QuadPart) * 1000000) / Frequency.QuadPart);
-    if (!Microseconds)
-        Microseconds = 1;
-    DPRINT1("DcG1: disk read 1024 KB by DMA in %lu ms (%lu KB/s)\n",
-            Microseconds / 1000, (ULONG)((1024ULL * 1000000) / Microseconds));
+    if (DcG1SelfTest)
+    {
+        Microseconds = (ULONG)(((End.QuadPart - Start.QuadPart) * 1000000) /
+                               Frequency.QuadPart);
+        if (!Microseconds)
+            Microseconds = 1;
+        DPRINT1("DcG1: disk read 1024 KB by DMA in %lu ms (%lu KB/s)\n",
+                Microseconds / 1000, (ULONG)((1024ULL * 1000000) / Microseconds));
+    }
 
     if (DcG1DmaPieces)
         DcG1DiskPiecesCheck(Buffer, Physical.LowPart);

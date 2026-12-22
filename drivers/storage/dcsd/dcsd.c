@@ -18,17 +18,21 @@
  *                                  extended), numbered from 1 in MBR order
  *
  * Transfers go through sdspi.c (data blocks by DMA), serialized by a
- * guarded mutex: up to 8 consecutive 512-byte blocks per read command, up
- * to 128 per write command, since cards take about as long to store one
- * block as a run of them. Writes complete when the card has
- * stored the data, so flushes have nothing left to do.
+ * guarded mutex: up to 256 consecutive 512-byte blocks per read command,
+ * read by DMA straight into the pages of the request (8 through a buffer
+ * with the fast transfers off, or for a buffer that does not start on a
+ * sector boundary), up to 128 per write command, since cards take about as
+ * long to store one block as a run of them. Writes complete when the card
+ * has stored the data, so flushes have nothing left to do.
  *
  * Cache coherency: every cached mapping of a page shares the cache color
  * of its P1 alias (mappings of another color are uncached, see sh4/mm.h),
  * so read data is stored through P1 and written back to memory from
- * there. Data to write is first written back to memory from P1, then read
- * through the uncached P2 alias: a clean P1 line left from earlier could be
- * older than what an uncached mapping stored since.
+ * there. Data to write is first written back to memory from P1 and its
+ * lines dropped, then read through P1 (a clean P1 line left from earlier
+ * could be older than what an uncached mapping stored since; with the fast
+ * transfers off the lines stay and the data is read through the uncached
+ * P2 alias).
  */
 
 #include <ntddk.h>
@@ -36,6 +40,7 @@
 #include <ntddstor.h>
 #include <ntstrsafe.h>
 #include <drivers/sh4/dcpnp.h>
+#include <drivers/sh4/dcsd.h>
 
 #include "sdspi.h"
 
@@ -47,6 +52,7 @@
 #define DCSD_MAX_PARTITIONS     4
 #define DCSD_BUFFER_SECTORS     8       /* Sectors per read command at most */
 #define DCSD_WRITE_SECTORS      128     /* Sectors per write command at most */
+#define DCSD_READ_RUN           256     /* Sectors per direct read command at most */
 #define DCSD_TAG                'DSCD'
 
 /* P1: the cached, untranslated alias of a physical address; P2: uncached */
@@ -67,9 +73,31 @@ static KGUARDED_MUTEX DcSdLock;
 static uint32_t DcSdSectorCount;
 static ULONG DcSdSignature;
 static UCHAR DcSdBuffer[DCSD_BUFFER_SECTORS * DCSD_SECTOR_SIZE] __attribute__((aligned(32)));
+static DCSD_STATISTICS DcSdStatistics;
+static ULONG DcSdRetryBase;
+static LARGE_INTEGER DcSdFrequency;
 
 
 DRIVER_INITIALIZE DcSdDriverEntry;
+
+/* Services\DcSd: FastTransfers (1, the default; 0: the earlier ones) */
+static
+VOID
+DcSdReadSettings(VOID)
+{
+    RTL_QUERY_REGISTRY_TABLE Table[2];
+    ULONG Fast = 1, On = 1;
+
+    RtlZeroMemory(Table, sizeof(Table));
+    Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    Table[0].Name = L"FastTransfers";
+    Table[0].EntryContext = &Fast;
+    Table[0].DefaultType = REG_DWORD;
+    Table[0].DefaultData = &On;
+    Table[0].DefaultLength = sizeof(ULONG);
+    RtlQueryRegistryValues(RTL_REGISTRY_SERVICES, L"DcSd", Table, NULL, NULL);
+    DcSdSetFast(Fast != 0);
+}
 
 /* Where the boot stub found the card (ke/sh4/kiinit.c); the kernel does not
    probe the SCIF itself, which would disturb the serial debug output */
@@ -160,6 +188,30 @@ DcSdRecover(
     return Usable;
 }
 
+/* Where the sectors of a transfer are: the pages of the MDL */
+typedef struct _DCSD_MDL_SOURCE
+{
+    PPFN_NUMBER Page;
+    ULONG Offset;               /* Byte offset of the MDL in its first page */
+    ULONG Done;                 /* Bytes of the MDL already transferred */
+    BOOLEAN Cached;             /* Read the data to write through P1 */
+} DCSD_MDL_SOURCE, *PDCSD_MDL_SOURCE;
+
+/* Sector Index of the current run in the MDL, through P1; the MDL starts on
+   a sector boundary, so no sector straddles two pages */
+static
+uint8_t *
+DcSdMdlTarget(
+    _In_ void *Context,
+    _In_ unsigned Index)
+{
+    PDCSD_MDL_SOURCE Target = Context;
+    ULONG Position = Target->Offset + Target->Done + Index * DCSD_SECTOR_SIZE;
+
+    return DCSD_P1((Target->Page[Position >> PAGE_SHIFT] << PAGE_SHIFT) +
+                   (Position & (PAGE_SIZE - 1)));
+}
+
 /* Read sectors into the buffer an MDL describes, through its P1 alias */
 static
 NTSTATUS
@@ -168,11 +220,46 @@ DcSdReadToMdl(
     _In_ ULONGLONG Sector,
     _In_ ULONG Length)
 {
+    DCSD_MDL_SOURCE Target;
     ULONG Done, Count, Retries;
+
+    /* Fast: by DMA straight into the pages, long runs */
+    if (DcSdFast() && !(MmGetMdlByteOffset(Mdl) & (DCSD_SECTOR_SIZE - 1)))
+    {
+        Target.Page = MmGetMdlPfnArray(Mdl);
+        Target.Offset = MmGetMdlByteOffset(Mdl);
+        Target.Cached = TRUE;
+        for (Done = 0; Done < Length; Done += Count * DCSD_SECTOR_SIZE, Sector += Count)
+        {
+            Count = min((Length - Done) >> DCSD_SECTOR_SHIFT, DCSD_READ_RUN);
+            Target.Done = Done;
+            DcSdStatistics.Commands++;
+
+            Retries = DcSdRetryCount();
+            if (DcSdReadBlocksTo((ULONG)Sector, Count, DcSdMdlTarget, &Target) != 0 &&
+                (!DcSdRecover("reading", Sector, Count) ||
+                 DcSdReadBlocksTo((ULONG)Sector, Count, DcSdMdlTarget, &Target) != 0))
+            {
+                DPRINT1("DcSd: sectors %I64u-%I64u: %s\n", Sector, Sector + Count - 1,
+                        DcSdStatus());
+                return STATUS_IO_DEVICE_ERROR;
+            }
+            if (DcSdRetryCount() != Retries)
+            {
+                DPRINT1("DcSd: sectors %I64u-%I64u read %lu more time(s): %s\n",
+                        Sector, Sector + Count - 1, DcSdRetryCount() - Retries, DcSdStatus());
+            }
+        }
+
+        KeFlushIoBuffers(Mdl, TRUE, TRUE);
+        KeFlushIoBuffers(Mdl, TRUE, FALSE);
+        return STATUS_SUCCESS;
+    }
 
     for (Done = 0; Done < Length; Done += Count * DCSD_SECTOR_SIZE, Sector += Count)
     {
         Count = min((Length - Done) >> DCSD_SECTOR_SHIFT, DCSD_BUFFER_SECTORS);
+        DcSdStatistics.Commands++;
 
         Retries = DcSdRetryCount();
         if (DcSdReadBlocks((ULONG)Sector, Count, DcSdBuffer) != 0 &&
@@ -198,16 +285,9 @@ DcSdReadToMdl(
     return STATUS_SUCCESS;
 }
 
-/* Where the sectors of a write come from: the pages of the MDL */
-typedef struct _DCSD_MDL_SOURCE
-{
-    PPFN_NUMBER Page;
-    ULONG Offset;               /* Byte offset of the MDL in its first page */
-    ULONG Done;                 /* Bytes of the MDL already written */
-} DCSD_MDL_SOURCE, *PDCSD_MDL_SOURCE;
-
-/* Sector Index of the current run, through the P2 alias of its page; a
-   sector that straddles two pages is gathered in the transfer buffer */
+/* Sector Index of the current run, through the P1 (fast) or P2 alias of
+   its page; a sector that straddles two pages is gathered in the transfer
+   buffer */
 static
 const uint8_t *
 DcSdMdlSource(
@@ -217,17 +297,17 @@ DcSdMdlSource(
     PDCSD_MDL_SOURCE Source = Context;
     ULONG Position = Source->Offset + Source->Done + Index * DCSD_SECTOR_SIZE;
     ULONG InPage = Position & (PAGE_SIZE - 1);
+    ULONG_PTR Physical = (Source->Page[Position >> PAGE_SHIFT] << PAGE_SHIFT) + InPage;
+    ULONG_PTR Next;
     ULONG First;
 
     if (InPage + DCSD_SECTOR_SIZE <= PAGE_SIZE)
-        return DCSD_P2((Source->Page[Position >> PAGE_SHIFT] << PAGE_SHIFT) + InPage);
+        return Source->Cached ? DCSD_P1(Physical) : DCSD_P2(Physical);
 
     First = PAGE_SIZE - InPage;
-    RtlCopyMemory(DcSdBuffer,
-                  DCSD_P2((Source->Page[Position >> PAGE_SHIFT] << PAGE_SHIFT) + InPage),
-                  First);
-    RtlCopyMemory(DcSdBuffer + First,
-                  DCSD_P2(Source->Page[(Position >> PAGE_SHIFT) + 1] << PAGE_SHIFT),
+    Next = Source->Page[(Position >> PAGE_SHIFT) + 1] << PAGE_SHIFT;
+    RtlCopyMemory(DcSdBuffer, Source->Cached ? DCSD_P1(Physical) : DCSD_P2(Physical), First);
+    RtlCopyMemory(DcSdBuffer + First, Source->Cached ? DCSD_P1(Next) : DCSD_P2(Next),
                   DCSD_SECTOR_SIZE - First);
     return DcSdBuffer;
 }
@@ -243,8 +323,10 @@ DcSdWriteFromMdl(
     DCSD_MDL_SOURCE Source;
     ULONG Done, Count, Retries;
 
-    /* Dirty cached data to memory first (see the top of this file) */
-    KeFlushIoBuffers(Mdl, FALSE, TRUE);
+    /* Dirty cached data to memory first, the lines dropped for the fast
+       transfers, which read through P1 (see the top of this file) */
+    Source.Cached = DcSdFast() ? TRUE : FALSE;
+    KeFlushIoBuffers(Mdl, Source.Cached, TRUE);
 
     Source.Page = MmGetMdlPfnArray(Mdl);
     Source.Offset = MmGetMdlByteOffset(Mdl);
@@ -253,6 +335,7 @@ DcSdWriteFromMdl(
     {
         Count = min((Length - Done) >> DCSD_SECTOR_SHIFT, DCSD_WRITE_SECTORS);
         Source.Done = Done;
+        DcSdStatistics.Commands++;
 
         Retries = DcSdRetryCount();
         if (DcSdWriteBlocksFrom((ULONG)Sector, Count, DcSdMdlSource, &Source) != 0 &&
@@ -285,6 +368,59 @@ DcSdCompleteRequest(
     return Status;
 }
 
+/* Microseconds since Start */
+static
+ULONG
+DcSdUs(
+    _In_ LARGE_INTEGER Start)
+{
+    LARGE_INTEGER Now = KeQueryPerformanceCounter(NULL);
+
+    return (ULONG)(((ULONGLONG)(Now.QuadPart - Start.QuadPart) * 1000000) /
+                   DcSdFrequency.QuadPart);
+}
+
+/* IOCTL_DCSD_CONTROL (drivers/sh4/dcsd.h) */
+static
+NTSTATUS
+DcSdControl(
+    _Inout_ PIRP Irp,
+    _In_ ULONG InputLength,
+    _In_ ULONG OutputLength)
+{
+    PVOID Buffer = Irp->AssociatedIrp.SystemBuffer;
+    ULONG Command = DCSD_CONTROL_QUERY;
+
+    if (InputLength >= sizeof(ULONG))
+        Command = *(PULONG)Buffer;
+    if (OutputLength < sizeof(DCSD_STATISTICS))
+        return DcSdCompleteRequest(Irp, STATUS_BUFFER_TOO_SMALL, 0);
+
+    KeAcquireGuardedMutex(&DcSdLock);
+    switch (Command)
+    {
+        case DCSD_CONTROL_FAST_ON:
+            DcSdSetFast(1);
+            break;
+        case DCSD_CONTROL_FAST_OFF:
+            DcSdSetFast(0);
+            break;
+        case DCSD_CONTROL_RESET:
+            RtlZeroMemory(&DcSdStatistics, sizeof(DcSdStatistics));
+            break;
+    }
+    DcSdStatistics.Fast = DcSdFast();
+    DcSdStatistics.Port = DcSdGetPort();
+    DcSdStatistics.Dma = DcSdDmaEnabled();
+    DcSdStatistics.Crc = DcSdCrcEnabled();
+    if (Command == DCSD_CONTROL_RESET)
+        DcSdRetryBase = DcSdRetryCount();
+    DcSdStatistics.Retries = DcSdRetryCount() - DcSdRetryBase;
+    RtlCopyMemory(Buffer, &DcSdStatistics, sizeof(DCSD_STATISTICS));
+    KeReleaseGuardedMutex(&DcSdLock);
+    return DcSdCompleteRequest(Irp, STATUS_SUCCESS, sizeof(DCSD_STATISTICS));
+}
+
 static
 NTSTATUS
 NTAPI
@@ -307,6 +443,7 @@ DcSdReadWrite(
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
     ULONGLONG Offset = Stack->Parameters.Read.ByteOffset.QuadPart;
     ULONG Length = Stack->Parameters.Read.Length;
+    LARGE_INTEGER Start;
     NTSTATUS Status;
 
     if ((Offset | Length) & (DCSD_SECTOR_SIZE - 1))
@@ -321,17 +458,24 @@ DcSdReadWrite(
         return DcSdCompleteRequest(Irp, STATUS_INVALID_PARAMETER, 0);
 
     KeAcquireGuardedMutex(&DcSdLock);
+    Start = KeQueryPerformanceCounter(NULL);
     if (Stack->MajorFunction == IRP_MJ_WRITE)
     {
         Status = DcSdWriteFromMdl(Irp->MdlAddress,
                                   Extension->StartingSector + (Offset >> DCSD_SECTOR_SHIFT),
                                   Length);
+        DcSdStatistics.Writes++;
+        DcSdStatistics.WriteSectors += Length >> DCSD_SECTOR_SHIFT;
+        DcSdStatistics.WriteUs += DcSdUs(Start);
     }
     else
     {
         Status = DcSdReadToMdl(Irp->MdlAddress,
                                Extension->StartingSector + (Offset >> DCSD_SECTOR_SHIFT),
                                Length);
+        DcSdStatistics.Reads++;
+        DcSdStatistics.ReadSectors += Length >> DCSD_SECTOR_SHIFT;
+        DcSdStatistics.ReadUs += DcSdUs(Start);
     }
     KeReleaseGuardedMutex(&DcSdLock);
 
@@ -422,6 +566,10 @@ DcSdDeviceControl(
         case IOCTL_DISK_IS_WRITABLE:
             return DcSdCompleteRequest(Irp, STATUS_SUCCESS, 0);
 
+        case IOCTL_DCSD_CONTROL:
+            return DcSdControl(Irp, Stack->Parameters.DeviceIoControl.InputBufferLength,
+                               OutputLength);
+
         default:
             DPRINT("DcSd: IOCTL %lx not supported\n", Code);
             return DcSdCompleteRequest(Irp, STATUS_INVALID_DEVICE_REQUEST, 0);
@@ -506,6 +654,8 @@ DcSdDriverEntry(
     UNREFERENCED_PARAMETER(RegistryPath);
 
     KeInitializeGuardedMutex(&DcSdLock);
+    KeQueryPerformanceCounter(&DcSdFrequency);
+    DcSdReadSettings();
 
     DcSdSelectPort((KiSh4BootSdPort == DC_SD_PORT_SCIF) ? DC_SD_PORT_SCIF : DC_SD_PORT_SCI);
     if (DcSdInit() != 0 || DcSdReadCapacity(&DcSdSectorCount) != 0)
@@ -575,10 +725,12 @@ DcSdDriverEntry(
         }
     }
 
-    DPRINT1("DcSd: SD card on %s, %s, %lu MB, signature %08lx, %lu partition(s), CRC %s\n",
+    DPRINT1("DcSd: SD card on %s, %s, %lu MB, signature %08lx, %lu partition(s), CRC %s, "
+            "DMA %s, fast transfers %s\n",
             (DcSdGetPort() == DC_SD_PORT_SCIF) ? "SCIF" : "SCI",
             DcSdStatus(), DcSdSectorCount / 2048, DcSdSignature, Partitions,
-            DcSdCrcEnabled() ? "checked" : "unchecked");
+            DcSdCrcEnabled() ? "checked" : "unchecked", DcSdDmaEnabled() ? "on" : "off",
+            DcSdFast() ? "on" : "off");
     return STATUS_SUCCESS;
 }
 

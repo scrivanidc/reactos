@@ -239,7 +239,7 @@ static void DcLabel(const char *Label)
 }
 
 /*
- * How fast the card reads on its port with the stub's transfers (no DMA):
+ * How fast the card reads on its port with the stub's transfers (DMA on the SCI):
  * 64 KB from sector 0, 8 sectors per command, timed with TMU2 at Pphi/4
  * (12.5 MHz; the HAL owns TMU0 and TMU1, TMU2 is stopped again after).
  * On screen, since a card on the SCIF leaves no serial output.
@@ -606,6 +606,7 @@ static void DcReportSdCard(int SpeedTest)
         }
     }
     DcLdrSetSdPort(DcSdGetPort());
+    DcSdEnableDma();                    /* SCI only; the SCIF has no DMA */
     DcSdFound = 1;
     DcSdOnScif = (DcSdGetPort() == DC_SD_PORT_SCIF);
     DcPrintf("%s", DcSdStatus());

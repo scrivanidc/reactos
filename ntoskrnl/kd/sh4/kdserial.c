@@ -16,8 +16,10 @@
 
 /* The SCIF divides Pphi (50 MHz) by 32 * (SCBRR2 + 1): 115200 baud comes
    out 4.3% off (120192), which USB serial adapters (FT232R) do not
-   receive; 57600 is 0.5% off (57870) */
-#define SCIF_DEFAULT_BAUD_RATE  57600
+   receive; 57600 is 0.5% off (57870). 781250 (SCBRR2 = 1) is exact, the
+   rate dcload-serial loads the kernel at: every byte of the log keeps the
+   processor waiting (polled output), 13.5 times shorter than at 57600. */
+#define SCIF_DEFAULT_BAUD_RATE  781250
 
 /* SCFSR2 bits */
 #define SCFSR2_ER               0x0080

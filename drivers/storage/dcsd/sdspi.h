@@ -43,6 +43,15 @@ int DcSdDmaEnabled(void);
 int DcSdReadBlocks(uint32_t Block, unsigned Count, void *Buffer);
 int DcSdWriteBlocks(uint32_t Block, unsigned Count, const void *Buffer);
 
+/* The same read, block Index into Target(Context, Index) (best: P1 and
+   32-byte aligned, which DMA fills directly) */
+typedef uint8_t *(*DC_SD_BLOCK_TARGET)(void *Context, unsigned Index);
+int DcSdReadBlocksTo(uint32_t Block, unsigned Count, DC_SD_BLOCK_TARGET Target, void *Context);
+
+/* The fast transfers (on by default; off: the earlier ones, to compare) */
+void DcSdSetFast(int On);
+int DcSdFast(void);
+
 /* The same, each block from Source(Context, Index), which may return the
    same scratch buffer every time (a block is sent before the next call) */
 typedef const uint8_t *(*DC_SD_BLOCK_SOURCE)(void *Context, unsigned Index);
