@@ -674,7 +674,22 @@ MiSessionCreateInternal(OUT PULONG SessionId)
     KeReleaseGuardedMutex(&MiSessionIdMutex);
 
     /* Reserve the global PTEs */
+#if defined(_M_SH)
+    /*
+     * The session data pages are written through both MmSessionSpace and
+     * SessionGlobal. On the SH-4 a mapping whose cache color differs from
+     * its page's color is made uncached (mm/ARM3/sh4/init.c), and a cached
+     * alias next to an uncached one is not coherent: a dirty line of the
+     * cached one, written back later, puts its stale bytes over what the
+     * uncached one wrote (seen as a zero SessionGlobal->ProcessList in
+     * MiSessionAddProcess). Give the global PTEs and the pages the colors
+     * of the MmSessionSpace addresses, so both mappings are cached alike.
+     */
+    SessionPte = MiSh4ReserveColoredSystemPtes(MiSessionDataPages,
+                                               MI_SH4_ADDRESS_COLOR(MmSessionSpace));
+#else
     SessionPte = MiReserveSystemPtes(MiSessionDataPages, SystemPteSpace);
+#endif
     ASSERT(SessionPte != NULL);
 
     /* Acquire the PFN lock while we set everything up */
@@ -686,7 +701,11 @@ MiSessionCreateInternal(OUT PULONG SessionId)
     {
         /* Get a zeroed colored zero page */
         MI_SET_USAGE(MI_USAGE_INIT_MEMORY);
+#if defined(_M_SH)
+        Color = MI_SH4_ADDRESS_COLOR((PUCHAR)MmSessionSpace + i * PAGE_SIZE);
+#else
         Color = MI_GET_NEXT_COLOR();
+#endif
         DataPage[i] = MiRemoveZeroPageSafe(Color);
         if (!DataPage[i])
         {

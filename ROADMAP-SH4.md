@@ -520,13 +520,24 @@ PORTING-SH4.md, history in `git log`):
     (Services\DcG1 SelfTest; the check of reads in pieces stays, over
     64 KB). dcwin32 drag accepts a window a pixel off (it waited 3 s).
 * SD card speed on the SCIF (console-confirmed, same build, tag
-  console-ok-sd-scif), the system booted from that card through GDEMU
+  console-ok-sd-scif-speed), the system booted from that card through GDEMU
   (DreamShell: SD IO read 735 KB/s, file system write 1194, read 735):
   SD IO read 672 KB/s (499 before), file system write 1127 KB/s (940),
   read 653 KB/s (572), 89-94% of DreamShell. The bit loop is the same as
   KallistiOS's (two port writes and a read a bit, nothing in between);
   the rest is the system itself running from the same card during the
   test (paging, its own reads) and the profile interrupts.
+* PSEH cleanup (console-confirmed, tag console-ok-pseh-cleanup): the
+  bring-up check of the user-mode SEH frame list (_SEH2_SH4_CHECK_FRAMES)
+  is off, so every user-mode binary changed. The new layout exposed a cache
+  alias in session creation: the session data pages were mapped at
+  MmSessionSpace (color 0) and through global system PTEs of another color,
+  one cached and one uncached, and a dirty line of the cached one wrote
+  stale zeros over SessionGlobal->ProcessList (an assertion in
+  MmAccessFault from MiSessionAddProcess when csrss joined the session).
+  The global PTEs and the pages now take the colors of the MmSessionSpace
+  addresses. The kernel's early serial port uses the default rate
+  (781250), so the boot marker line reads right.
 
 ### Open issues (found in the stage 3 tests)
 

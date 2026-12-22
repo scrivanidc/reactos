@@ -277,7 +277,7 @@ KiInitializeSystem(
     }
     if (KiSh4BootSdPort == 0)
     {
-        KiSh4EarlyPort.BaudRate = 57600;
+        KiSh4EarlyPort.BaudRate = 0;    /* The default rate (kdserial.c) */
         KiSh4EarlyPortReady = KdPortInitializeEx(&KiSh4EarlyPort, 0);
     }
     /* Else the SD card owns the serial port's pins: no serial output */
