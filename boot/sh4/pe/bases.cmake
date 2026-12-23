@@ -120,4 +120,9 @@ set(SH4_PE_BASE_dhcpcsvc         0x7A6D0000)  #  new in stage 7,     256 KB slot
 set(SH4_PE_BASE_dnsapi           0x7A690000)  #  new in stage 7,     256 KB slot
 set(SH4_PE_BASE_dnsrslvr         0x7A670000)  #  new in stage 7,     128 KB slot
 set(SH4_PE_BASE_wsock32          0x7A660000)  #  new in stage 7,      64 KB slot
+set(SH4_PE_BASE_w32time          0x7A640000)  #   36 KB image,  128 KB slot
+set(SH4_PE_BASE_timedate         0x7A5B0000)  #  272 KB image,  448 KB slot
+set(SH4_PE_BASE_ncpa             0x7A620000)  #   24 KB image,   64 KB slot
+set(SH4_PE_BASE_netcfgx          0x7A560000)  #  188 KB image,  320 KB slot
+set(SH4_PE_BASE_netshell         0x7A500000)  #  240 KB image,  384 KB slot
 set(SH4_PE_BASE_mmsys            0x7A890000)  #  460 KB image,  640 KB slot

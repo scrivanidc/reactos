@@ -1896,6 +1896,21 @@ MiFlushTbAndCapture(IN PMMVAD FoundVad,
                                   PreviousPte.u.Hard.PageFrameNumber);
     }
 
+#if defined(_M_SH)
+    /* The Dirty bit is the hardware write enable, set by the first write
+       (KiSh4HandleInitialPageWrite) without the PFN; the trimmer reads it
+       (sh4/trim.c). Dropped here, the writes made so far would go with a
+       page that looks clean, and the paging file copy come back instead. */
+    if (PreviousPte.u.Hard.Dirty)
+    {
+        if (TempPte.u.Hard.Write)
+            TempPte.u.Hard.Dirty = 1;
+        else
+            Pfn1->u3.e1.Modified = 1;
+    }
+    MiSh4NotePfn(PreviousPte.u.Hard.PageFrameNumber, 'C');
+#endif
+
     //
     // Write the new PTE, making sure we are only changing the bits
     //

@@ -206,6 +206,7 @@ set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     mmsys mciwave msvfw32 mciavi32 iccvid msrle32 msvidc32
     sndvol32 sndrec32 mplay32 winmine osk
     ws2_32 ws2help msafd wshtcpip mswsock wsock32 iphlpapi dhcpcsvc dnsapi dnsrslvr
+    w32time timedate ncpa netcfgx netshell
     ping ipconfig route)
 set(DC_SDCARD_DRIVERS null dcvideo dcmaple npfs cdfs dcaica ndis dcbba tcpip afd)
 

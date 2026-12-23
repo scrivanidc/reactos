@@ -32,6 +32,9 @@
 /* sdk/lib/rtl/sh4/debug_asm.S: the trapa of DbgBreakPointWithStatus */
 VOID NTAPI RtlpBreakWithStatusInstruction(VOID);
 
+/* Diagnostic (mm/ARM3/sh4/pagewrt.c) */
+VOID NTAPI MmSh4ReportUserPage(_In_ PVOID Address);
+
 #if KI_SH4_CONTINUE_AFTER_BREAKPOINT
 /* To the debug port, and to the screen once the boot video driver owns it
    (debugger output is buffered) */
@@ -721,6 +724,10 @@ KiDispatchException(IN PEXCEPTION_RECORD ExceptionRecord,
                   (ExceptionRecord->ExceptionInformation[0] == BREAKPOINT_BREAK))))
             {
                 KiSh4ReportUserFault(ExceptionRecord, &Context);
+
+                /* Diagnostic: the stack pages, where a value went stale */
+                MmSh4ReportUserPage((PVOID)Context.R15);
+                MmSh4ReportUserPage((PVOID)(Context.R15 + PAGE_SIZE));
             }
             else
             {

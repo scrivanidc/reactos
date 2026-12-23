@@ -711,8 +711,18 @@ MmMapLockedPagesSpecifyCache(IN PMDL Mdl,
         // Reserve the PTEs
         //
 #if defined(_M_SH)
-        /* In the cache color of the first page */
+        /* A buffer that has a virtual address (a user buffer, the pool):
+           in the cache color of that address. Each page of the mapping is
+           then cached exactly when the buffer's own mapping of it is, and
+           shares its cache lines. A user page of another color than its
+           frame is mapped uncached (MiSh4PrepareValidPte): a cached alias
+           would keep the kernel's writes (an IRP's output, tcpip's query
+           context written back into a request on the user's stack) in
+           dirty lines, written back over the user's later stores to the
+           page. Pages without an address: in the color of the first one. */
         PointerPte = MiSh4ReserveColoredSystemPtes(PageCount,
+                                                   Mdl->StartVa ?
+                                                   MI_SH4_CACHE_COLOR(Mdl->StartVa) :
                                                    (ULONG)(MdlPages[0] & (MI_SH4_CACHE_COLORS - 1)));
 #else
         PointerPte = MiReserveSystemPtes(PageCount, SystemPteSpace);
@@ -784,6 +794,11 @@ MmMapLockedPagesSpecifyCache(IN PMDL Mdl,
             //
             TempPte.u.Hard.PageFrameNumber = *MdlPages;
             MI_WRITE_VALID_PTE(PointerPte++, TempPte);
+#if defined(_M_SH)
+            /* Diagnostic: a user page that the kernel maps */
+            if (Mdl->StartVa && (Mdl->StartVa <= MM_HIGHEST_USER_ADDRESS))
+                MiSh4NotePfn(*MdlPages, PointerPte[-1].u.Hard.Cached ? 'M' : 'm');
+#endif
         } while (++MdlPages < LastPage);
 
         //

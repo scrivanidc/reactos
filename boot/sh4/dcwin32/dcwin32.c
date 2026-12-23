@@ -1118,11 +1118,27 @@ typedef HRESULT (WINAPI *PDC_DLL_REGISTER_SERVER)(VOID);
    (syssetup, RegisterDlls), for COM between processes */
 static const PCSTR DcShellDlls[] = { "shell32.dll", "shdocvw.dll" /* 1 */, "browseui.dll",
                                      "windowscodecs.dll", "fontext.dll", "zipfldr.dll",
-                                     "ole32.dll", "oleaut32.dll" };
+                                     "ole32.dll", "oleaut32.dll", "netshell.dll",
+                                     "netcfgx.dll" };
 
 /* Where dcwin32 notes what the registration was made from */
 #define DC_PORT_KEY             "SOFTWARE\\ReactOS-DC"
 #define DC_SHELL_STAMP_VALUE    "ShellRegistration"
+
+/* A file's time for a stamp, as the FAT directory keeps it (local time):
+   NT reports it converted with the current time zone, so that choosing
+   another zone would make every file look new (and redo the network
+   registry, the shell registration and the shortcuts in one boot) */
+static
+VOID
+DcStampFileTime(
+    _Inout_ FILETIME *Time)
+{
+    FILETIME Local;
+
+    if (FileTimeToLocalFileTime(Time, &Local))
+        *Time = Local;
+}
 
 /* The size and time of each shell DLL: a new build of one of them is
    registered again */
@@ -1147,6 +1163,7 @@ DcShellStamp(
         ZeroMemory(&Data, sizeof(Data));
         _snprintf(Path + Directory, sizeof(Path) - Directory, "\\%s", DcShellDlls[Index]);
         GetFileAttributesExA(Path, GetFileExInfoStandard, &Data);
+        DcStampFileTime(&Data.ftLastWriteTime);
         Written = _snprintf(Stamp + Length, Size - Length, "%s %lu %08lx%08lx;",
                             DcShellDlls[Index], Data.nFileSizeLow,
                             Data.ftLastWriteTime.dwHighDateTime,
@@ -1403,6 +1420,7 @@ DcShortcutsStamp(
         return;
     lstrcpyW(Path + Length, L"\\inf\\shortcuts.inf");
     GetFileAttributesExW(Path, GetFileExInfoStandard, &Data);
+    DcStampFileTime(&Data.ftLastWriteTime);
 
     for (Pass = 0; Pass < 2; Pass++)
     {
@@ -3509,6 +3527,7 @@ DcPrepareNetwork(VOID)
         DcPrint("dcwin32: network drivers on the card, but no inf\\dcnet.inf\r\n");
         return;
     }
+    DcStampFileTime(&Data.ftLastWriteTime);
     _snprintf(Stamp, sizeof(Stamp), "dcnet.inf %lu %08lx%08lx", Data.nFileSizeLow,
               Data.ftLastWriteTime.dwHighDateTime, Data.ftLastWriteTime.dwLowDateTime);
     Stamp[sizeof(Stamp) - 1] = ANSI_NULL;

@@ -3,7 +3,8 @@
 ; PROJECT:     ReactOS SH-4 (Sega Dreamcast) port
 ; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
 ; PURPOSE:     The registry of the network: the Broadband Adapter, TCP/IP,
-;              AFD, the Winsock catalogs, the DHCP and DNS clients
+;              AFD, the Winsock catalogs, the DHCP, DNS and time clients, the
+;              default time zone
 ; COPYRIGHT:   Copyright 2026 ReactOS SH-4 port contributors
 ;
 ; What ReactOS setup and the network class installer (netcfgx) write when
@@ -77,8 +78,53 @@ HKLM,"SYSTEM\CurrentControlSet\Services\DnsCache","DisplayName",0x00000000,"DNS 
 HKLM,"SYSTEM\CurrentControlSet\Services\DnsCache","Description",0x00000000,"Resolves and caches DNS names"
 HKLM,"SYSTEM\CurrentControlSet\Services\DnsCache","DependOnService",0x00010000,"Tcpip","Afd"
 HKLM,"SYSTEM\CurrentControlSet\Services\DnsCache\Parameters","ServiceDll",0x00020000,"%SystemRoot%\system32\dnsrslvr.dll"
+; The time client (svchost -k netsvcs), what w32time's DllRegisterServer
+; makes, but started on demand only: the clock is the console's, set in
+; its BIOS. "Update now" in the Internet Time page of the Date and Time
+; applet sets it from the NTP server, in the applet (W32TimeSyncNow),
+; and the HAL writes it back to the console's clock.
+HKLM,"SYSTEM\CurrentControlSet\Services\W32Time","Type",0x00010001,0x20
+HKLM,"SYSTEM\CurrentControlSet\Services\W32Time","Start",0x00010001,3
+HKLM,"SYSTEM\CurrentControlSet\Services\W32Time","ErrorControl",0x00010001,1
+HKLM,"SYSTEM\CurrentControlSet\Services\W32Time","Group",0x00000000,"Time"
+HKLM,"SYSTEM\CurrentControlSet\Services\W32Time","ImagePath",0x00020000,"%SystemRoot%\system32\svchost.exe -k netsvcs"
+HKLM,"SYSTEM\CurrentControlSet\Services\W32Time","ObjectName",0x00000000,"LocalSystem"
+HKLM,"SYSTEM\CurrentControlSet\Services\W32Time","DisplayName",0x00000000,"Windows Time"
+HKLM,"SYSTEM\CurrentControlSet\Services\W32Time","Description",0x00000000,"Sets the clock from an Internet time server, when asked to"
+HKLM,"SYSTEM\CurrentControlSet\Services\W32Time","DependOnService",0x00010000,"Tcpip","Afd"
+HKLM,"SYSTEM\CurrentControlSet\Services\W32Time\Parameters","ServiceDll",0x00020000,"%SystemRoot%\system32\w32time.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\W32Time\Parameters","ServiceMain",0x00000000,"SvchostEntry_W32Time"
+HKLM,"SYSTEM\CurrentControlSet\Services\W32Time\Parameters","Type",0x00000000,"NoSync"
+HKLM,"SYSTEM\CurrentControlSet\Services\W32Time\TimeProviders\NtpClient","SpecialPollInterval",0x00010001,14400
+; Time zones. UTC, the neutral one, is missing from the list of
+; hivesft.inf: added. Brasilia has had no daylight saving time since 2019
+; (the list still moves it an hour ahead from November to February).
+; TZI: Bias, StandardBias, DaylightBias, StandardDate, DaylightDate.
+HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\UTC","Display",0x00000000,"(UTC) Coordinated Universal Time"
+HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\UTC","Dlt",0x00000000,"Coordinated Universal Time"
+HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\UTC","Std",0x00000000,"Coordinated Universal Time"
+HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\UTC","Index",0x00010001,0x80000000
+HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\UTC","TZI",0x00000001,\
+0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,\
+0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,\
+0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00
+HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Time Zones\E. South America Standard Time","TZI",0x00000001,\
+0xb4,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xc4,0xff,0xff,0xff,\
+0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,\
+0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00
+; The zone of a new system: UTC, the console's clock read as is. Not
+; over the user's choice (0x2: no clobber).
+HKLM,"SYSTEM\CurrentControlSet\Control\TimeZoneInformation","Bias",0x00010003,0
+HKLM,"SYSTEM\CurrentControlSet\Control\TimeZoneInformation","StandardName",0x00000002,"Coordinated Universal Time"
+HKLM,"SYSTEM\CurrentControlSet\Control\TimeZoneInformation","StandardBias",0x00010003,0
+HKLM,"SYSTEM\CurrentControlSet\Control\TimeZoneInformation","StandardStart",0x00000003,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00
+HKLM,"SYSTEM\CurrentControlSet\Control\TimeZoneInformation","DaylightName",0x00000002,"Coordinated Universal Time"
+HKLM,"SYSTEM\CurrentControlSet\Control\TimeZoneInformation","DaylightBias",0x00010003,0
+HKLM,"SYSTEM\CurrentControlSet\Control\TimeZoneInformation","DaylightStart",0x00000003,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00
+HKLM,"SYSTEM\CurrentControlSet\Control\TimeZoneInformation","TimeZoneKeyName",0x00000002,"UTC"
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SvcHost","netsvcs",0x00010008,"DHCP"
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SvcHost","netsvcs",0x00010008,"DnsCache"
+HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SvcHost","netsvcs",0x00010008,"W32Time"
 
 [DcNetwork.Adapter]
 ; The driver key of Root\DC_BBA\0000 (its Driver value names it): what
@@ -103,6 +149,23 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Network\{4D36E972-E325-11CE-BFC1-08002BE1
 
 [DcNetwork.Tcpip]
 ; TCP/IP bound to the adapter, its address from DHCP
+; The TCP/IP component of INetCfg (netcfgx), what its installer writes
+; from nettcpip.inf: a connection's properties list it, its Ndi ClsId
+; (in netcfgx) gives the TCP/IP properties
+HKLM,"SYSTEM\CurrentControlSet\Control\Network\{4D36E975-E325-11CE-BFC1-08002BE10318}\{6D2C1A10-9E3B-4C1F-8B7A-DC00BBA00002}","Characteristics",0x00010001,0xA0
+HKLM,"SYSTEM\CurrentControlSet\Control\Network\{4D36E975-E325-11CE-BFC1-08002BE10318}\{6D2C1A10-9E3B-4C1F-8B7A-DC00BBA00002}","ComponentId",0x00000000,"MS_TCPIP"
+HKLM,"SYSTEM\CurrentControlSet\Control\Network\{4D36E975-E325-11CE-BFC1-08002BE10318}\{6D2C1A10-9E3B-4C1F-8B7A-DC00BBA00002}","Description",0x00000000,"Internet Protocol (TCP/IP)"
+HKLM,"SYSTEM\CurrentControlSet\Control\Network\{4D36E975-E325-11CE-BFC1-08002BE10318}\{6D2C1A10-9E3B-4C1F-8B7A-DC00BBA00002}","InfPath",0x00000000,"nettcpip.inf"
+HKLM,"SYSTEM\CurrentControlSet\Control\Network\{4D36E975-E325-11CE-BFC1-08002BE10318}\{6D2C1A10-9E3B-4C1F-8B7A-DC00BBA00002}","InfSection",0x00000000,"MS_TCPIP.PrimaryInstall"
+HKLM,"SYSTEM\CurrentControlSet\Control\Network\{4D36E975-E325-11CE-BFC1-08002BE10318}\{6D2C1A10-9E3B-4C1F-8B7A-DC00BBA00002}\Ndi","ClsId",0x00000000,"{A907657F-6FDF-11D0-8EFB-00C04FD912B2}"
+HKLM,"SYSTEM\CurrentControlSet\Control\Network\{4D36E975-E325-11CE-BFC1-08002BE10318}\{6D2C1A10-9E3B-4C1F-8B7A-DC00BBA00002}\Ndi","HelpText",0x00000000,"Transmission Control Protocol/Internet Protocol. The default wide area network protocol that provides communication across diverse interconnected networks."
+HKLM,"SYSTEM\CurrentControlSet\Control\Network\{4D36E975-E325-11CE-BFC1-08002BE10318}\{6D2C1A10-9E3B-4C1F-8B7A-DC00BBA00002}\Ndi","Service",0x00000000,"Tcpip"
+HKLM,"SYSTEM\CurrentControlSet\Control\Network\{4D36E975-E325-11CE-BFC1-08002BE10318}\{6D2C1A10-9E3B-4C1F-8B7A-DC00BBA00002}\Ndi","CoServices",0x00010000,"Tcpip","Dhcp","Dnscache"
+HKLM,"SYSTEM\CurrentControlSet\Control\Network\{4D36E975-E325-11CE-BFC1-08002BE10318}\{6D2C1A10-9E3B-4C1F-8B7A-DC00BBA00002}\Ndi\Interfaces","UpperRange",0x00000000,"tdi"
+HKLM,"SYSTEM\CurrentControlSet\Control\Network\{4D36E975-E325-11CE-BFC1-08002BE10318}\{6D2C1A10-9E3B-4C1F-8B7A-DC00BBA00002}\Ndi\Interfaces","LowerRange",0x00000000,"ndis4,ndis5"
+HKLM,"SOFTWARE\Classes\CLSID\{A907657F-6FDF-11D0-8EFB-00C04FD912B2}","",0x00000000,"TCP/IP Configuration Notify Object"
+HKLM,"SOFTWARE\Classes\CLSID\{A907657F-6FDF-11D0-8EFB-00C04FD912B2}\InProcServer32","",0x00000000,"netcfgx.dll"
+HKLM,"SOFTWARE\Classes\CLSID\{A907657F-6FDF-11D0-8EFB-00C04FD912B2}\InProcServer32","ThreadingModel",0x00000000,"Both"
 HKLM,"SYSTEM\CurrentControlSet\Services\Tcpip\Linkage","Bind",0x00010000,"\Device\{6D2C1A10-9E3B-4C1F-8B7A-DC00BBA00001}"
 HKLM,"SYSTEM\CurrentControlSet\Services\Tcpip\Linkage","Export",0x00010000,"\Device\Tcpip_{6D2C1A10-9E3B-4C1F-8B7A-DC00BBA00001}"
 HKLM,"SYSTEM\CurrentControlSet\Services\Tcpip\Linkage","Route",0x00010000,"{6D2C1A10-9E3B-4C1F-8B7A-DC00BBA00001}"

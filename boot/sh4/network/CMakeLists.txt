@@ -398,3 +398,132 @@ sh4_cmdutil(ipconfig DIR ${NETAPPS_DIR}/ipconfig SOURCES ipconfig.c
 sh4_cmdutil(route DIR ${NETAPPS_DIR}/route SOURCES route.c
     DEFINITIONS _CRT_NON_CONFORMING_SWPRINTFS
     IMPORTS ws2_32 iphlpapi advapi32 msvcrt kernel32 ntdll)
+
+#
+# The network's user interface: the time client and the Date and Time
+# applet, Network Connections (netshell, the Control Panel's folder of
+# connections, with their status and properties) and the network
+# configuration objects it opens (netcfgx: the components of a
+# connection, the TCP/IP properties). The C++ module is built as those
+# of boot/sh4/shellext.
+#
+set(ATL_DIR ${REACTOS_SOURCE_DIR}/sdk/lib/atl)
+set(CPP_INCLUDE ${REACTOS_SOURCE_DIR}/sdk/include/c++)
+set(CPL_DIR ${REACTOS_SOURCE_DIR}/dll/cpl)
+
+# w32time.dll (the Windows Time service, in svchost -k netsvcs, and
+# W32TimeSyncNow for the Date and Time applet)
+set(W32TIME_DIR ${REACTOS_SOURCE_DIR}/base/services/w32time)
+add_library(sh4_w32time_objs OBJECT ${W32TIME_DIR}/w32time.c ${W32TIME_DIR}/ntpclient.c
+    ${W32TIME_DIR}/register.c)
+target_compile_definitions(sh4_w32time_objs PRIVATE UNICODE _UNICODE)
+target_include_directories(sh4_w32time_objs PRIVATE ${W32TIME_DIR})
+set_target_properties(sh4_w32time_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_w32time_objs psdk xdk)
+
+sh4_pe_module(w32time
+    DLL
+    FILE w32time.dll
+    BASE 0x70210000
+    ENTRY _DllMain
+    SUBSYSTEM console
+    SPEC ${W32TIME_DIR}/w32time.spec
+    OBJECTS sh4_w32time_objs
+    IMPORTS ws2_32 advapi32 msvcrt user32 kernel32 ntdll
+    RESOURCES ${W32TIME_DIR}/w32time.rc)
+
+# timedate.cpl (Date and Time: date, time, time zone, Internet time)
+set(TZLIB_DIR ${REACTOS_SOURCE_DIR}/sdk/lib/tzlib)
+add_library(sh4_um_tzlib OBJECT ${TZLIB_DIR}/tzlib.c)
+target_compile_definitions(sh4_um_tzlib PRIVATE UNICODE _UNICODE)
+set_target_properties(sh4_um_tzlib PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_um_tzlib psdk xdk)
+
+set(TIMEDATE_DIR ${CPL_DIR}/timedate)
+sh4_sources_from(TIMEDATE_SOURCE ${TIMEDATE_DIR}/CMakeLists.txt)
+add_library(sh4_timedate_objs OBJECT ${TIMEDATE_SOURCE})
+target_compile_definitions(sh4_timedate_objs PRIVATE UNICODE _UNICODE)
+target_include_directories(sh4_timedate_objs PRIVATE ${TIMEDATE_DIR} ${TZLIB_DIR})
+set_target_properties(sh4_timedate_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_timedate_objs psdk xdk)
+
+sh4_pe_module(timedate
+    DLL
+    FILE timedate.cpl
+    BASE 0x70700000
+    ENTRY _DllMain
+    SUBSYSTEM windows
+    SPEC ${TIMEDATE_DIR}/timedate.spec
+    OBJECTS sh4_timedate_objs
+    LIBRARIES sh4_um_tzlib
+    IMPORTS w32time advapi32 user32 gdi32 comctl32 ws2_32 iphlpapi msvcrt kernel32 ntdll
+    RESOURCES ${TIMEDATE_DIR}/timedate.rc)
+
+# ncpa.cpl (Network Connections in the Control Panel: opens netshell's
+# folder)
+set(NCPA_DIR ${CPL_DIR}/ncpa)
+add_library(sh4_ncpa_objs OBJECT ${NCPA_DIR}/ncpa.c)
+target_compile_definitions(sh4_ncpa_objs PRIVATE UNICODE _UNICODE)
+set_target_properties(sh4_ncpa_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_ncpa_objs psdk xdk)
+
+sh4_pe_module(ncpa
+    DLL
+    FILE ncpa.cpl
+    BASE 0x72640000
+    ENTRY _DllMain
+    SUBSYSTEM windows
+    SPEC ${NCPA_DIR}/ncpa.spec
+    OBJECTS sh4_ncpa_objs
+    IMPORTS user32 advapi32 shell32 msvcrt kernel32)
+
+# netcfgx.dll (INetCfg: the network components and their bindings; the
+# TCP/IP properties pages)
+set(NETCFGX_DIR ${WIN32_DIR}/netcfgx)
+sh4_sources_from(NETCFGX_SOURCE ${NETCFGX_DIR}/CMakeLists.txt)
+add_library(sh4_netcfgx_objs OBJECT ${NETCFGX_SOURCE})
+target_compile_definitions(sh4_netcfgx_objs PRIVATE UNICODE _UNICODE)
+target_compile_options(sh4_netcfgx_objs PRIVATE -U_WIN32_WINNT -D_WIN32_WINNT=0x600)
+target_include_directories(sh4_netcfgx_objs PRIVATE ${NETCFGX_DIR} ${WINE_INCLUDE})
+set_target_properties(sh4_netcfgx_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_netcfgx_objs psdk xdk)
+
+sh4_pe_module(netcfgx
+    DLL
+    FILE netcfgx.dll
+    BASE 0x72550000
+    ENTRY _DllMain
+    SUBSYSTEM console
+    SPEC ${NETCFGX_DIR}/netcfgx.spec
+    OBJECTS sh4_netcfgx_objs
+    LIBRARIES sh4_um_uuid sh4_um_wine
+    IMPORTS rpcrt4 setupapi advapi32 iphlpapi dhcpcsvc ole32 user32 comctl32 ws2_32 msvcrt
+            kernel32 ntdll
+    RESOURCES ${NETCFGX_DIR}/netcfgx.rc)
+
+# netshell.dll (the Network Connections folder, a connection's status and
+# properties)
+set(NETSHELL_DIR ${REACTOS_SOURCE_DIR}/dll/shellext/netshell)
+sh4_sources_from(NETSHELL_SOURCE ${NETSHELL_DIR}/CMakeLists.txt CXX)
+add_library(sh4_netshell_objs OBJECT ${NETSHELL_SOURCE})
+target_compile_definitions(sh4_netshell_objs PRIVATE UNICODE _UNICODE _ATL_NO_EXCEPTIONS
+    _NETSHELL_)
+target_compile_options(sh4_netshell_objs PRIVATE -U_WIN32_WINNT -D_WIN32_WINNT=0x600
+    $<$<COMPILE_LANGUAGE:CXX>:-Wno-aligned-new>)
+target_include_directories(sh4_netshell_objs PRIVATE ${NETSHELL_DIR} ${ATL_DIR} ${CPP_INCLUDE}
+    ${PSEH_INCLUDE})
+set_target_properties(sh4_netshell_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_netshell_objs psdk xdk)
+
+sh4_pe_module(netshell
+    DLL
+    FILE netshell.dll
+    BASE 0x72210000
+    ENTRY __DllMainCRTStartup
+    SUBSYSTEM console
+    SPEC ${NETSHELL_DIR}/netshell.spec
+    OBJECTS sh4_netshell_objs
+    LIBRARIES sh4_um_crtinit sh4_um_cpprt sh4_um_wine sh4_um_uuid sh4_um_pseh
+    IMPORTS version iphlpapi gdi32 user32 advapi32 setupapi ws2_32 comctl32 msvcrt kernel32 ntdll
+    DELAY_IMPORTS ole32 oleaut32 shlwapi shell32
+    RESOURCES ${NETSHELL_DIR}/netshell.rc)

@@ -16,6 +16,9 @@
 #define NDEBUG
 #include <debug.h>
 
+/* Diagnostic (mm/ARM3/sh4/pagewrt.c) */
+VOID NTAPI MiSh4NotePfn(_In_ PFN_NUMBER PageFrameIndex, _In_ ULONG Event);
+
 /* Offsets hard-coded in trap.S */
 C_ASSERT(sizeof(KTRAP_FRAME) == 0x78);
 C_ASSERT(FIELD_OFFSET(KTRAP_FRAME, R0) == 0x00);
@@ -191,6 +194,8 @@ KiSh4HandleInitialPageWrite(
         return FALSE;
 
     Pte->u.Hard.Dirty = 1;
+    if (Pte->u.Hard.Owner)
+        MiSh4NotePfn(Pte->u.Hard.PageFrameNumber, 'd');
     KiSh4FlushTlbEntry((PVOID)TrapFrame->FaultAddress);
     return TRUE;
 }
@@ -272,10 +277,12 @@ KiSh4GrowUserStack(
         return FALSE;
     }
 
-    /* Commit from the faulting page up to the old limit (and the page at
-       it, so that a guard page there or just below becomes normal) */
+    /* Commit from the faulting page up to the old limit, the guard page
+       just below it included (it becomes normal). Not the page at the
+       limit: it is in use, and committing it again would only rewrite its
+       PTE (MiProtectVirtualMemory) under the code running on it. */
     Base = PAGE_ALIGN(Address);
-    Size = (ULONG_PTR)PAGE_ALIGN(Limit) + PAGE_SIZE - (ULONG_PTR)Base;
+    Size = (ULONG_PTR)PAGE_ALIGN(Limit) - (ULONG_PTR)Base;
     Status = ZwAllocateVirtualMemory(NtCurrentProcess(), &Base, 0, &Size,
                                      MEM_COMMIT, PAGE_READWRITE);
     if (!NT_SUCCESS(Status))

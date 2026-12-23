@@ -238,7 +238,7 @@ WINAPI
 W32TmServiceMain(DWORD argc, LPWSTR *argv)
 {
     LONG error;
-    DWORD dwInterval;
+    DWORD dwInterval, dwWait;
     HKEY hKey;
     WCHAR szData[8];
     DWORD cbData;
@@ -286,6 +286,7 @@ W32TmServiceMain(DWORD argc, LPWSTR *argv)
     {
         /* The default is NoSync */
         bNoSync = TRUE;
+        dwWait = dwInterval;
 
         /* TODO: Use RegNotifyChangeKeyValue() when implemented */
         if (RegOpenKeyExW(HKEY_LOCAL_MACHINE,
@@ -304,9 +305,11 @@ W32TmServiceMain(DWORD argc, LPWSTR *argv)
         if (!bNoSync)
         {
             error = SetTime();
+            DPRINT1("W32Time: %s, error %ld\n", error ? "sync failed" : "clock set", error);
             if (error != ERROR_SUCCESS)
             {
                 DPRINT("W32Time Service failed to set clock: 0x%08lX\n", error);
+                dwWait = min(dwInterval, W32TIME_RETRY_INTERVAL);
 #if 0
                 /*
                  * In general, we do not want to stop this service for a single
@@ -321,7 +324,7 @@ W32TmServiceMain(DWORD argc, LPWSTR *argv)
             }
         }
 
-        if (WaitForSingleObject(hStopEvent, dwInterval * 1000) == WAIT_OBJECT_0)
+        if (WaitForSingleObject(hStopEvent, dwWait * 1000) == WAIT_OBJECT_0)
         {
             CloseHandle(hStopEvent);
             hStopEvent = NULL;

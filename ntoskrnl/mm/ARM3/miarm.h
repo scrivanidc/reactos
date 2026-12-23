@@ -2708,6 +2708,8 @@ VOID NTAPI MiSh4FreeStandbyPage(_In_ PMMPFN Pfn1);
    ('Z'), by MiZeroPfn ('z') and by the zero page thread ('Y') */
 VOID NTAPI MiSh4TracePfn(_In_ PFN_NUMBER PageFrameIndex, _In_ ULONG Event);
 VOID NTAPI MiSh4ReportPfn(_In_ PFN_NUMBER PageFrameIndex);
+/* Diagnostic: an event in the page's history only (not in the trace) */
+VOID NTAPI MiSh4NotePfn(_In_ PFN_NUMBER PageFrameIndex, _In_ ULONG Event);
 #endif
 
 /* EOF */

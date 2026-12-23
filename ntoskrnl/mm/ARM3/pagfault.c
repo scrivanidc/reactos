@@ -1042,6 +1042,9 @@ MiResolvePageFileFault(_In_ BOOLEAN StoreInstruction,
     /* And the PTE can finally be valid */
     MI_MAKE_HARDWARE_PTE(&TempPte, PointerPte, Protection, Page);
     MI_WRITE_VALID_PTE(PointerPte, TempPte);
+#if defined(_M_SH)
+    MiSh4NotePfn(Page, 'P');
+#endif
 
     Pfn1->u3.e1.ReadInProgress = 0;
     /* Did someone start to wait on us while we proceeded ? */
@@ -1200,6 +1203,9 @@ MiResolveTransitionFault(IN BOOLEAN StoreInstruction,
 
     /* Write the valid PTE */
     MI_WRITE_VALID_PTE(PointerPte, TempPte);
+#if defined(_M_SH)
+    MiSh4NotePfn(PageFrameIndex, 't');
+#endif
 
     /* Return success */
     return STATUS_PAGE_FAULT_TRANSITION;

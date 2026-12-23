@@ -80,6 +80,25 @@ static struct
 } MiSh4PfnTrace[MI_SH4_PFN_TRACE];
 static ULONG MiSh4PfnTraceNext;
 
+/* Diagnostic: the last four events of each page of the 16 MB, the newest
+   in the low byte. The trace above holds the trims, writes and reuses of
+   all pages and turns over in a trim pass; this keeps a page's own. */
+#define MI_SH4_PFN_HISTORY_FIRST    (0x0C000000UL >> PAGE_SHIFT)
+#define MI_SH4_PFN_HISTORY_PAGES    ((16 * 1024 * 1024) >> PAGE_SHIFT)
+static ULONG MiSh4PfnHistory[MI_SH4_PFN_HISTORY_PAGES];
+
+VOID
+NTAPI
+MiSh4NotePfn(
+    _In_ PFN_NUMBER PageFrameIndex,
+    _In_ ULONG Event)
+{
+    ULONG_PTR Index = PageFrameIndex - MI_SH4_PFN_HISTORY_FIRST;
+
+    if (Index < MI_SH4_PFN_HISTORY_PAGES)
+        MiSh4PfnHistory[Index] = (MiSh4PfnHistory[Index] << 8) | (UCHAR)Event;
+}
+
 VOID
 NTAPI
 MiSh4TracePfn(
@@ -90,6 +109,7 @@ MiSh4TracePfn(
 
     MiSh4PfnTrace[i].PageFrameIndex = (ULONG)PageFrameIndex;
     MiSh4PfnTrace[i].Event = Event;
+    MiSh4NotePfn(PageFrameIndex, Event);
 }
 
 VOID
@@ -98,11 +118,13 @@ MiSh4ReportPfn(
     _In_ PFN_NUMBER PageFrameIndex)
 {
     PMMPFN Pfn1 = MiGetPfnEntry(PageFrameIndex);
-    ULONG n, i, Found = 0;
+    ULONG_PTR Index = PageFrameIndex - MI_SH4_PFN_HISTORY_FIRST;
+    ULONG n, i, Found = 0, History;
+    CHAR Events[5];
 
     if (Pfn1)
     {
-        DbgPrint("  page %lx: location %lu, references %u, shares %lu, PTE %p, frame %lx, original %08lx, ROS %u\n",
+        DbgPrint("  page %lx: location %lu, references %u, shares %lu, PTE %p, frame %lx, original %08lx, ROS %u, modified %u\n",
                  PageFrameIndex,
                  (ULONG)Pfn1->u3.e1.PageLocation,
                  Pfn1->u3.e2.ReferenceCount,
@@ -110,7 +132,25 @@ MiSh4ReportPfn(
                  Pfn1->PteAddress,
                  (ULONG)Pfn1->u4.PteFrame,
                  Pfn1->OriginalPte.u.Long,
-                 (ULONG)MI_IS_ROS_PFN(Pfn1));
+                 (ULONG)MI_IS_ROS_PFN(Pfn1),
+                 (ULONG)Pfn1->u3.e1.Modified);
+    }
+
+    /* Its own last events, oldest first: T trimmed, W written to the
+       paging file, R reused from standby, Z/z/Y zeroed, P read from the
+       paging file, t taken back from a list, d first write, C protection
+       changed, M/m mapped by the kernel cached/uncached */
+    if (Index < MI_SH4_PFN_HISTORY_PAGES)
+    {
+        History = MiSh4PfnHistory[Index];
+        for (i = 0; i < 4; i++)
+        {
+            Events[i] = (CHAR)(History >> (24 - 8 * i));
+            if (!Events[i])
+                Events[i] = '-';
+        }
+        Events[4] = 0;
+        DbgPrint("  page %lx: history %s\n", PageFrameIndex, Events);
     }
 
     /* Newest first */
@@ -126,6 +166,52 @@ MiSh4ReportPfn(
     }
     if (!Found)
         DbgPrint("  page %lx: not among the last %u trims, writes and reuses\n", PageFrameIndex, MI_SH4_PFN_TRACE);
+}
+
+/*
+ * Diagnostic, for the report of a user exception (ke/sh4/exp.c): the PTE
+ * of a user address of the current process and the story of its page.
+ */
+VOID
+NTAPI
+MmSh4ReportUserPage(
+    _In_ PVOID Address)
+{
+    PMMPTE PointerPte;
+    MMPTE TempPte;
+    PFN_NUMBER PageFrameIndex;
+
+    if (Address > MM_HIGHEST_USER_ADDRESS)
+        return;
+
+    if (!MiAddressToPde(Address)->u.Hard.Valid)
+    {
+        DbgPrint("  user page %p: no page table\n", PAGE_ALIGN(Address));
+        return;
+    }
+
+    PointerPte = MiAddressToPte(Address);
+    TempPte = *PointerPte;
+    if (TempPte.u.Hard.Valid)
+    {
+        PageFrameIndex = TempPte.u.Hard.PageFrameNumber;
+        DbgPrint("  user page %p: PTE %08lx, %s, %s, color %lu, frame color %lu\n",
+                 PAGE_ALIGN(Address), TempPte.u.Long,
+                 TempPte.u.Hard.Cached ? "cached" : "uncached",
+                 TempPte.u.Hard.Dirty ? "dirty" : "clean",
+                 (ULONG)MI_SH4_CACHE_COLOR(Address),
+                 (ULONG)(PageFrameIndex & (MI_SH4_CACHE_COLORS - 1)));
+        MiSh4ReportPfn(PageFrameIndex);
+    }
+    else if (TempPte.u.Soft.Transition && !TempPte.u.Soft.Prototype)
+    {
+        DbgPrint("  user page %p: PTE %08lx, transition\n", PAGE_ALIGN(Address), TempPte.u.Long);
+        MiSh4ReportPfn(TempPte.u.Trans.PageFrameNumber);
+    }
+    else
+    {
+        DbgPrint("  user page %p: PTE %08lx, not valid\n", PAGE_ALIGN(Address), TempPte.u.Long);
+    }
 }
 
 static

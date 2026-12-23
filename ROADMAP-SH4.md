@@ -547,6 +547,27 @@ PORTING-SH4.md, history in `git log`):
   Linkage\RootDevice was REG_MULTI_SZ (netcfgx writes REG_SZ), so tcpip's
   bind failed, and the failed bind left NDIS calling a freed protocol
   block on the next link change. Both fixed.
+* Stage 7, second part (console-confirmed, CDI reactos20261223_1116, tag
+  console-ok-network-ui): Network Connections (ncpa.cpl, netshell,
+  netcfgx) lists the BBA with its status, properties and TCP/IP
+  properties, and its taskbar icon lights up with traffic; Date and Time
+  (timedate.cpl, w32time) sets the clock from pool.ntp.org on "Update
+  now", and the HAL writes it to the console's clock (the BIOS shows it).
+  The W32Time service is manual: the clock is the console's. The default
+  time zone is UTC (added to the list); Brasilia lost its daylight saving
+  time (abolished in 2019). dcwin32's stamps take the file times as FAT
+  keeps them (local time): a new time zone made every file look changed,
+  and the boot that redid the network registry and the shell registration
+  at once ran out of memory. explorer stopped twice at the start on stale
+  values in its stack (netshell's enumeration, in iphlpapi): the stack
+  growth of a large frame committed the live page at the old limit again,
+  and MiFlushTbAndCapture rebuilt its PTE without the dirty bit (the SH-4
+  write enable, which the trimmer reads). The growth leaves that page
+  alone and the dirty bit is kept; kernel MDL mappings of a buffer take
+  the color of its address, so a user page mapped uncached is not written
+  through a cached alias. Clean in the boots since. A per-page history of
+  the last memory manager events, printed with a user exception for the
+  stack pages, stays in until the stage 8 stress test.
 
 ### Open issues (found in the stage 3 tests)
 
@@ -730,8 +751,8 @@ drawing are visibly faster than before; 16 bpp and 32 bpp both work.
   `boot/sh4/network/dcnet.inf`, which dcwin32 applies once
 * tcpip, afd, ws2_32, mswsock, dnsapi, dhcpcsvc, iphlpapi, wshtcpip
   (done: DHCP, DNS and ping work)
-* ping, ipconfig (done), ncpa.cpl/netshell (Network Connections), timedate.cpl
-  (with w32time: Date and Time, Internet time)
+* ping, ipconfig, ncpa.cpl/netshell (Network Connections), timedate.cpl
+  (with w32time: Date and Time, Internet time) (done)
 * wininet and urlmon (downloads; rapps, the application manager, if
   memory allows)
 
