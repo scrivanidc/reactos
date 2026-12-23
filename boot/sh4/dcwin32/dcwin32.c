@@ -2953,6 +2953,7 @@ typedef struct _DC_DEVICE_NODE
     PCWSTR Description;
     PCWSTR Link;            /* The device is there when this link is; NULL: always */
     PCWSTR Driver;          /* ... and when System32\drivers holds this file; NULL: always */
+    PCWSTR DriverKey;       /* Its driver (software) key under Control\Class; NULL: none */
 } DC_DEVICE_NODE;
 
 static const DC_DEVICE_NODE DcDeviceNodes[] =
@@ -2980,6 +2981,11 @@ static const DC_DEVICE_NODE DcDeviceNodes[] =
     { L"Root\\DC_AICA\\0000", L"DREAMCAST\\Aica", L"dcaica", L"MEDIA",
       L"{4D36E96C-E325-11CE-BFC1-08002BE10318}", L"Dreamcast AICA sound processor",
       NULL, L"dcaica.sys" },
+    /* The Broadband Adapter: NDIS finds the adapter's name (Linkage\Export)
+       in the driver key that dcnet.inf writes */
+    { L"Root\\DC_BBA\\0000", L"DREAMCAST\\BBA", L"dcbba", L"Net",
+      L"{4D36E972-E325-11CE-BFC1-08002BE10318}", L"Dreamcast Broadband Adapter (RTL8139C)",
+      NULL, L"dcbba.sys", L"{4D36E972-E325-11CE-BFC1-08002BE10318}\\0000" },
 };
 
 /* Whether System32\drivers holds a driver file */
@@ -3358,6 +3364,9 @@ DcPrepareDevices(VOID)
         Changed |= DcRegSetString(HKEY_LOCAL_MACHINE, Key, L"DeviceDesc", REG_SZ,
                                   Node->Description, FALSE);
         Changed |= DcRegSetString(HKEY_LOCAL_MACHINE, Key, L"Mfg", REG_SZ, L"Sega", FALSE);
+        if (Node->DriverKey)
+            Changed |= DcRegSetString(HKEY_LOCAL_MACHINE, Key, L"Driver", REG_SZ, Node->DriverKey,
+                                      FALSE);
         if (Node->Service)
             Changed |= DcPrepareClassFilters(Node->ClassGuid);
     }
@@ -3388,6 +3397,151 @@ DcPrepareDevices(VOID)
     DcPrint("dcwin32: device tree enumerated, status 0x%08lx, %lu ms\r\n", Status,
             GetTickCount() - Tick);
     return Changed;
+}
+
+/*
+ * The network (boot/sh4/network/dcnet.inf): the services of dcbba.sys,
+ * tcpip.sys, afd.sys and of the DHCP and DNS clients, the adapter's driver
+ * key, the binding of TCP/IP and the Winsock catalogs, which ReactOS setup
+ * and the network class installer write on a PC. The "network" child
+ * applies it (setupapi is loaded there only), before winlogon starts the
+ * services, once, and again when dcnet.inf changes. tcpip.sys and afd.sys
+ * are loaded then; later boots load them by themselves (system start).
+ */
+#define DC_NETWORK_STAMP_VALUE  "Network"
+#define DC_NETWORK_INF          L"dcnet.inf"
+#define DC_NETWORK_SECTION      L"DcNetwork"
+
+typedef BOOL (WINAPI *PDC_SETUP_INSTALL_FROM_INF_SECTION)(HWND, HINF, PCWSTR, UINT, HKEY,
+                                                          PCWSTR, UINT, PVOID, PVOID, PVOID,
+                                                          PVOID);
+
+/* The "network" child; its exit code is 0 when dcnet.inf was applied */
+static
+ULONG
+DcApplyNetworkInf(VOID)
+{
+    PDC_SETUP_OPEN_INF_FILE OpenInfFile;
+    PDC_SETUP_CLOSE_INF_FILE CloseInfFile;
+    PDC_SETUP_INSTALL_FROM_INF_SECTION InstallFromInfSection;
+    HMODULE SetupApi;
+    HINF Inf;
+    BOOL Result;
+    DWORD Error, Start = GetTickCount();
+
+    SetupApi = LoadLibraryW(L"setupapi.dll");
+    if (!SetupApi)
+    {
+        DcPrint("dcwin32: network: cannot load setupapi, error %lu\r\n", GetLastError());
+        return 1;
+    }
+    OpenInfFile = (PDC_SETUP_OPEN_INF_FILE)GetProcAddress(SetupApi, "SetupOpenInfFileW");
+    CloseInfFile = (PDC_SETUP_CLOSE_INF_FILE)GetProcAddress(SetupApi, "SetupCloseInfFile");
+    InstallFromInfSection = (PDC_SETUP_INSTALL_FROM_INF_SECTION)GetProcAddress(SetupApi,
+                                "SetupInstallFromInfSectionW");
+    if (!OpenInfFile || !CloseInfFile || !InstallFromInfSection)
+    {
+        DcPrint("dcwin32: network: a setupapi function is missing\r\n");
+        return 1;
+    }
+
+    /* \SystemRoot\inf */
+    Inf = OpenInfFile(DC_NETWORK_INF, NULL, INF_STYLE_WIN4, NULL);
+    if (Inf == INVALID_HANDLE_VALUE)
+    {
+        DcPrint("dcwin32: network: cannot open dcnet.inf, error %lu\r\n", GetLastError());
+        return 1;
+    }
+    Result = InstallFromInfSection(NULL, Inf, DC_NETWORK_SECTION, SPINST_REGISTRY, NULL, NULL,
+                                   0, NULL, NULL, NULL, NULL);
+    Error = Result ? ERROR_SUCCESS : GetLastError();
+    CloseInfFile(Inf);
+    DcPrint("dcwin32: network: [DcNetwork] of dcnet.inf %s, error %lu, %lu ms\r\n",
+            Result ? "applied" : "FAILED", Error, GetTickCount() - Start);
+    return Result ? 0 : 1;
+}
+
+/* Load a driver by its service name; a driver loaded already says so */
+static
+VOID
+DcLoadServiceDriver(
+    _In_ PCWSTR Name)
+{
+    WCHAR Path[MAX_PATH];
+    UNICODE_STRING Service;
+    BOOLEAN WasEnabled;
+    NTSTATUS Status;
+
+    lstrcpyW(Path, L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\");
+    lstrcatW(Path, Name);
+    RtlInitUnicodeString(&Service, Path);
+    RtlAdjustPrivilege(SE_LOAD_DRIVER_PRIVILEGE, TRUE, FALSE, &WasEnabled);
+    Status = NtLoadDriver(&Service);
+    DcPrint("dcwin32: %ls %s, status 0x%08lx\r\n", Name,
+            Status == STATUS_IMAGE_ALREADY_LOADED ? "loaded at boot" : "loaded now",
+            (ULONG)Status);
+}
+
+static
+VOID
+DcPrepareNetwork(VOID)
+{
+    STARTUPINFOW StartupInfo = { sizeof(StartupInfo) };
+    PROCESS_INFORMATION Info;
+    WIN32_FILE_ATTRIBUTE_DATA Data;
+    WCHAR Path[MAX_PATH + 32];
+    CHAR Stamp[128];
+    DWORD ExitCode = (DWORD)-1, Start;
+    UINT Length;
+
+    if (!DcDriverPresent(L"dcbba.sys") || !DcDriverPresent(L"tcpip.sys") ||
+        !DcDriverPresent(L"afd.sys"))
+    {
+        return;
+    }
+    Length = GetWindowsDirectoryW(Path, MAX_PATH);
+    if (!Length || Length >= MAX_PATH)
+        return;
+    lstrcpyW(Path + Length, L"\\inf\\" DC_NETWORK_INF);
+    ZeroMemory(&Data, sizeof(Data));
+    if (!GetFileAttributesExW(Path, GetFileExInfoStandard, &Data))
+    {
+        DcPrint("dcwin32: network drivers on the card, but no inf\\dcnet.inf\r\n");
+        return;
+    }
+    _snprintf(Stamp, sizeof(Stamp), "dcnet.inf %lu %08lx%08lx", Data.nFileSizeLow,
+              Data.ftLastWriteTime.dwHighDateTime, Data.ftLastWriteTime.dwLowDateTime);
+    Stamp[sizeof(Stamp) - 1] = ANSI_NULL;
+
+    if (DcStampMatches(DC_NETWORK_STAMP_VALUE, Stamp))
+    {
+        DcPrint("dcwin32: network registry already applied\r\n");
+    }
+    else if (GetSystemDirectoryW(Path, MAX_PATH))
+    {
+        /* Not DcRun: there is no window station before winlogon, so the
+           child gets no desktop, as dcwin32 itself */
+        Start = GetTickCount();
+        lstrcatW(Path, L"\\dcwin32.exe network");
+        if (CreateProcessW(NULL, Path, NULL, NULL, FALSE, 0, NULL, NULL, &StartupInfo, &Info))
+        {
+            if (WaitForSingleObject(Info.hProcess, 120000) == WAIT_OBJECT_0)
+                GetExitCodeProcess(Info.hProcess, &ExitCode);
+            CloseHandle(Info.hThread);
+            CloseHandle(Info.hProcess);
+        }
+        else
+        {
+            DcPrint("dcwin32: cannot start \"%ls\", error %lu\r\n", Path, GetLastError());
+        }
+        DcPrint("dcwin32: network registry: child exit code %ld, %lu ms, %lu KB free\r\n",
+                (LONG)ExitCode, GetTickCount() - Start, DcFreeKb());
+        if (ExitCode == 0)
+            DcSaveStamp(DC_NETWORK_STAMP_VALUE, Stamp);
+    }
+
+    DcLoadServiceDriver(L"Tcpip");
+    DcLoadServiceDriver(L"Afd");
 }
 
 /*
@@ -3465,6 +3619,7 @@ DcPrepareLogon(VOID)
 
     /* winlogon starts services.exe */
     Changed |= DcPrepareServices();
+    DcPrepareNetwork();
     Changed |= DcPrepareDevices();
     Changed |= DcPreparePagingFile();
 
@@ -5291,6 +5446,13 @@ DcWin32Startup(VOID)
     {
         DcPrint("dcwin32: registering the shell, process %lu\r\n", GetCurrentProcessId());
         ExitProcess(DcRegisterServers());
+    }
+
+    /* The child that DcPrepareNetwork starts */
+    if (strstr(CommandLine, " network"))
+    {
+        DcPrint("dcwin32: applying dcnet.inf, process %lu\r\n", GetCurrentProcessId());
+        ExitProcess(DcApplyNetworkInf());
     }
 
     /* The child that DcMakeShortcuts starts */

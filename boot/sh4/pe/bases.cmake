@@ -107,4 +107,17 @@ set(SH4_PE_BASE_iccvid           0x7A960000)  #   48 KB image,   64 KB slot
 set(SH4_PE_BASE_msrle32          0x7A940000)  #   56 KB image,  128 KB slot
 set(SH4_PE_BASE_msvidc32         0x7A930000)  #   44 KB image,   64 KB slot
 set(SH4_PE_BASE_stobject         0x7A810000)  #  new in stage 6,     512 KB slot
+
+# network (stage 7): svchost of netsvcs (DHCP, DnsCache) and the programs
+# that use sockets; sizes estimated, checkbases.py tells
+set(SH4_PE_BASE_ws2_32           0x7A7C0000)  #  new in stage 7,     320 KB slot
+set(SH4_PE_BASE_ws2help          0x7A7B0000)  #  new in stage 7,      64 KB slot
+set(SH4_PE_BASE_msafd            0x7A780000)  #  new in stage 7,     192 KB slot
+set(SH4_PE_BASE_wshtcpip         0x7A770000)  #  new in stage 7,      64 KB slot
+set(SH4_PE_BASE_mswsock          0x7A750000)  #  new in stage 7,     128 KB slot
+set(SH4_PE_BASE_iphlpapi         0x7A710000)  #  new in stage 7,     256 KB slot
+set(SH4_PE_BASE_dhcpcsvc         0x7A6D0000)  #  new in stage 7,     256 KB slot
+set(SH4_PE_BASE_dnsapi           0x7A690000)  #  new in stage 7,     256 KB slot
+set(SH4_PE_BASE_dnsrslvr         0x7A670000)  #  new in stage 7,     128 KB slot
+set(SH4_PE_BASE_wsock32          0x7A660000)  #  new in stage 7,      64 KB slot
 set(SH4_PE_BASE_mmsys            0x7A890000)  #  460 KB image,  640 KB slot

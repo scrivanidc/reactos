@@ -63,6 +63,52 @@ NdisReadRegistryEntries(VOID)
         NdisEnableTxRxFlowControl = AllowFlowControlUnderDebugger;
 }
 
+/*
+ * The lists of protocols, miniports and adapters. Set up once: by
+ * DriverEntry when ndis.sys is loaded as the Ndis service, or by
+ * DllInitialize when the kernel loads it as an import of the first
+ * miniport or protocol driver (the SH-4 port loads no Ndis service: the
+ * Dreamcast's Broadband Adapter driver brings it in), which runs no
+ * DriverEntry.
+ */
+static BOOLEAN NdisListsInitialized;
+
+static
+CODE_SEG("INIT")
+VOID
+NdisInitializeLists(VOID)
+{
+  if (NdisListsInitialized)
+    return;
+  NdisListsInitialized = TRUE;
+
+  InitializeListHead(&ProtocolListHead);
+  KeInitializeSpinLock(&ProtocolListLock);
+
+  InitializeListHead(&MiniportListHead);
+  KeInitializeSpinLock(&MiniportListLock);
+
+  InitializeListHead(&AdapterListHead);
+  KeInitializeSpinLock(&AdapterListLock);
+
+  CancelId = 0;
+
+  NdisReadRegistryEntries();
+}
+
+#ifdef _M_SH
+CODE_SEG("INIT")
+NTSTATUS
+NTAPI
+DllInitialize(
+    PUNICODE_STRING RegistryPath)
+{
+  UNREFERENCED_PARAMETER(RegistryPath);
+  NdisInitializeLists();
+  return STATUS_SUCCESS;
+}
+#endif
+
 VOID NTAPI MainUnload(
     PDRIVER_OBJECT DriverObject)
 /*
@@ -91,20 +137,9 @@ DriverEntry(
 {
   NDIS_DbgPrint(MAX_TRACE, ("Called.\n"));
 
-  InitializeListHead(&ProtocolListHead);
-  KeInitializeSpinLock(&ProtocolListLock);
-
-  InitializeListHead(&MiniportListHead);
-  KeInitializeSpinLock(&MiniportListLock);
-
-  InitializeListHead(&AdapterListHead);
-  KeInitializeSpinLock(&AdapterListLock);
+  NdisInitializeLists();
 
   DriverObject->DriverUnload = MainUnload;
-
-  CancelId = 0;
-
-  NdisReadRegistryEntries();
 
   return STATUS_SUCCESS;
 }

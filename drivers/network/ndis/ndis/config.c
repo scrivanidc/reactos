@@ -523,6 +523,10 @@ NdisReadConfiguration(
         LocalUlong = NdisProcessorArm;
 #elif defined(_M_ARM64)
         LocalUlong = NdisProcessorArm64;
+#elif defined(_M_SH)
+        /* NDIS_PROCESSOR_TYPE has no SuperH value: the miniports of the
+           SH-4 port do not ask */
+        LocalUlong = NdisProcessorX86;
 #else
 #error Unknown architecture
 #endif

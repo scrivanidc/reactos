@@ -21,6 +21,7 @@
 
 #define ExDesktopObjectType         (*__imp_ExDesktopObjectType)
 #define ExWindowStationObjectType   (*__imp_ExWindowStationObjectType)
+#define KeNumberProcessors          (*__imp_KeNumberProcessors)
 #define KeTickCount                 (*__imp_KeTickCount)
 #define LpcPortObjectType           (*__imp_LpcPortObjectType)
 #define MmHighestUserAddress        (*__imp_MmHighestUserAddress)

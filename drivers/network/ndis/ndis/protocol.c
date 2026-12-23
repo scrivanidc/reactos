@@ -1222,13 +1222,13 @@ NdisRegisterProtocol(
       ExFreePool(PnPEvent);
   }
 
-  if (*Status == NDIS_STATUS_SUCCESS) {
-      ExInterlockedInsertTailList(&ProtocolListHead, &Protocol->ListEntry, &ProtocolListLock);
-  } else {
+  if (*Status != NDIS_STATUS_SUCCESS)
       NDIS_DbgPrint(MIN_TRACE, ("Binding failed (%x)\n", *Status));
-      ExFreePool(Protocol);
-      *NdisProtocolHandle = NULL;
-  }
+
+  /* Registered either way: the protocol may still hold bindings it opened,
+     and adapters that start later bind to it */
+  ExInterlockedInsertTailList(&ProtocolListHead, &Protocol->ListEntry, &ProtocolListLock);
+  *Status = NDIS_STATUS_SUCCESS;
 }
 
 /*

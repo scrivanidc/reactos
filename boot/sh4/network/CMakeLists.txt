@@ -1,0 +1,400 @@
+#
+# PROJECT:     ReactOS SH-4 (Sega Dreamcast) port
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Build the network (ROADMAP-SH4.md stage 7): NDIS, the
+#              Broadband Adapter driver, TCP/IP, AFD, Winsock, DHCP, DNS
+#              and the command-line tools
+# COPYRIGHT:   Copyright 2026 ReactOS SH-4 port contributors
+#
+# The unchanged sources, definitions and imports of the upstream
+# CMakeLists.txt files, except dcbba.sys, the driver of the Dreamcast's
+# Broadband Adapter (an RTL8139C behind the GAPS PCI bridge on the G2
+# bus), which takes the place of rtl8139.sys. The kernel loads ndis.sys as
+# an import of dcbba.sys (its DllInitialize sets it up; no Ndis service).
+# The registry of the network (services, binding, the Winsock catalog) is
+# dcnet.inf, which dcwin32 applies once. The RPC stubs are made by widl
+# for i386, as those of boot/sh4/services and boot/sh4/com.
+#
+
+include(${CMAKE_CURRENT_SOURCE_DIR}/../pe/sh4pe.cmake)
+
+set(NET_DIR ${REACTOS_SOURCE_DIR}/drivers/network)
+set(WIN32_DIR ${REACTOS_SOURCE_DIR}/dll/win32)
+set(PSEH_INCLUDE ${REACTOS_SOURCE_DIR}/sdk/lib/pseh/include)
+set(IDL_DIR ${REACTOS_SOURCE_DIR}/sdk/include/reactos/idl)
+set(WINSOCK_INCLUDE ${REACTOS_SOURCE_DIR}/sdk/include/reactos/winsock)
+set(DRIVERS_INCLUDE ${REACTOS_SOURCE_DIR}/sdk/include/reactos/drivers)
+set(WINE_INCLUDE ${REACTOS_SOURCE_DIR}/sdk/include/wine)
+set(WINE_BINARY_INCLUDE ${REACTOS_BINARY_DIR}/sdk/include/wine)
+set(CONUTILS_DIR ${REACTOS_SOURCE_DIR}/sdk/lib/conutils)
+include_directories(${IDL_DIR})   # widl takes the directory's include paths
+# The kernel's exported variables, read through the import address table
+# (SHELL: keeps CMake from merging the -include flags of a target)
+set(SH4_KDATA_INCLUDE "SHELL:-include ${REACTOS_SOURCE_DIR}/sdk/include/reactos/sh4/sh4kdata.h")
+
+add_rpc_files(client ${IDL_DIR}/dnsrslvr.idl)
+add_rpc_files(server ${IDL_DIR}/dnsrslvr.idl)
+add_rpc_file(client ${IDL_DIR}/dhcpcsvc.idl PREFIX_CLIENT Client_ PREFIX_SERVER Server_)
+add_rpc_file(server ${IDL_DIR}/dhcpcsvc.idl PREFIX_CLIENT Client_ PREFIX_SERVER Server_)
+set(GEN ${CMAKE_CURRENT_BINARY_DIR})
+
+#
+# Kernel mode
+#
+
+# ndis.sys (the NDIS wrapper)
+set(NDIS_DIR ${NET_DIR}/ndis)
+sh4_sources_from(NDIS_SOURCE ${NDIS_DIR}/CMakeLists.txt)
+add_library(sh4_ndis_objs OBJECT ${NDIS_SOURCE})
+target_compile_options(sh4_ndis_objs PRIVATE ${SH4_KERNEL_OPTIONS} ${SH4_KDATA_INCLUDE})
+target_compile_definitions(sh4_ndis_objs PRIVATE NDIS_WRAPPER NDIS51 NDIS51_MINIPORT
+    NDIS_MINIPORT_DRIVER NDIS_LEGACY_DRIVER=1 NDIS_LEGACY_MINIPORT=1 NDIS_LEGACY_PROTOCOL=1)
+target_include_directories(sh4_ndis_objs BEFORE PRIVATE ${NDIS_DIR}/include)
+add_dependencies(sh4_ndis_objs xdk psdk)
+
+sh4_pe_module(ndis
+    KERNEL
+    FILE ndis.sys
+    BASE 0x00010000
+    ENTRY _DriverEntry
+    SUBSYSTEM native
+    SPEC ${NDIS_DIR}/ndis.spec
+    OBJECTS sh4_ndis_objs
+    IMPORTS ntoskrnl hal
+    RESOURCES ${NDIS_DIR}/ndis.rc)
+
+# dcbba.sys (the Broadband Adapter, an NDIS 5 miniport)
+add_library(sh4_dcbba_objs OBJECT ${NET_DIR}/dd/dcbba/dcbba.c)
+target_compile_options(sh4_dcbba_objs PRIVATE ${SH4_KERNEL_OPTIONS} ${SH4_KDATA_INCLUDE})
+target_compile_definitions(sh4_dcbba_objs PRIVATE NDIS50_MINIPORT NDIS_MINIPORT_DRIVER
+    NDIS_LEGACY_MINIPORT=1)
+add_dependencies(sh4_dcbba_objs xdk psdk)
+
+sh4_pe_module(dcbba
+    KERNEL
+    FILE dcbba.sys
+    BASE 0x00010000
+    ENTRY _DriverEntry
+    SUBSYSTEM native
+    OBJECTS sh4_dcbba_objs
+    IMPORTS ndis ntoskrnl hal)
+
+# tcpip.sys (lwIP inside, as upstream: its library goes in as an archive,
+# so only the members the driver needs are linked)
+set(TCPIP_DIR ${NET_DIR}/tcpip)
+set(LWIP_DIR ${TCPIP_DIR}/lwip)
+set(LWIP_INCLUDE_DIRS ${LWIP_DIR}/src/include ${TCPIP_DIR}/include/lwip)
+include(${LWIP_DIR}/src/Filelists.cmake)
+add_library(sh4_lwip_objs OBJECT ${lwipnoapps_SRCS})
+target_compile_options(sh4_lwip_objs PRIVATE ${SH4_KERNEL_OPTIONS} ${SH4_KDATA_INCLUDE})
+target_include_directories(sh4_lwip_objs PRIVATE ${LWIP_INCLUDE_DIRS})
+add_dependencies(sh4_lwip_objs xdk psdk)
+
+# The sources' "precomp.h" finds lwIP's first: upstream's add_pch includes
+# the right one in each file, as -include does here
+sh4_sources_from(TCPIP_IP_SOURCE ${TCPIP_DIR}/ip/CMakeLists.txt)
+add_library(sh4_tcpip_ip_objs OBJECT ${TCPIP_IP_SOURCE})
+target_compile_options(sh4_tcpip_ip_objs PRIVATE ${SH4_KERNEL_OPTIONS} ${SH4_KDATA_INCLUDE}
+    "SHELL:-include ${TCPIP_DIR}/ip/precomp.h")
+target_compile_definitions(sh4_tcpip_ip_objs PRIVATE NDIS40 _NTDRIVER_)
+target_include_directories(sh4_tcpip_ip_objs BEFORE PRIVATE ${LWIP_INCLUDE_DIRS}
+    ${TCPIP_DIR}/include ${TCPIP_DIR}/ip ${PSEH_INCLUDE})
+add_dependencies(sh4_tcpip_ip_objs xdk psdk)
+
+sh4_sources_from(TCPIP_SOURCE ${TCPIP_DIR}/CMakeLists.txt EXCLUDE chew/workqueue.c)
+add_library(sh4_tcpip_chew_objs OBJECT ${TCPIP_DIR}/chew/workqueue.c)
+target_compile_options(sh4_tcpip_chew_objs PRIVATE ${SH4_KERNEL_OPTIONS} ${SH4_KDATA_INCLUDE})
+add_dependencies(sh4_tcpip_chew_objs xdk psdk)
+
+add_library(sh4_tcpip_objs OBJECT ${TCPIP_SOURCE})
+target_compile_options(sh4_tcpip_objs PRIVATE ${SH4_KERNEL_OPTIONS} ${SH4_KDATA_INCLUDE}
+    "SHELL:-include ${TCPIP_DIR}/include/precomp.h")
+target_compile_definitions(sh4_tcpip_objs PRIVATE NDIS40 _NTDRIVER_)
+target_include_directories(sh4_tcpip_objs BEFORE PRIVATE ${LWIP_INCLUDE_DIRS}
+    ${TCPIP_DIR}/include ${PSEH_INCLUDE})
+add_dependencies(sh4_tcpip_objs xdk psdk)
+
+sh4_pe_module(tcpip
+    KERNEL
+    FILE tcpip.sys
+    BASE 0x00010000
+    ENTRY _DriverEntry
+    SUBSYSTEM native
+    SPEC ${TCPIP_DIR}/tcpip.spec
+    OBJECTS sh4_tcpip_objs sh4_tcpip_ip_objs sh4_tcpip_chew_objs
+    LIBRARIES sh4_lwip_objs
+    ARCHIVES pseh
+    IMPORTS ndis ntoskrnl hal
+    RESOURCES ${TCPIP_DIR}/tcpip.rc)
+
+# afd.sys (the ancillary function driver: the sockets of msafd.dll)
+set(AFD_DIR ${NET_DIR}/afd)
+sh4_sources_from(AFD_SOURCE ${AFD_DIR}/CMakeLists.txt)
+add_library(sh4_afd_objs OBJECT ${AFD_SOURCE})
+target_compile_options(sh4_afd_objs PRIVATE ${SH4_KERNEL_OPTIONS} ${SH4_KDATA_INCLUDE})
+target_include_directories(sh4_afd_objs BEFORE PRIVATE ${AFD_DIR}/include
+    ${NET_DIR}/tdihelpers/include ${DRIVERS_INCLUDE} ${PSEH_INCLUDE})
+add_dependencies(sh4_afd_objs xdk psdk)
+
+sh4_pe_module(afd
+    KERNEL
+    FILE afd.sys
+    BASE 0x00010000
+    ENTRY _DriverEntry
+    SUBSYSTEM native
+    OBJECTS sh4_afd_objs
+    ARCHIVES pseh
+    IMPORTS ntoskrnl hal
+    RESOURCES ${AFD_DIR}/afd.rc)
+
+#
+# User mode
+#
+
+# The DLLs that import from each other (ws2_32 and iphlpapi: boot/sh4/com)
+sh4_pe_declare_import(ws2help ws2help.dll ${WIN32_DIR}/ws2help/ws2help.spec)
+sh4_pe_declare_import(dhcpcsvc dhcpcsvc.dll ${REACTOS_SOURCE_DIR}/base/services/dhcpcsvc/dhcpcsvc.spec)
+sh4_pe_declare_import(dnsapi dnsapi.dll ${WIN32_DIR}/dnsapi/dnsapi.spec)
+
+# tdilib (wshtcpip, iphlpapi) and adns (dnsapi)
+set(TDILIB_DIR ${REACTOS_SOURCE_DIR}/sdk/lib/tdilib)
+sh4_sources_from(TDILIB_SOURCE ${TDILIB_DIR}/CMakeLists.txt)
+add_library(sh4_um_tdilib OBJECT ${TDILIB_SOURCE})
+target_include_directories(sh4_um_tdilib PRIVATE ${TDILIB_DIR} ${WIN32_DIR}/iphlpapi)
+set_target_properties(sh4_um_tdilib PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_um_tdilib psdk xdk)
+
+set(ADNS_DIR ${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/adns)
+sh4_sources_from(ADNS_SOURCE ${ADNS_DIR}/CMakeLists.txt)
+add_library(sh4_um_adns OBJECT ${ADNS_SOURCE})
+target_compile_definitions(sh4_um_adns PRIVATE _DLL __USE_CRTIMP ADNS_JGAA_WIN32
+    _CRT_NO_POSIX_ERROR_CODES)
+target_compile_options(sh4_um_adns PRIVATE -Wno-unused-but-set-variable)
+target_include_directories(sh4_um_adns PRIVATE ${ADNS_DIR}/src ${ADNS_DIR}/adns_win32)
+set_target_properties(sh4_um_adns PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_um_adns psdk xdk)
+
+# ws2_32.dll (Winsock 2)
+set(WS2_32_DIR ${WIN32_DIR}/ws2_32)
+sh4_sources_from(WS2_32_SOURCE ${WS2_32_DIR}/CMakeLists.txt)
+add_library(sh4_ws2_32_objs OBJECT ${WS2_32_SOURCE})
+target_compile_definitions(sh4_ws2_32_objs PRIVATE LE)
+target_include_directories(sh4_ws2_32_objs PRIVATE ${WS2_32_DIR}/inc ${WINSOCK_INCLUDE}
+    ${PSEH_INCLUDE})
+set_target_properties(sh4_ws2_32_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_ws2_32_objs psdk xdk)
+
+sh4_pe_module(ws2_32
+    DLL
+    FILE ws2_32.dll
+    BASE 0x71ab0000
+    ENTRY _DllMain
+    SUBSYSTEM console
+    SPEC ${WS2_32_DIR}/ws2_32.spec
+    OBJECTS sh4_ws2_32_objs
+    LIBRARIES sh4_um_wine sh4_um_pseh
+    IMPORTS user32 advapi32 ws2help msvcrt kernel32 ntdll
+    RESOURCES ${WS2_32_DIR}/ws2_32.rc)
+
+# ws2help.dll (Winsock 2 helpers: handle tables, APCs)
+set(WS2HELP_DIR ${WIN32_DIR}/ws2help)
+sh4_sources_from(WS2HELP_SOURCE ${WS2HELP_DIR}/CMakeLists.txt)
+add_library(sh4_ws2help_objs OBJECT ${WS2HELP_SOURCE})
+target_include_directories(sh4_ws2help_objs PRIVATE ${WS2HELP_DIR} ${WINSOCK_INCLUDE})
+set_target_properties(sh4_ws2help_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_ws2help_objs psdk xdk)
+
+sh4_pe_module(ws2help
+    DLL
+    FILE ws2help.dll
+    BASE 0x71aa0000
+    ENTRY _Ws2HelpDllMain
+    SUBSYSTEM console
+    SPEC ${WS2HELP_DIR}/ws2help.spec
+    OBJECTS sh4_ws2help_objs
+    LIBRARIES sh4_um_wine
+    IMPORTS advapi32 ws2_32 msvcrt kernel32 ntdll
+    RESOURCES ${WS2HELP_DIR}/ws2help.rc)
+
+# msafd.dll (the Winsock provider over afd.sys)
+set(MSAFD_DIR ${WIN32_DIR}/msafd)
+sh4_sources_from(MSAFD_SOURCE ${MSAFD_DIR}/CMakeLists.txt)
+add_library(sh4_msafd_objs OBJECT ${MSAFD_SOURCE})
+target_compile_definitions(sh4_msafd_objs PRIVATE UNICODE _UNICODE)
+target_include_directories(sh4_msafd_objs PRIVATE ${MSAFD_DIR} ${DRIVERS_INCLUDE})
+set_target_properties(sh4_msafd_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_msafd_objs psdk xdk)
+
+sh4_pe_module(msafd
+    DLL
+    FILE msafd.dll
+    BASE 0x74fd0000
+    ENTRY _DllMain
+    SUBSYSTEM console
+    SPEC ${MSAFD_DIR}/msafd.spec
+    OBJECTS sh4_msafd_objs
+    LIBRARIES sh4_um_wine sh4_um_pseh
+    IMPORTS advapi32 ws2_32 msvcrt kernel32 ntdll
+    RESOURCES ${MSAFD_DIR}/msafd.rc)
+
+# wshtcpip.dll (the TCP/IP helper of msafd: socket triples, addresses)
+set(WSHTCPIP_DIR ${WIN32_DIR}/wshtcpip)
+add_library(sh4_wshtcpip_objs OBJECT ${WSHTCPIP_DIR}/iflist.c ${WSHTCPIP_DIR}/wshtcpip.c)
+target_compile_definitions(sh4_wshtcpip_objs PRIVATE UNICODE _UNICODE)
+target_include_directories(sh4_wshtcpip_objs PRIVATE ${WSHTCPIP_DIR} ${TDILIB_DIR})
+set_target_properties(sh4_wshtcpip_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_wshtcpip_objs psdk xdk)
+
+sh4_pe_module(wshtcpip
+    DLL
+    FILE wshtcpip.dll
+    BASE 0x75360000
+    ENTRY _DllMain
+    SUBSYSTEM console
+    SPEC ${WSHTCPIP_DIR}/wshtcpip.spec
+    OBJECTS sh4_wshtcpip_objs
+    LIBRARIES sh4_um_tdilib sh4_um_wine
+    IMPORTS ws2_32 msvcrt kernel32 ntdll
+    RESOURCES ${WSHTCPIP_DIR}/wshtcpip.rc)
+
+# dhcpcsvc.dll (the DHCP client: the service, in svchost -k netsvcs, and
+# the API that ipconfig calls)
+set(DHCPCSVC_DIR ${REACTOS_SOURCE_DIR}/base/services/dhcpcsvc)
+sh4_sources_from(DHCPCSVC_SOURCE ${DHCPCSVC_DIR}/CMakeLists.txt)
+add_library(sh4_dhcpcsvc_objs OBJECT ${DHCPCSVC_SOURCE} ${GEN}/dhcpcsvc_c.c
+    ${GEN}/dhcpcsvc_s.c)
+target_include_directories(sh4_dhcpcsvc_objs PRIVATE ${DHCPCSVC_DIR}/include ${GEN}
+    ${PSEH_INCLUDE})
+set_target_properties(sh4_dhcpcsvc_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_dhcpcsvc_objs psdk xdk)
+
+sh4_pe_module(dhcpcsvc
+    DLL
+    FILE dhcpcsvc.dll
+    BASE 0x7d6f0000
+    ENTRY _DllMain
+    SUBSYSTEM console
+    OLDNAMES
+    SPEC ${DHCPCSVC_DIR}/dhcpcsvc.spec
+    OBJECTS sh4_dhcpcsvc_objs
+    LIBRARIES sh4_um_wine sh4_um_pseh
+    IMPORTS ws2_32 rpcrt4 iphlpapi advapi32 msvcrt kernel32 ntdll
+    RESOURCES ${DHCPCSVC_DIR}/dhcpcsvc.rc)
+
+# iphlpapi.dll (the IP helper: adapters, addresses, routes, ICMP echo)
+set(IPHLPAPI_DIR ${WIN32_DIR}/iphlpapi)
+sh4_sources_from(IPHLPAPI_SOURCE ${IPHLPAPI_DIR}/CMakeLists.txt)
+add_library(sh4_iphlpapi_objs OBJECT ${IPHLPAPI_SOURCE} ${IPHLPAPI_DIR}/iphlpapi_fakestubs.c)
+target_compile_definitions(sh4_iphlpapi_objs PRIVATE UNICODE _UNICODE GetAdaptersAddressesV2
+    _CRT_NO_POSIX_ERROR_CODES)
+target_include_directories(sh4_iphlpapi_objs PRIVATE ${IPHLPAPI_DIR} ${TDILIB_DIR}
+    ${WINE_INCLUDE})
+set_target_properties(sh4_iphlpapi_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_iphlpapi_objs psdk xdk)
+
+sh4_pe_module(iphlpapi
+    DLL
+    FILE iphlpapi.dll
+    BASE 0x76d60000
+    ENTRY _DllMain
+    SUBSYSTEM console
+    SPEC ${IPHLPAPI_DIR}/iphlpapi.spec
+    OBJECTS sh4_iphlpapi_objs
+    LIBRARIES sh4_um_tdilib sh4_um_wine
+    IMPORTS dhcpcsvc advapi32 psapi ws2_32 msvcrt kernel32 ntdll
+    RESOURCES ${IPHLPAPI_DIR}/iphlpapi.rc)
+
+# dnsapi.dll (DNS queries, through the DnsCache service or adns)
+set(DNSAPI_DIR ${WIN32_DIR}/dnsapi)
+sh4_sources_from(DNSAPI_SOURCE ${DNSAPI_DIR}/CMakeLists.txt)
+add_library(sh4_dnsapi_objs OBJECT ${DNSAPI_SOURCE} ${GEN}/dnsrslvr_c.c)
+target_compile_definitions(sh4_dnsapi_objs PRIVATE ADNS_JGAA_WIN32 _CRT_NO_POSIX_ERROR_CODES)
+target_include_directories(sh4_dnsapi_objs PRIVATE ${DNSAPI_DIR} ${DNSAPI_DIR}/include ${GEN}
+    ${ADNS_DIR}/src ${ADNS_DIR}/adns_win32 ${PSEH_INCLUDE})
+set_target_properties(sh4_dnsapi_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_dnsapi_objs psdk xdk)
+
+sh4_pe_module(dnsapi
+    DLL
+    FILE dnsapi.dll
+    BASE 0x76f20000
+    ENTRY 0
+    SUBSYSTEM console
+    SPEC ${DNSAPI_DIR}/dnsapi.spec
+    OBJECTS sh4_dnsapi_objs
+    LIBRARIES sh4_um_adns sh4_um_wine sh4_um_pseh
+    IMPORTS advapi32 rpcrt4 user32 ws2_32 iphlpapi msvcrt kernel32 ntdll
+    RESOURCES ${DNSAPI_DIR}/dnsapi.rc)
+
+# mswsock.dll (Microsoft's Winsock extensions, the name space provider)
+set(MSWSOCK_DIR ${WIN32_DIR}/mswsock)
+sh4_sources_from(MSWSOCK_SOURCE ${MSWSOCK_DIR}/CMakeLists.txt)
+add_library(sh4_mswsock_objs OBJECT ${MSWSOCK_SOURCE})
+target_compile_definitions(sh4_mswsock_objs PRIVATE LE UNICODE _UNICODE)
+target_include_directories(sh4_mswsock_objs PRIVATE ${MSWSOCK_DIR} ${WINSOCK_INCLUDE})
+set_target_properties(sh4_mswsock_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_mswsock_objs psdk xdk)
+
+sh4_pe_module(mswsock
+    DLL
+    FILE mswsock.dll
+    BASE 0x71a50000
+    ENTRY _DllMain
+    SUBSYSTEM console
+    SPEC ${MSWSOCK_DIR}/mswsock.spec
+    OBJECTS sh4_mswsock_objs
+    LIBRARIES sh4_um_wine sh4_um_pseh
+    IMPORTS ws2_32 advapi32 dnsapi msvcrt kernel32 ntdll
+    RESOURCES ${MSWSOCK_DIR}/mswsock.rc)
+
+# dnsrslvr.dll (the DnsCache service, in svchost -k netsvcs)
+set(DNSRSLVR_DIR ${REACTOS_SOURCE_DIR}/base/services/dnsrslvr)
+sh4_sources_from(DNSRSLVR_SOURCE ${DNSRSLVR_DIR}/CMakeLists.txt)
+add_library(sh4_dnsrslvr_objs OBJECT ${DNSRSLVR_SOURCE} ${GEN}/dnsrslvr_s.c)
+target_compile_definitions(sh4_dnsrslvr_objs PRIVATE UNICODE _UNICODE)
+target_include_directories(sh4_dnsrslvr_objs PRIVATE ${DNSRSLVR_DIR} ${GEN} ${PSEH_INCLUDE})
+set_target_properties(sh4_dnsrslvr_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_dnsrslvr_objs psdk xdk)
+
+sh4_pe_module(dnsrslvr
+    DLL
+    FILE dnsrslvr.dll
+    BASE 0x76fa0000
+    ENTRY _DllMain
+    SUBSYSTEM console
+    SPEC ${DNSRSLVR_DIR}/dnsrslvr.spec
+    OBJECTS sh4_dnsrslvr_objs
+    LIBRARIES sh4_um_wine sh4_um_pseh
+    IMPORTS advapi32 rpcrt4 dnsapi iphlpapi msvcrt kernel32 ntdll
+    RESOURCES ${DNSRSLVR_DIR}/dnsrslvr.rc)
+
+# wsock32.dll (Winsock 1.1, forwarded to ws2_32 and mswsock)
+set(WSOCK32_DIR ${WIN32_DIR}/wsock32)
+add_library(sh4_wsock32_objs OBJECT ${WSOCK32_DIR}/stubs.c)
+target_compile_definitions(sh4_wsock32_objs PRIVATE UNICODE _UNICODE)
+set_target_properties(sh4_wsock32_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_wsock32_objs psdk xdk)
+
+sh4_pe_module(wsock32
+    DLL
+    FILE wsock32.dll
+    BASE 0x71ad0000
+    ENTRY _DllMain
+    SUBSYSTEM console
+    SPEC ${WSOCK32_DIR}/wsock32.spec
+    OBJECTS sh4_wsock32_objs
+    LIBRARIES sh4_um_wine
+    IMPORTS mswsock ws2_32 msvcrt kernel32 ntdll
+    RESOURCES ${WSOCK32_DIR}/wsock32.rc)
+
+#
+# The command-line tools (sh4_cmdutil: boot/sh4/cmdutils)
+#
+set(NETAPPS_DIR ${REACTOS_SOURCE_DIR}/base/applications/network)
+sh4_cmdutil(ping DIR ${NETAPPS_DIR}/ping SOURCES ping.c
+    IMPORTS ws2_32 iphlpapi msvcrt kernel32 ntdll)
+sh4_cmdutil(ipconfig DIR ${NETAPPS_DIR}/ipconfig SOURCES ipconfig.c
+    IMPORTS iphlpapi dnsapi dhcpcsvc advapi32 msvcrt kernel32 ntdll)
+sh4_cmdutil(route DIR ${NETAPPS_DIR}/route SOURCES route.c
+    DEFINITIONS _CRT_NON_CONFORMING_SWPRINTFS
+    IMPORTS ws2_32 iphlpapi advapi32 msvcrt kernel32 ntdll)

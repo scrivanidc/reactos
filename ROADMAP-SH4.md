@@ -538,6 +538,15 @@ PORTING-SH4.md, history in `git log`):
   The global PTEs and the pages now take the colors of the MmSessionSpace
   addresses. The kernel's early serial port uses the default rate
   (781250), so the boot marker line reads right.
+* Stage 7, first part (console-confirmed, CDI reactos20261223_0001, tag
+  console-ok-network-dhcp): the BBA gets an address by DHCP, `ping`
+  reaches the gateway (under 1 ms) and google.com by name (about 200 ms),
+  `ipconfig /all` shows the lease and the DNS server. dcbba.sys, ndis,
+  tcpip, afd and the Winsock, DHCP and DNS DLLs; the registry of the
+  network comes from dcnet.inf. The first try stopped on the second boot:
+  Linkage\RootDevice was REG_MULTI_SZ (netcfgx writes REG_SZ), so tcpip's
+  bind failed, and the failed bind left NDIS calling a freed protocol
+  block on the next link change. Both fixed.
 
 ### Open issues (found in the stage 3 tests)
 
@@ -713,10 +722,15 @@ drawing are visibly faster than before; 16 bpp and 32 bpp both work.
 
 ## Stage 7: Network
 
-* Broadband Adapter (RTL8139C on the G2 bus): the upstream rtl8139 NDIS
-  driver with a G2 bus front end
+* Broadband Adapter (RTL8139C on the G2 bus): dcbba.sys, an NDIS 5
+  miniport of its own (the upstream rtl8139 needs PCI resources and DMA
+  into main memory; the BBA's chip only reaches the 32 KB of GAPS SRAM),
+  after KOS's broadband_adapter.c. ndis.sys loads as its import (a
+  DllInitialize sets it up); the registry of the network is
+  `boot/sh4/network/dcnet.inf`, which dcwin32 applies once
 * tcpip, afd, ws2_32, mswsock, dnsapi, dhcpcsvc, iphlpapi, wshtcpip
-* ping, ipconfig, ncpa.cpl/netshell (Network Connections), timedate.cpl
+  (done: DHCP, DNS and ping work)
+* ping, ipconfig (done), ncpa.cpl/netshell (Network Connections), timedate.cpl
   (with w32time: Date and Time, Internet time)
 * wininet and urlmon (downloads; rapps, the application manager, if
   memory allows)
@@ -734,6 +748,14 @@ the Date and Time applet syncs the clock.
   find, more, sort...), cmd's utilities
 * lpk.dll; `systemcompatible.manifest` (the default activation context:
   comctl32 5.82 and GdiPlus) once gdiplus is built
+* Long-session stress test of the uncached kernel mappings: a mapping
+  whose cache color differs from its page's is made uncached (coherent,
+  only slower); a session counts about 18 kernel and 185 user ones
+  (MiZeroPfn, pool pages, the session's tag and working set pages,
+  faults on fixed frames). Hours of use with many programs, then the
+  counts, free memory and speed compared with a fresh boot; the session
+  pages can take the color of their address as the session data pages
+  do
 
 Out of scope for now: Internet Explorer and HTML rendering (Gecko is too
 large for 16 MB), the MSI installer, Direct3D and OpenGL (the PowerVR2 is

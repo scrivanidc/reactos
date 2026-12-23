@@ -183,6 +183,8 @@ add_subdirectory(logon)
 add_subdirectory(system)
 # winmm, msacm32, the wave mapper and the AICA wave driver (stage 6)
 add_subdirectory(media)
+# NDIS, the Broadband Adapter, TCP/IP, Winsock, DHCP and DNS (stage 7)
+add_subdirectory(network)
 set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     advapi32 gdi32 user32 winsrv framebuf kbdus ntdll_vista kernel32_vista
     msvcrt cmd msimg32 version usp10 imm32 uxtheme comctl32 dcatl
@@ -202,8 +204,10 @@ set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     powercfg hdwwiz
     winmm msacm32 wavemap dcaica_drv
     mmsys mciwave msvfw32 mciavi32 iccvid msrle32 msvidc32
-    sndvol32 sndrec32 mplay32 winmine osk)
-set(DC_SDCARD_DRIVERS null dcvideo dcmaple npfs cdfs dcaica)
+    sndvol32 sndrec32 mplay32 winmine osk
+    ws2_32 ws2help msafd wshtcpip mswsock wsock32 iphlpapi dhcpcsvc dnsapi dnsrslvr
+    ping ipconfig route)
+set(DC_SDCARD_DRIVERS null dcvideo dcmaple npfs cdfs dcaica ndis dcbba tcpip afd)
 
 # The system sounds (\SystemRoot\Media), which the sound schemes name
 set(DC_SOUNDS
@@ -404,6 +408,11 @@ add_custom_target(sdcard
     COMMAND ${CMAKE_COMMAND} -E copy ${REACTOS_SOURCE_DIR}/media/inf/shortcuts.inf ${DC_OUTPUT_DIR}/sdcard/ReactOS/inf/
     # The account rights of a workstation, which dcwin32 gives (as syssetup)
     COMMAND ${CMAKE_COMMAND} -E copy ${REACTOS_SOURCE_DIR}/media/inf/defltwk.inf ${DC_OUTPUT_DIR}/sdcard/ReactOS/inf/
+    # The registry of the network, which dcwin32 applies (boot/sh4/network)
+    COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/network/dcnet.inf ${DC_OUTPUT_DIR}/sdcard/ReactOS/inf/
+    # hosts, services, protocol, networks (Tcpip\Parameters DataBasePath)
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_SDCARD_SYSTEM32}/drivers/etc
+    COMMAND ${CMAKE_COMMAND} -E copy ${REACTOS_SOURCE_DIR}/media/drivers/etc/hosts ${REACTOS_SOURCE_DIR}/media/drivers/etc/services ${REACTOS_SOURCE_DIR}/media/drivers/etc/protocol ${REACTOS_SOURCE_DIR}/media/drivers/etc/networks ${DC_SDCARD_SYSTEM32}/drivers/etc/
     COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_OUTPUT_DIR}/sdcard/ReactOS/Fonts
     COMMAND ${CMAKE_COMMAND} -E copy ${DC_FONTS} ${DC_OUTPUT_DIR}/sdcard/ReactOS/Fonts/
     COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_OUTPUT_DIR}/sdcard/ReactOS/Media

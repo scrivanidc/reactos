@@ -957,6 +957,8 @@ VOID NTAPI ProtocolBindAdapter(
 {
     TI_DbgPrint(DEBUG_DATALINK, ("Called with registry path %wZ for %wZ\n", SystemSpecific1, DeviceName));
     *Status = LANRegisterAdapter(DeviceName, SystemSpecific1);
+    if (*Status != NDIS_STATUS_SUCCESS)
+        DbgPrint("tcpip: binding to %wZ failed, status 0x%lx\n", DeviceName, *Status);
 }
 
 
@@ -1379,7 +1381,8 @@ BOOLEAN BindAdapter(
 
     Status = FindDeviceDescForAdapter( &IF->Name, &IF->Description );
     if (!NT_SUCCESS(Status)) {
-        TI_DbgPrint(MIN_TRACE, ("Failed to get device description.\n"));
+        DbgPrint("tcpip: no adapter in Control\\Class has Linkage\\RootDevice %wZ (0x%lx)\n",
+                 &IF->Name, Status);
         IPDestroyInterface(IF);
         return FALSE;
     }
@@ -1533,6 +1536,7 @@ NDIS_STATUS LANRegisterAdapter(
     default:
         /* Unsupported media */
         TI_DbgPrint(MIN_TRACE, ("Unsupported media.\n"));
+        NdisCloseAdapter(&NdisStatus, IF->NdisHandle);
         ExFreePoolWithTag(IF, LAN_ADAPTER_TAG);
         return NDIS_STATUS_NOT_SUPPORTED;
     }
@@ -1556,6 +1560,7 @@ NDIS_STATUS LANRegisterAdapter(
                           IF->HWAddressLength);
     if (NdisStatus != NDIS_STATUS_SUCCESS) {
         TI_DbgPrint(MIN_TRACE, ("Query for current hardware address failed.\n"));
+        NdisCloseAdapter(&OpenStatus, IF->NdisHandle);
         ExFreePoolWithTag(IF, LAN_ADAPTER_TAG);
         return NdisStatus;
     }
@@ -1563,6 +1568,8 @@ NDIS_STATUS LANRegisterAdapter(
     /* Bind adapter to IP layer */
     if( !BindAdapter(IF, RegistryPath) ) {
 	TI_DbgPrint(DEBUG_DATALINK,("denying adapter %wZ (BindAdapter)\n", AdapterName));
+        /* NDIS still holds the binding with IF as its context */
+        NdisCloseAdapter(&NdisStatus, IF->NdisHandle);
 	ExFreePoolWithTag(IF, LAN_ADAPTER_TAG);
 	return NDIS_STATUS_NOT_ACCEPTED;
     }
