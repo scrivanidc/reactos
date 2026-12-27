@@ -66,9 +66,9 @@ function(sh4_widl_proxies OUT_DIR)
         WORKING_DIRECTORY ${_idl_dir})
 endfunction()
 
-# Delay-loaded, not built yet: calling them fails (delayimp raises
-# ERROR_MOD_NOT_FOUND). rpcrt4 needs Winsock only for the TCP and HTTP
-# transports, so it delay-loads ws2_32 too.
+# Delay-loaded by the COM DLLs, built later (boot/sh4/network,
+# boot/sh4/inet; windowscodecs: boot/sh4/imaging). rpcrt4 needs Winsock
+# only for the TCP and HTTP transports, so it delay-loads ws2_32 too.
 sh4_pe_declare_import(ws2_32 ws2_32.dll ${WIN32_DIR}/ws2_32/ws2_32.spec)
 sh4_pe_declare_import(iphlpapi iphlpapi.dll ${WIN32_DIR}/iphlpapi/iphlpapi.spec)
 sh4_pe_declare_import(wininet wininet.dll ${WIN32_DIR}/wininet/wininet.spec)

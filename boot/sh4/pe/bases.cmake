@@ -125,4 +125,17 @@ set(SH4_PE_BASE_timedate         0x7A5B0000)  #  272 KB image,  448 KB slot
 set(SH4_PE_BASE_ncpa             0x7A620000)  #   24 KB image,   64 KB slot
 set(SH4_PE_BASE_netcfgx          0x7A560000)  #  188 KB image,  320 KB slot
 set(SH4_PE_BASE_netshell         0x7A500000)  #  240 KB image,  384 KB slot
+
+# Internet (stage 7): TLS, wininet and urlmon, in the programs that go on
+# the Internet
+set(SH4_PE_BASE_wininet          0x7A4B0000)  #  252 KB image,  320 KB slot
+set(SH4_PE_BASE_crypt32          0x7A430000)  #  384 KB image,  512 KB slot
+set(SH4_PE_BASE_bcrypt           0x7A3D0000)  #  260 KB image,  384 KB slot
+set(SH4_PE_BASE_mbedtls          0x7A380000)  #  224 KB image,  320 KB slot
+set(SH4_PE_BASE_rsaenh           0x7A330000)  #  212 KB image,  320 KB slot
+set(SH4_PE_BASE_schannel         0x7A310000)  #   68 KB image,  128 KB slot
+set(SH4_PE_BASE_normaliz         0x7A300000)  #   48 KB image,   64 KB slot
+set(SH4_PE_BASE_urlmon           0x7A290000)  #  332 KB image,  448 KB slot
+set(SH4_PE_BASE_cryptnet         0x7A270000)  #   68 KB image,  128 KB slot
+set(SH4_PE_BASE_snmpapi          0x7A260000)  #   48 KB image,   64 KB slot
 set(SH4_PE_BASE_mmsys            0x7A890000)  #  460 KB image,  640 KB slot

@@ -4,7 +4,8 @@
 ; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
 ; PURPOSE:     The registry of the network: the Broadband Adapter, TCP/IP,
 ;              AFD, the Winsock catalogs, the DHCP, DNS and time clients, the
-;              default time zone
+;              default time zone, the cryptographic providers (rsaenh,
+;              schannel) and urlmon's zones
 ; COPYRIGHT:   Copyright 2026 ReactOS SH-4 port contributors
 ;
 ; What ReactOS setup and the network class installer (netcfgx) write when
@@ -21,7 +22,7 @@ ClassGUID = {4D36E972-E325-11CE-BFC1-08002BE10318}
 Provider  = "ReactOS SH-4 port"
 
 [DcNetwork]
-AddReg = DcNetwork.Services, DcNetwork.Adapter, DcNetwork.Tcpip, DcNetwork.Winsock
+AddReg = DcNetwork.Services, DcNetwork.Adapter, DcNetwork.Tcpip, DcNetwork.Winsock, DcNetwork.Crypto
 
 [DcNetwork.Services]
 ; dcbba.sys: the Broadband Adapter (its device node, Root\DC_BBA, loads it)
@@ -125,6 +126,43 @@ HKLM,"SYSTEM\CurrentControlSet\Control\TimeZoneInformation","TimeZoneKeyName",0x
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SvcHost","netsvcs",0x00010008,"DHCP"
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SvcHost","netsvcs",0x00010008,"DnsCache"
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SvcHost","netsvcs",0x00010008,"W32Time"
+
+[DcNetwork.Crypto]
+; rsaenh.dll, the cryptographic service provider of CryptAcquireContext
+; (as its DllRegisterServer, dll/win32/rsaenh/rsaenh.rgs)
+HKLM,"SOFTWARE\Microsoft\Cryptography\Defaults\Provider\Microsoft Base Cryptographic Provider v1.0","Image Path",0x00000000,"rsaenh.dll"
+HKLM,"SOFTWARE\Microsoft\Cryptography\Defaults\Provider\Microsoft Base Cryptographic Provider v1.0","Signature",0x00000001,de,ad,be,ef
+HKLM,"SOFTWARE\Microsoft\Cryptography\Defaults\Provider\Microsoft Base Cryptographic Provider v1.0","Type",0x00010001,1
+HKLM,"SOFTWARE\Microsoft\Cryptography\Defaults\Provider\Microsoft Enhanced Cryptographic Provider v1.0","Image Path",0x00000000,"rsaenh.dll"
+HKLM,"SOFTWARE\Microsoft\Cryptography\Defaults\Provider\Microsoft Enhanced Cryptographic Provider v1.0","Signature",0x00000001,de,ad,be,ef
+HKLM,"SOFTWARE\Microsoft\Cryptography\Defaults\Provider\Microsoft Enhanced Cryptographic Provider v1.0","Type",0x00010001,1
+HKLM,"SOFTWARE\Microsoft\Cryptography\Defaults\Provider\Microsoft Enhanced RSA and AES Cryptographic Provider","Image Path",0x00000000,"rsaenh.dll"
+HKLM,"SOFTWARE\Microsoft\Cryptography\Defaults\Provider\Microsoft Enhanced RSA and AES Cryptographic Provider","Signature",0x00000001,de,ad,be,ef
+HKLM,"SOFTWARE\Microsoft\Cryptography\Defaults\Provider\Microsoft Enhanced RSA and AES Cryptographic Provider","Type",0x00010001,24
+HKLM,"SOFTWARE\Microsoft\Cryptography\Defaults\Provider\Microsoft Enhanced RSA and AES Cryptographic Provider (Prototype)","Image Path",0x00000000,"rsaenh.dll"
+HKLM,"SOFTWARE\Microsoft\Cryptography\Defaults\Provider\Microsoft Enhanced RSA and AES Cryptographic Provider (Prototype)","Signature",0x00000001,de,ad,be,ef
+HKLM,"SOFTWARE\Microsoft\Cryptography\Defaults\Provider\Microsoft Enhanced RSA and AES Cryptographic Provider (Prototype)","Type",0x00010001,24
+HKLM,"SOFTWARE\Microsoft\Cryptography\Defaults\Provider\Microsoft RSA SChannel Cryptographic Provider","Image Path",0x00000000,"rsaenh.dll"
+HKLM,"SOFTWARE\Microsoft\Cryptography\Defaults\Provider\Microsoft RSA SChannel Cryptographic Provider","Signature",0x00000001,de,ad,be,ef
+HKLM,"SOFTWARE\Microsoft\Cryptography\Defaults\Provider\Microsoft RSA SChannel Cryptographic Provider","Type",0x00010001,12
+HKLM,"SOFTWARE\Microsoft\Cryptography\Defaults\Provider\Microsoft Strong Cryptographic Provider","Image Path",0x00000000,"rsaenh.dll"
+HKLM,"SOFTWARE\Microsoft\Cryptography\Defaults\Provider\Microsoft Strong Cryptographic Provider","Signature",0x00000001,de,ad,be,ef
+HKLM,"SOFTWARE\Microsoft\Cryptography\Defaults\Provider\Microsoft Strong Cryptographic Provider","Type",0x00010001,1
+HKLM,"SOFTWARE\Microsoft\Cryptography\Defaults\Provider Types\Type 001","Name",0x00000000,"Microsoft Enhanced Cryptographic Provider v1.0"
+HKLM,"SOFTWARE\Microsoft\Cryptography\Defaults\Provider Types\Type 001","TypeName",0x00000000,"RSA Full (Signature and Key Exchange)"
+HKLM,"SOFTWARE\Microsoft\Cryptography\Defaults\Provider Types\Type 012","Name",0x00000000,"Microsoft RSA SChannel Cryptographic Provider"
+HKLM,"SOFTWARE\Microsoft\Cryptography\Defaults\Provider Types\Type 012","TypeName",0x00000000,"RSA SChannel"
+HKLM,"SOFTWARE\Microsoft\Cryptography\Defaults\Provider Types\Type 024","Name",0x00000000,"Microsoft Enhanced RSA and AES Cryptographic Provider"
+HKLM,"SOFTWARE\Microsoft\Cryptography\Defaults\Provider Types\Type 024","TypeName",0x00000000,"RSA Full and AES"
+; secur32's security packages: schannel.dll (TLS), as hivesys.inf
+HKLM,"SYSTEM\CurrentControlSet\Control\SecurityProviders","SecurityProviders",0x00000002,"schannel.dll"
+; urlmon's zones of the protocols (those of dll/win32/urlmon/urlmon.inf:
+; its DllRegisterServer needs advpack, which is not built)
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\ProtocolDefaults","http",0x00010001,3
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\ProtocolDefaults","https",0x00010001,3
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\ProtocolDefaults","ftp",0x00010001,3
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\ProtocolDefaults","file",0x00010001,3
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\ProtocolDefaults","@ivt",0x00010001,1
 
 [DcNetwork.Adapter]
 ; The driver key of Root\DC_BBA\0000 (its Driver value names it): what

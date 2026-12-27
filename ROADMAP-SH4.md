@@ -568,6 +568,18 @@ PORTING-SH4.md, history in `git log`):
   through a cached alias. Clean in the boots since. A per-page history of
   the last memory manager events, printed with a user exception for the
   stack pages, stays in until the stage 8 stress test.
+* Stage 7, third part (console-confirmed, CDI reactos20261223_1212, tag
+  console-ok-https): `dwnl` downloads over HTTP and HTTPS (example.com,
+  google.com) through urlmon and wininet; TLS is schannel on mbedTLS,
+  with crypt32, rsaenh and bcrypt (SymCrypt, generic C). The root
+  certificates are 44 of boot/bootdata/caroots.inf, in
+  System32\caroots.bin on the card (mkcaroots.py), which crypt32 reads
+  on SH instead of the host store. `arp -a`, `netstat -an`,
+  `nslookup google.com` and `tracert -d 8.8.8.8` (15 hops) work. The
+  CSP providers, the SecurityProviders list (schannel) and urlmon's zone
+  defaults come from dcnet.inf. mbedTLS's timer uses
+  QueryPerformanceCounter (no gettimeofday on GCC for Windows). dwnl
+  printed "0 bytes downloaded" for replies without a length.
 
 ### Open issues (found in the stage 3 tests)
 
@@ -753,11 +765,21 @@ drawing are visibly faster than before; 16 bpp and 32 bpp both work.
   (done: DHCP, DNS and ping work)
 * ping, ipconfig, ncpa.cpl/netshell (Network Connections), timedate.cpl
   (with w32time: Date and Time, Internet time) (done)
-* wininet and urlmon (downloads; rapps, the application manager, if
-  memory allows)
+* wininet and urlmon, with HTTPS: crypt32, rsaenh, bcrypt (SymCrypt),
+  secur32's schannel provider on mbedTLS; the root certificates on the
+  card (System32\caroots.bin, the main authorities of caroots.inf)
+  (downloads; rapps, the application manager, if memory allows)
+* Command-line tools: arp, netstat, tracert, nslookup, dwnl (a download
+  through urlmon)
+* Web browsers, ports of their own (external sources): NetSurf (its
+  win32 front end: HTML 4 and CSS 2 with its own engine, small enough for
+  16 MB) and Links in graphics mode (`links -g`, a GDI graphics driver of
+  its own; text mode in the console too). Internet Explorer is not one:
+  mshtml renders with Gecko, which does not fit
 
 Acceptance: DHCP gets an address; ping reaches the LAN and the Internet;
-the Date and Time applet syncs the clock.
+the Date and Time applet syncs the clock; a file downloads over HTTPS;
+NetSurf and Links browse a web site.
 
 ## Stage 8: Leftovers and polish
 
@@ -769,6 +791,13 @@ the Date and Time applet syncs the clock.
   find, more, sort...), cmd's utilities
 * lpk.dll; `systemcompatible.manifest` (the default activation context:
   comctl32 5.82 and GdiPlus) once gdiplus is built
+* Running out of memory: when heavy work comes together (the network
+  registry, the shell registration and the logon services in one boot),
+  the free pages reach zero and the system stops on a failed pool
+  allocation. The system must slow down instead (the trimmer and the page
+  writer ahead of the allocations, the waits of allocations that may
+  wait, a reserve for those that may not), and dcwin32 must not run its
+  heavy children at once
 * Long-session stress test of the uncached kernel mappings: a mapping
   whose cache color differs from its page's is made uncached (coherent,
   only slower); a session counts about 18 kernel and 185 user ones
@@ -778,7 +807,7 @@ the Date and Time applet syncs the clock.
   pages can take the color of their address as the session data pages
   do
 
-Out of scope for now: Internet Explorer and HTML rendering (Gecko is too
+Out of scope for now: HTML rendering in Internet Explorer (Gecko is too
 large for 16 MB), the MSI installer, Direct3D and OpenGL (the PowerVR2 is
 driven as a plain framebuffer).
 

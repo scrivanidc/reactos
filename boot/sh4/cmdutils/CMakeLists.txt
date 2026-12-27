@@ -24,13 +24,14 @@ set(WINE_BINARY_INCLUDE ${REACTOS_BINARY_DIR}/sdk/include/wine)
 #
 # sh4_cmdutil(<name> SOURCES <files...> IMPORTS <dlls...>
 #             [FILE <file name>] [DIR <directory>] [DEFINITIONS <defs...>]
-#             [ANSI] [WINE] [OLDNAMES])
+#             [LIBRARIES <targets...>] [ANSI] [WINE] [OLDNAMES])
 # A console program of cmdutils/<name> (or DIR), <name>.exe unless FILE
 # says otherwise. ANSI: a main program, not a Unicode wmain one. WINE: the
-# Wine headers first (set_wine_module_FIXME).
+# Wine headers first (set_wine_module_FIXME). LIBRARIES: more OBJECT
+# libraries, linked as an archive (sh4_um_uuid).
 #
 function(sh4_cmdutil NAME)
-    cmake_parse_arguments(U "ANSI;WINE;OLDNAMES" "FILE;DIR;RC" "SOURCES;DEFINITIONS;IMPORTS" ${ARGN})
+    cmake_parse_arguments(U "ANSI;WINE;OLDNAMES" "FILE;DIR;RC" "SOURCES;DEFINITIONS;IMPORTS;LIBRARIES" ${ARGN})
     if(NOT U_FILE)
         set(U_FILE ${NAME}.exe)
     endif()
@@ -71,7 +72,7 @@ function(sh4_cmdutil NAME)
         ENTRY ${_entry}
         SUBSYSTEM console
         OBJECTS sh4_${NAME}_objs ${_crt}
-        LIBRARIES sh4_conutils_objs sh4_um_wine sh4_um_pseh
+        LIBRARIES sh4_conutils_objs ${U_LIBRARIES} sh4_um_wine sh4_um_pseh
         IMPORTS ${U_IMPORTS}
         ${_oldnames}
         RESOURCES ${U_DIR}/${U_RC})

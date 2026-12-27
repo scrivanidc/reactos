@@ -178,6 +178,90 @@ LoadCertificateFromStore(
     return ret;
 }
 
+#ifdef _M_SH
+/*
+ * SH-4 port (16 MB of RAM): the root certificates live on the card, in
+ * System32\caroots.bin (DER certificates one after the other, made by
+ * boot/sh4/inet/mkcaroots.py), not in the registry. The file is read
+ * whole for one enumeration and freed at its end.
+ */
+static
+int
+EnumerateCardRootCertificates(
+    PVOID pvBuffer,
+    DWORD cbBufferSize,
+    PDWORD pcbRequired)
+{
+    static PBYTE pbFile = NULL;
+    static DWORD cbFile = 0;
+    static DWORD dwOffset = 0;
+    const BYTE *pbCert;
+    DWORD cbCert;
+
+    if (pbFile == NULL)
+    {
+        WCHAR awcPath[MAX_PATH];
+        HANDLE hFile;
+        DWORD cbRead;
+        UINT cch;
+
+        cch = GetSystemDirectoryW(awcPath, MAX_PATH - 16);
+        if (cch == 0 || cch >= MAX_PATH - 16)
+            return ENOENT;
+        lstrcatW(awcPath, L"\\caroots.bin");
+        hFile = CreateFileW(awcPath, GENERIC_READ, FILE_SHARE_READ, NULL,
+                            OPEN_EXISTING, 0, NULL);
+        if (hFile == INVALID_HANDLE_VALUE)
+            return ENOENT;
+        cbFile = GetFileSize(hFile, NULL);
+        if (cbFile == INVALID_FILE_SIZE || cbFile == 0 ||
+            (pbFile = HeapAlloc(GetProcessHeap(), 0, cbFile)) == NULL)
+        {
+            CloseHandle(hFile);
+            return ENOENT;
+        }
+        if (!ReadFile(hFile, pbFile, cbFile, &cbRead, NULL) || cbRead != cbFile)
+            cbFile = 0;
+        CloseHandle(hFile);
+        dwOffset = 0;
+    }
+
+    /* The next certificate: a DER SEQUENCE and its length */
+    cbCert = 0;
+    if (dwOffset + 4 <= cbFile && pbFile[dwOffset] == 0x30)
+    {
+        pbCert = pbFile + dwOffset;
+        if (pbCert[1] < 0x80)
+            cbCert = pbCert[1] + 2;
+        else if (pbCert[1] == 0x81)
+            cbCert = pbCert[2] + 3;
+        else if (pbCert[1] == 0x82)
+            cbCert = ((pbCert[2] << 8) | pbCert[3]) + 4;
+        if (cbCert > cbFile - dwOffset)
+            cbCert = 0;
+    }
+    if (cbCert == 0)
+    {
+        /* The end (or a damaged file) */
+        HeapFree(GetProcessHeap(), 0, pbFile);
+        pbFile = NULL;
+        cbFile = 0;
+        dwOffset = 0;
+        return ENOENT;
+    }
+
+    *pcbRequired = cbCert;
+    if ((pvBuffer == NULL) || (cbBufferSize < cbCert))
+    {
+        /* Buffer too small, return required size, but don't advance! */
+        return ENOBUFS;
+    }
+    memcpy(pvBuffer, pbFile + dwOffset, cbCert);
+    dwOffset += cbCert;
+    return 0;
+}
+#endif
+
 // Note: this function is not thread-safe! It is called under a lock in crypt32.
 static
 int
@@ -246,6 +330,13 @@ EnumerateRootCertificates(
         hStoreKey = NULL;
         dwCertIndex = 0;
     }
+
+#ifdef _M_SH
+    /* Then those on the card (the registry stores stay done meanwhile) */
+    ret = EnumerateCardRootCertificates(pvBuffer, cbBufferSize, pcbRequired);
+    if (ret != ENOENT)
+        return ret;
+#endif
 
     /* No more certificates in any store */
     if (hStoreKey != NULL)
