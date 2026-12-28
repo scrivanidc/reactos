@@ -600,8 +600,11 @@ PORTING-SH4.md, history in `git log`):
     first column (NetSurf's URL bar). user32 now delay-loads usp10.
   - The debug serial output runs at 223214 baud (781250 dropped bytes).
   - dwnl's progress line.
-  Still slow: the TLS handshake takes about 12 s; NetSurf logs at DEBUG
-  level.
+  - Start menu shortcut: Programs, NetSurf (media/inf/shortcuts.inf;
+    dcwin32 makes it again when the file changes).
+  The first TLS handshake takes about 12 s (5 s of key exchange in
+  mbedTLS, 2.6 s reading the 44 roots, 2.6 s checking the chain), which
+  is acceptable; NetSurf logs at DEBUG level.
 
 ### Open issues (found in the stage 3 tests)
 
@@ -793,15 +796,16 @@ drawing are visibly faster than before; 16 bpp and 32 bpp both work.
   (downloads; rapps, the application manager, if memory allows)
 * Command-line tools: arp, netstat, tracert, nslookup, dwnl (a download
   through urlmon)
-* Web browsers, ports of their own (external sources): NetSurf (its
+* A web browser, a port of its own (external sources): NetSurf (its
   win32 front end: HTML 4 and CSS 2 with its own engine, small enough for
-  16 MB) and Links in graphics mode (`links -g`, a GDI graphics driver of
-  its own; text mode in the console too). Internet Explorer is not one:
-  mshtml renders with Gecko, which does not fit
+  16 MB), with a Start menu shortcut. Internet Explorer is not one:
+  mshtml renders with Gecko, which does not fit. Links in graphics mode
+  was dropped: NetSurf is enough, and Links needs Cygwin (a POSIX layer
+  of its own) and OpenSSL
 
 Acceptance: DHCP gets an address; ping reaches the LAN and the Internet;
 the Date and Time applet syncs the clock; a file downloads over HTTPS;
-NetSurf and Links browse a web site.
+NetSurf browses a web site.
 
 ## Stage 8: Leftovers and polish
 
