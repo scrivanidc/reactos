@@ -27,6 +27,9 @@ sh4_pe_declare_import(advapi32_vista advapi32_vista.dll
     ${REACTOS_SOURCE_DIR}/dll/win32/advapi32_vista/advapi32_vista.spec)
 sh4_pe_declare_import(rpcrt4 rpcrt4.dll ${REACTOS_SOURCE_DIR}/dll/win32/rpcrt4/rpcrt4.spec)
 sh4_pe_declare_import(secur32 secur32.dll ${REACTOS_SOURCE_DIR}/dll/win32/secur32/secur32.spec)
+# usp10 (Uniscribe, built in boot/sh4/desktop): user32 delay-loads it for
+# the edit control
+sh4_pe_declare_import(usp10 usp10.dll ${REACTOS_SOURCE_DIR}/dll/win32/usp10/usp10.spec)
 
 # win32k system call stubs
 add_library(sh4_win32ksys_objs OBJECT win32ksys.S)
@@ -82,7 +85,8 @@ target_include_directories(sh4_gdi32_vista_objs PRIVATE
 set_target_properties(sh4_gdi32_vista_objs PROPERTIES SH4_USER_MODE TRUE)
 add_dependencies(sh4_gdi32_vista_objs psdk xdk)
 
-# What user32 delay-loads (usp10, libpng) and missing C runtime routines
+# What user32 delay-loads but cannot have yet (libpng) and missing C runtime
+# routines
 add_library(sh4_um_gui_stubs OBJECT um_stubs.c)
 target_compile_options(sh4_um_gui_stubs PRIVATE -Wno-unused-parameter)
 set_target_properties(sh4_um_gui_stubs PROPERTIES SH4_USER_MODE TRUE)
@@ -137,6 +141,7 @@ sh4_pe_module(user32
     LIBRARIES sh4_user32_vista_objs sh4_um_user32_wsprintf sh4_um_wine
               sh4_win32ksys_objs sh4_um_pseh sh4_um_gui_stubs
     IMPORTS gdi32 advapi32 kernel32 ntdll
+    DELAY_IMPORTS usp10
     # Cursors, window button bitmaps, dialogs, menus, strings
     RESOURCES ${USER32_DIR}/user32.rc)
 

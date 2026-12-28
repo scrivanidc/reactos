@@ -537,7 +537,8 @@ PORTING-SH4.md, history in `git log`):
   MmAccessFault from MiSessionAddProcess when csrss joined the session).
   The global PTEs and the pages now take the colors of the MmSessionSpace
   addresses. The kernel's early serial port uses the default rate
-  (781250), so the boot marker line reads right.
+  (781250 then, 223214 since stage 7), so the boot marker line reads
+  right.
 * Stage 7, first part (console-confirmed, CDI reactos20261223_0001, tag
   console-ok-network-dhcp): the BBA gets an address by DHCP, `ping`
   reaches the gateway (under 1 ms) and google.com by name (about 200 ms),
@@ -580,6 +581,27 @@ PORTING-SH4.md, history in `git log`):
   defaults come from dcnet.inf. mbedTLS's timer uses
   QueryPerformanceCounter (no gettimeofday on GCC for Windows). dwnl
   printed "0 bytes downloaded" for replies without a length.
+* Stage 7, fourth part (console-confirmed, CDI reactos20261228_0200, tag
+  console-ok-netsurf): NetSurf 3.11 (win32 front end) browses over HTTP
+  and HTTPS: example.com, frogfind.com, dreampipe.net, wikipedia.org.
+  boot/sh4/netsurf/prepare.sh fetches netsurf-all 3.11 and curl 8.24
+  and applies patches/; libcurl uses Schannel and zlib, with
+  System32\ca-bundle.crt (the same 44 roots, from mkcaroots.py). libpng
+  and libjpeg export what NetSurf needs. Fixes found on the way:
+  - msafd's select() computed the timeout as tv_sec * 1000 in 32 bits:
+    curl's "forever" (tv_sec = LONG_MAX) overflowed, the select failed
+    with WSAEINVAL and every HTTPS fetch ended with curl code 55. Now
+    64 bits.
+  - schannel reports the context attributes curl checks after the
+    handshake (stream, confidentiality, replay and sequence detection).
+  - user32 linked stand-ins for usp10 (from before usp10.dll and delay
+    loads existed): every ScriptStringAnalyse failed, and the edit
+    control, which has no other way to place the caret, kept it at the
+    first column (NetSurf's URL bar). user32 now delay-loads usp10.
+  - The debug serial output runs at 223214 baud (781250 dropped bytes).
+  - dwnl's progress line.
+  Still slow: the TLS handshake takes about 12 s; NetSurf logs at DEBUG
+  level.
 
 ### Open issues (found in the stage 3 tests)
 

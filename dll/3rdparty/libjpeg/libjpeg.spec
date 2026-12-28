@@ -22,3 +22,5 @@
 @ cdecl jpeg_has_multiple_scans(ptr)
 @ cdecl jpeg_abort(ptr)
 @ cdecl jpeg_destroy(ptr)
+# __REACTOS__: for NetSurf (SH-4 port)
+@ cdecl jpeg_calc_output_dimensions(ptr)

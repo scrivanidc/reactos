@@ -12,11 +12,14 @@
 # program that opens the root store parses all of them, and crypt32 keeps
 # a copy in the registry (HKLM\...\SystemCertificates\Root), so the full
 # list (about 190 KB) would cost RAM in every program and in the hive.
-# An empty KEEP list takes them all.
+# An empty KEEP list takes them all. The optional third file gets the same
+# certificates as PEM (ca-bundle.crt: NetSurf hands it to libcurl, whose
+# Schannel back end then checks the chain against them itself).
 #
-# Usage: mkcaroots.py <caroots.inf> <caroots.bin>
+# Usage: mkcaroots.py <caroots.inf> <caroots.bin> [<ca-bundle.crt>]
 #
 
+import base64
 import re
 import struct
 import sys
@@ -56,6 +59,7 @@ def main():
     entries = re.findall(r'^; "([^\n]*)" \(\d+ bytes\)\n(HKLM,.*?)(?=\n\s*\n|\n;|\Z)',
                          text, re.M | re.S)
     out = bytearray()
+    pem = []
     names = set()
     for name, value in entries:
         name = name.strip()
@@ -74,6 +78,9 @@ def main():
                 if len(der) != size or der[0] != 0x30:
                     sys.exit('%s: bad certificate' % name)
                 out += der
+                text64 = base64.b64encode(der).decode('ascii')
+                pem.append('# %s\n-----BEGIN CERTIFICATE-----\n%s\n-----END CERTIFICATE-----\n'
+                           % (name, '\n'.join(text64[i:i + 64] for i in range(0, len(text64), 64))))
                 names.add(name)
                 break
             offset += 12 + size
@@ -84,6 +91,9 @@ def main():
         sys.exit('not in %s: %s' % (sys.argv[1], ', '.join(sorted(missing))))
     with open(sys.argv[2], 'wb') as f:
         f.write(out)
+    if len(sys.argv) > 3:
+        with open(sys.argv[3], 'w', newline='\n') as f:
+            f.write('\n'.join(pem))
 
 
 if __name__ == '__main__':

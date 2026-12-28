@@ -1147,13 +1147,17 @@ WSPSelect(IN int nfds,
     }
     else
     {
-        Timeout = RtlEnlargedIntegerMultiply
-            ((timeout->tv_sec * 1000) + (timeout->tv_usec / 1000), -10000);
+        /* Compute in 64 bits: tv_sec * 1000 overflows a LONG for large
+         * timeouts (libcurl passes tv_sec = LONG_MAX to mean "forever"),
+         * which turned the result positive and failed with WSAEINVAL. */
+        Timeout.QuadPart = ((LONGLONG)timeout->tv_sec * 1000 +
+                            timeout->tv_usec / 1000) * -10000;
         /* Negative timeouts are illegal.  Since the kernel represents an
          * incremental timeout as a negative number, we check for a positive
          * result.
          */
-        if (Timeout.QuadPart > 0)
+        if (timeout->tv_sec < 0 || timeout->tv_usec < 0 ||
+            Timeout.QuadPart > 0)
         {
             if (lpErrno) *lpErrno = WSAEINVAL;
             return SOCKET_ERROR;

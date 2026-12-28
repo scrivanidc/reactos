@@ -1,0 +1,81 @@
+diff --git a/include/curl/system.h b/include/curl/system.h
+index 30216ea..e3f816a 100644
+--- a/include/curl/system.h
++++ b/include/curl/system.h
+@@ -142,7 +142,9 @@
+ #  define CURL_SUFFIX_CURL_OFF_TU    ui64
+ #  define CURL_TYPEOF_CURL_SOCKLEN_T int
+ 
+-#elif defined(__MINGW32__)
++#elif defined(__MINGW32__) || \
++      (defined(__REACTOS__) && defined(__GNUC__) && defined(_WIN32))
++/* __REACTOS__: GCC on the ReactOS headers (the SH-4 port) is MinGW-like */
+ #  include <inttypes.h>
+ #  define CURL_TYPEOF_CURL_OFF_T     long long
+ #  define CURL_FORMAT_CURL_OFF_T     PRId64
+diff --git a/lib/curl_sspi.h b/lib/curl_sspi.h
+index 117718c..3131235 100644
+--- a/lib/curl_sspi.h
++++ b/lib/curl_sspi.h
+@@ -29,6 +29,42 @@
+ 
+ #include <sspi.h>
+ 
++/* __REACTOS__: the ReactOS sspi.h has no SEC_WINNT_AUTH_IDENTITY_EX */
++#if defined(__REACTOS__) && !defined(SEC_WINNT_AUTH_IDENTITY_VERSION)
++#define SEC_WINNT_AUTH_IDENTITY_VERSION 0x200
++typedef struct _SEC_WINNT_AUTH_IDENTITY_EXA {
++  unsigned long Version;
++  unsigned long Length;
++  unsigned char *User;
++  unsigned long UserLength;
++  unsigned char *Domain;
++  unsigned long DomainLength;
++  unsigned char *Password;
++  unsigned long PasswordLength;
++  unsigned long Flags;
++  unsigned char *PackageList;
++  unsigned long PackageListLength;
++} SEC_WINNT_AUTH_IDENTITY_EXA, *PSEC_WINNT_AUTH_IDENTITY_EXA;
++typedef struct _SEC_WINNT_AUTH_IDENTITY_EXW {
++  unsigned long Version;
++  unsigned long Length;
++  unsigned short *User;
++  unsigned long UserLength;
++  unsigned short *Domain;
++  unsigned long DomainLength;
++  unsigned short *Password;
++  unsigned long PasswordLength;
++  unsigned long Flags;
++  unsigned short *PackageList;
++  unsigned long PackageListLength;
++} SEC_WINNT_AUTH_IDENTITY_EXW, *PSEC_WINNT_AUTH_IDENTITY_EXW;
++#ifdef UNICODE
++typedef SEC_WINNT_AUTH_IDENTITY_EXW SEC_WINNT_AUTH_IDENTITY_EX;
++#else
++typedef SEC_WINNT_AUTH_IDENTITY_EXA SEC_WINNT_AUTH_IDENTITY_EX;
++#endif
++#endif
++
+ /* Local helper macro */
+ #ifdef UNICODE
+ #define CURL_SEC_WINNT_AUTH_IDENTITY SEC_WINNT_AUTH_IDENTITY_UNICODE
+diff --git a/lib/vtls/schannel.c b/lib/vtls/schannel.c
+index d5baeb8..149ff02 100644
+--- a/lib/vtls/schannel.c
++++ b/lib/vtls/schannel.c
+@@ -168,8 +168,14 @@ bool Curl_platform_supports(const int what)
+ {
+   switch(what) {
+   case SUPPORTS_CA_BUNDLE:
++#ifdef __REACTOS__
++    /* ReactOS reports NT 5.2, but its crypt32 takes the Windows 7 chain
++       engine configuration (hExclusiveRoot) */
++    return TRUE;
++#else
+     return curlx_verify_windows_version(6, 1, 0, PLATFORM_WINNT,
+                                         VERSION_GREATER_THAN_EQUAL);
++#endif
+   case SUPPORTS_PARTIAL_CHAINS:
+   case SUPPORTS_IP_SAN:
+     /* CERT_NAME_SEARCH_ALL_NAMES_FLAG is available from Windows 8 onwards. */

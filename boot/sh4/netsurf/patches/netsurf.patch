@@ -1,0 +1,75 @@
+diff --git a/netsurf/content/fetchers/curl.c b/netsurf/content/fetchers/curl.c
+index 83d70a7..2854ee8 100644
+--- a/netsurf/content/fetchers/curl.c
++++ b/netsurf/content/fetchers/curl.c
+@@ -1245,6 +1245,12 @@ static CURLcode fetch_curl_set_options(struct curl_fetch_info *f)
+ 	/* Force-enable SSL session ID caching, as some distros are odd. */
+ 	SETOPT(CURLOPT_SSL_SESSIONID_CACHE, 1);
+ 
++#ifdef __REACTOS__
++	/* The ReactOS SH-4 port: no revocation checks, which would fetch
++	 * the CRLs of every chain over the network in each handshake */
++	SETOPT(CURLOPT_SSL_OPTIONS, (long)CURLSSLOPT_NO_REVOKE);
++#endif
++
+ 	if (urldb_get_cert_permissions(f->url)) {
+ 		/* Disable certificate verification */
+ 		SETOPT(CURLOPT_SSL_VERIFYPEER, 0L);
+diff --git a/netsurf/frontends/windows/main.c b/netsurf/frontends/windows/main.c
+index c051f44..d970ca0 100644
+--- a/netsurf/frontends/windows/main.c
++++ b/netsurf/frontends/windows/main.c
+@@ -221,6 +221,20 @@ static nserror set_defaults(struct nsoption_s *defaults)
+ 
+ 	free(buf);
+ 
++#ifdef __REACTOS__
++	/* The ReactOS SH-4 port (a Dreamcast, 16 MB of RAM): small caches
++	 * and few connections at a time; the Choices file can change them */
++	nsoption_set_int(memory_cache_size, 2 * 1024 * 1024);
++	nsoption_set_int(max_fetchers, 6);
++	nsoption_set_int(max_fetchers_per_host, 2);
++	nsoption_set_int(max_cached_fetch_handles, 2);
++
++	/* Logging (-v, -V <file>) takes in libcurl's trace too */
++	if (verbose_log) {
++		nsoption_set_bool(suppress_curl_debug, false);
++	}
++#endif
++
+ 	/* ensure homepage option has a default */
+ 	nsoption_setnull_charp(homepage_url, strdup(NETSURF_HOMEPAGE));
+ 
+diff --git a/netsurf/frontends/windows/res/resource.rc b/netsurf/frontends/windows/res/resource.rc
+index 9e9927b..e639a70 100644
+--- a/netsurf/frontends/windows/res/resource.rc
++++ b/netsurf/frontends/windows/res/resource.rc
+@@ -332,6 +332,9 @@ icons/search.png USER "icons/search.png"
+ LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
+ messages USER "en/Messages"
+ 
++/* __REACTOS__: the SH-4 build (boot/sh4/netsurf) has the English ones */
++#ifndef __REACTOS__
++
+ LANGUAGE LANG_FRENCH, SUBLANG_DEFAULT
+ messages USER "fr/Messages"
+ 
+@@ -343,3 +346,4 @@ messages USER "it/Messages"
+ 
+ LANGUAGE LANG_DUTCH, SUBLANG_DEFAULT
+ messages USER "nl/Messages"
++#endif
+diff --git a/netsurf/utils/config.h b/netsurf/utils/config.h
+index f54326d..a3584ec 100644
+--- a/netsurf/utils/config.h
++++ b/netsurf/utils/config.h
+@@ -156,7 +156,8 @@ char *realpath(const char *path, char *resolved_path);
+ #endif
+ 
+ #define HAVE_REGEX
+-#if (defined(__serenity__))
++/* __REACTOS__: the ReactOS C runtime has no regex (no libgnurx either) */
++#if (defined(__serenity__)) || defined(__REACTOS__)
+ #undef HAVE_REGEX
+ #endif
+ 

@@ -248,7 +248,10 @@ CBindStatusCallback_OnProgress(IBindStatusCallback *iface,
 
         case BINDSTATUS_ENDDOWNLOADDATA:
             /* Since download is completed, update progress one last time to be at 100% */
-            This->Progress = This->Size; // Ensure progress == total size
+            if (This->Size != 0)
+                This->Progress = This->Size; // Ensure progress == total size
+            else if ((UINT64)ulProgress > This->Progress)
+                This->Progress = (UINT64)ulProgress; // Unknown size (no Content-Length)
             CBindStatusCallback_UpdateProgress(This); // Show 100% progress now
 
             ConResPrintf(StdOut, IDS_FILE_SAVED);

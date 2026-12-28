@@ -187,6 +187,8 @@ add_subdirectory(media)
 add_subdirectory(network)
 # TLS, wininet, urlmon and the network tools (stage 7)
 add_subdirectory(inet)
+# The NetSurf web browser, from external sources (stage 7)
+add_subdirectory(netsurf)
 set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     advapi32 gdi32 user32 winsrv framebuf kbdus ntdll_vista kernel32_vista
     msvcrt cmd msimg32 version usp10 imm32 uxtheme comctl32 dcatl
@@ -212,6 +214,10 @@ set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     ping ipconfig route
     mbedtls bcrypt rsaenh crypt32 cryptnet schannel normaliz snmpapi wininet urlmon
     arp netstat tracert nslookup dwnl)
+# netsurf.exe, when its external sources are prepared (boot/sh4/netsurf)
+if(TARGET netsurf_pe)
+    list(APPEND DC_SDCARD_MODULES netsurf)
+endif()
 set(DC_SDCARD_DRIVERS null dcvideo dcmaple npfs cdfs dcaica ndis dcbba tcpip afd)
 
 # The system sounds (\SystemRoot\Media), which the sound schemes name
@@ -416,7 +422,7 @@ add_custom_target(sdcard
     # The registry of the network, which dcwin32 applies (boot/sh4/network)
     COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/network/dcnet.inf ${DC_OUTPUT_DIR}/sdcard/ReactOS/inf/
     # The root certificates crypt32 reads (boot/sh4/inet)
-    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/inet/mkcaroots.py ${REACTOS_SOURCE_DIR}/boot/bootdata/caroots.inf ${DC_SDCARD_SYSTEM32}/caroots.bin
+    COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/inet/mkcaroots.py ${REACTOS_SOURCE_DIR}/boot/bootdata/caroots.inf ${DC_SDCARD_SYSTEM32}/caroots.bin ${DC_SDCARD_SYSTEM32}/ca-bundle.crt
     # hosts, services, protocol, networks (Tcpip\Parameters DataBasePath)
     COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_SDCARD_SYSTEM32}/drivers/etc
     COMMAND ${CMAKE_COMMAND} -E copy ${REACTOS_SOURCE_DIR}/media/drivers/etc/hosts ${REACTOS_SOURCE_DIR}/media/drivers/etc/services ${REACTOS_SOURCE_DIR}/media/drivers/etc/protocol ${REACTOS_SOURCE_DIR}/media/drivers/etc/networks ${DC_SDCARD_SYSTEM32}/drivers/etc/

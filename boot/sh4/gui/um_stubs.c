@@ -1,22 +1,19 @@
 /*
  * PROJECT:     ReactOS SH-4 (Sega Dreamcast) port
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Stand-ins for what user32 delay-loads (usp10, libpng) and C
- *              runtime routines neither ntdll nor msvcrt export
+ * PURPOSE:     Stand-ins for what user32 delay-loads (libpng) and C runtime
+ *              routines neither ntdll nor msvcrt export
  * COPYRIGHT:   Copyright 2026 ReactOS SH-4 port contributors
  *
  * user32 delay-loads usp10.dll (Uniscribe, edit controls) and libpng.dll
- * (PNG cursors). The SH-4 port has neither yet, and its PE tools have no
- * delay-load support, so these routines take their place:
- * - Uniscribe fails: the edit control then lays text out without it
- *   (EDIT_UpdateUniscribeData_linedef leaves ssa NULL).
- * - libpng is never called: cursoricon.c only uses it after loading
- *   libpng.dll, which is not there.
+ * (PNG cursors). usp10 is a real delay import (boot/sh4/gui/CMakeLists.txt):
+ * the edit control has no fallback for caret and click positions without
+ * it. libpng is not: these routines take its place and fail, so a PNG
+ * cursor fails to load (cursoricon.c reports "png_create_read_struct
+ * error") instead of user32 pulling libpng and zlib into every process.
  */
 
 #include <stddef.h>
-
-#define E_NOTIMPL_HR    ((long)0x80004001L)
 
 /* C runtime ------------------------------------------------------------ */
 
@@ -36,67 +33,6 @@ size_t wcsnlen(const unsigned short *String, size_t MaxCount)
     while ((Length < MaxCount) && String[Length])
         Length++;
     return Length;
-}
-
-/* usp10 ------------------------------------------------------------------ */
-
-long ScriptStringAnalyse(void *hdc, const void *pString, int cString, int cGlyphs,
-                         int iCharset, unsigned long dwFlags, int iReqWidth,
-                         void *psControl, void *psState, const int *piDx,
-                         void *pTabdef, const unsigned char *pbInClass, void **pssa)
-{
-    if (pssa)
-        *pssa = NULL;
-    return E_NOTIMPL_HR;
-}
-
-long ScriptStringFree(void **pssa)
-{
-    if (pssa)
-        *pssa = NULL;
-    return 0;
-}
-
-const void *ScriptString_pSize(void *ssa)
-{
-    return NULL;
-}
-
-const int *ScriptString_pcOutChars(void *ssa)
-{
-    return NULL;
-}
-
-long ScriptStringCPtoX(void *ssa, int icp, int fTrailing, int *pX)
-{
-    if (pX)
-        *pX = 0;
-    return E_NOTIMPL_HR;
-}
-
-long ScriptStringXtoCP(void *ssa, int iX, int *piCh, int *piTrailing)
-{
-    if (piCh)
-        *piCh = 0;
-    if (piTrailing)
-        *piTrailing = 0;
-    return E_NOTIMPL_HR;
-}
-
-long ScriptStringOut(void *ssa, int iX, int iY, unsigned int uOptions,
-                     const void *prc, int iMinSel, int iMaxSel, int fDisabled)
-{
-    return E_NOTIMPL_HR;
-}
-
-long ScriptStringGetLogicalWidths(void *ssa, int *piDx)
-{
-    return E_NOTIMPL_HR;
-}
-
-long ScriptBreak(const void *pwcChars, int cChars, const void *psa, void *psla)
-{
-    return E_NOTIMPL_HR;
 }
 
 /* libpng ------------------------------------------------------------------- */
