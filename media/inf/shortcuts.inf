@@ -12,6 +12,7 @@ AccessibilityShortcuts=2, %ACCESSORIES%\%ACCESSIBILITY%
 EntertainmentShortcuts=2, %ACCESSORIES%\%ENTERTAINMENT%
 CommunicationsShortcuts=2, %ACCESSORIES%\%COMMUNICATIONS%
 GamesShortcuts=2, %GAMES%
+PuzzlesShortcuts=2, %GAMES%\%PUZZLES%
 QuickLaunchShortcuts=26, Microsoft\Internet Explorer\Quick Launch
 
 [DesktopShortcuts]
@@ -63,6 +64,50 @@ QuickLaunchShortcuts=26, Microsoft\Internet Explorer\Quick Launch
 %SystemRoot%\system32\sol.exe, %SOL_TITLE%, %SOL_DESC%, 0
 %SystemRoot%\system32\winmine.exe, %WINMINE_TITLE%, %WINMINE_DESC%, 0
 %SystemRoot%\system32\spider.exe, %SPIDER_TITLE%, %SPIDER_DESC%, 0
+%SystemRoot%\system32\doom.exe, %DOOM_TITLE%, %DOOM_DESC%, 0
+
+; Simon Tatham's Portable Puzzle Collection (boot/sh4/puzzles)
+[PuzzlesShortcuts]
+%SystemRoot%\Puzzles\blackbox.exe, %PZ_BLACKBOX_TITLE%, %PZ_BLACKBOX_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\bridges.exe, %PZ_BRIDGES_TITLE%, %PZ_BRIDGES_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\cube.exe, %PZ_CUBE_TITLE%, %PZ_CUBE_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\dominosa.exe, %PZ_DOMINOSA_TITLE%, %PZ_DOMINOSA_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\fifteen.exe, %PZ_FIFTEEN_TITLE%, %PZ_FIFTEEN_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\filling.exe, %PZ_FILLING_TITLE%, %PZ_FILLING_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\flip.exe, %PZ_FLIP_TITLE%, %PZ_FLIP_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\flood.exe, %PZ_FLOOD_TITLE%, %PZ_FLOOD_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\galaxies.exe, %PZ_GALAXIES_TITLE%, %PZ_GALAXIES_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\guess.exe, %PZ_GUESS_TITLE%, %PZ_GUESS_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\inertia.exe, %PZ_INERTIA_TITLE%, %PZ_INERTIA_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\keen.exe, %PZ_KEEN_TITLE%, %PZ_KEEN_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\lightup.exe, %PZ_LIGHTUP_TITLE%, %PZ_LIGHTUP_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\loopy.exe, %PZ_LOOPY_TITLE%, %PZ_LOOPY_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\magnets.exe, %PZ_MAGNETS_TITLE%, %PZ_MAGNETS_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\map.exe, %PZ_MAP_TITLE%, %PZ_MAP_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\mines.exe, %PZ_MINES_TITLE%, %PZ_MINES_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\mosaic.exe, %PZ_MOSAIC_TITLE%, %PZ_MOSAIC_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\netgame.exe, %PZ_NET_TITLE%, %PZ_NET_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\netslide.exe, %PZ_NETSLIDE_TITLE%, %PZ_NETSLIDE_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\palisade.exe, %PZ_PALISADE_TITLE%, %PZ_PALISADE_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\pattern.exe, %PZ_PATTERN_TITLE%, %PZ_PATTERN_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\pearl.exe, %PZ_PEARL_TITLE%, %PZ_PEARL_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\pegs.exe, %PZ_PEGS_TITLE%, %PZ_PEGS_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\range.exe, %PZ_RANGE_TITLE%, %PZ_RANGE_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\rect.exe, %PZ_RECT_TITLE%, %PZ_RECT_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\samegame.exe, %PZ_SAMEGAME_TITLE%, %PZ_SAMEGAME_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\signpost.exe, %PZ_SIGNPOST_TITLE%, %PZ_SIGNPOST_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\singles.exe, %PZ_SINGLES_TITLE%, %PZ_SINGLES_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\sixteen.exe, %PZ_SIXTEEN_TITLE%, %PZ_SIXTEEN_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\slant.exe, %PZ_SLANT_TITLE%, %PZ_SLANT_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\solo.exe, %PZ_SOLO_TITLE%, %PZ_SOLO_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\tents.exe, %PZ_TENTS_TITLE%, %PZ_TENTS_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\towers.exe, %PZ_TOWERS_TITLE%, %PZ_TOWERS_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\tracks.exe, %PZ_TRACKS_TITLE%, %PZ_TRACKS_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\twiddle.exe, %PZ_TWIDDLE_TITLE%, %PZ_TWIDDLE_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\undead.exe, %PZ_UNDEAD_TITLE%, %PZ_UNDEAD_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\unequal.exe, %PZ_UNEQUAL_TITLE%, %PZ_UNEQUAL_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\unruly.exe, %PZ_UNRULY_TITLE%, %PZ_UNRULY_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Puzzles\untangle.exe, %PZ_UNTANGLE_TITLE%, %PZ_UNTANGLE_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
 
 [QuickLaunchShortcuts]
 %SystemRoot%\explorer.exe, %EXPLORER_TITLE%, %EXPLORER_DESC%, 1, %HOMEDRIVE%%HOMEPATH%
@@ -91,6 +136,89 @@ RAPPS_TITLE_SHORT=Applications Manager
 RAPPS_DESC=Download and install various applications
 NETSURF_TITLE=NetSurf
 NETSURF_DESC=Browse the Web
+DOOM_TITLE=Doom
+DOOM_DESC=Play Doom (needs an IWAD in C:\Doom)
+PUZZLES=Puzzles
+PZ_BLACKBOX_TITLE="Black Box"
+PZ_BLACKBOX_DESC="Find the hidden balls in the box by bouncing laser beams off them."
+PZ_BRIDGES_TITLE="Bridges"
+PZ_BRIDGES_DESC="Connect all the islands with a network of bridges."
+PZ_CUBE_TITLE="Cube"
+PZ_CUBE_DESC="Pick up all the blue squares by rolling the cube over them."
+PZ_DOMINOSA_TITLE="Dominosa"
+PZ_DOMINOSA_DESC="Tile the rectangle with a full set of dominoes."
+PZ_FIFTEEN_TITLE="Fifteen"
+PZ_FIFTEEN_DESC="Slide the tiles around to arrange them into order."
+PZ_FILLING_TITLE="Filling"
+PZ_FILLING_DESC="Mark every square with the area of its containing region."
+PZ_FLIP_TITLE="Flip"
+PZ_FLIP_DESC="Flip groups of squares to light them all up at once."
+PZ_FLOOD_TITLE="Flood"
+PZ_FLOOD_DESC="Turn the grid the same colour in as few flood fills as possible."
+PZ_GALAXIES_TITLE="Galaxies"
+PZ_GALAXIES_DESC="Divide the grid into rotationally symmetric regions each centred on a dot."
+PZ_GUESS_TITLE="Guess"
+PZ_GUESS_DESC="Guess the hidden combination of colours."
+PZ_INERTIA_TITLE="Inertia"
+PZ_INERTIA_DESC="Collect all the gems without running into any of the mines."
+PZ_KEEN_TITLE="Keen"
+PZ_KEEN_DESC="Complete the latin square in accordance with the arithmetic clues."
+PZ_LIGHTUP_TITLE="Light Up"
+PZ_LIGHTUP_DESC="Place bulbs to light up all the squares."
+PZ_LOOPY_TITLE="Loopy"
+PZ_LOOPY_DESC="Draw a single closed loop, given clues about number of adjacent edges."
+PZ_MAGNETS_TITLE="Magnets"
+PZ_MAGNETS_DESC="Place magnets to satisfy the clues and avoid like poles touching."
+PZ_MAP_TITLE="Map"
+PZ_MAP_DESC="Colour the map so that adjacent regions are never the same colour."
+PZ_MINES_TITLE="Mines"
+PZ_MINES_DESC="Find all the mines without treading on any of them."
+PZ_MOSAIC_TITLE="Mosaic"
+PZ_MOSAIC_DESC="Fill in the grid given clues about number of nearby black squares."
+PZ_NET_TITLE="Net"
+PZ_NET_DESC="Rotate each tile to reassemble the network."
+PZ_NETSLIDE_TITLE="Netslide"
+PZ_NETSLIDE_DESC="Slide a row at a time to reassemble the network."
+PZ_PALISADE_TITLE="Palisade"
+PZ_PALISADE_DESC="Divide the grid into equal-sized areas in accordance withthe clues."
+PZ_PATTERN_TITLE="Pattern"
+PZ_PATTERN_DESC="Fill in the pattern in the grid, given only the lengths of runs of black squares."
+PZ_PEARL_TITLE="Pearl"
+PZ_PEARL_DESC="Draw a single closed loop, given clues about corner and straight squares."
+PZ_PEGS_TITLE="Pegs"
+PZ_PEGS_DESC="Jump pegs over each other to remove all but one."
+PZ_RANGE_TITLE="Range"
+PZ_RANGE_DESC="Place black squares to limit the visible distance from each numbered cell."
+PZ_RECT_TITLE="Rectangles"
+PZ_RECT_DESC="Divide the grid into rectangles with areas equal to the numbers."
+PZ_SAMEGAME_TITLE="Same Game"
+PZ_SAMEGAME_DESC="Clear the grid by removing touching groups of the same colour squares."
+PZ_SIGNPOST_TITLE="Signpost"
+PZ_SIGNPOST_DESC="Connect the squares into a path following the arrows."
+PZ_SINGLES_TITLE="Singles"
+PZ_SINGLES_DESC="Black out the right set of duplicate numbers."
+PZ_SIXTEEN_TITLE="Sixteen"
+PZ_SIXTEEN_DESC="Slide a row at a time to arrange the tiles into order."
+PZ_SLANT_TITLE="Slant"
+PZ_SLANT_DESC="Draw a maze of slanting lines that matches the clues."
+PZ_SOLO_TITLE="Solo"
+PZ_SOLO_DESC="Fill in the grid so that each row, column and square block contains one of every digit."
+PZ_TENTS_TITLE="Tents"
+PZ_TENTS_DESC="Place a tent next to each tree."
+PZ_TOWERS_TITLE="Towers"
+PZ_TOWERS_DESC="Complete the latin square of towers in accordance with the clues."
+PZ_TRACKS_TITLE="Tracks"
+PZ_TRACKS_DESC="Fill in the railway track according to the clues."
+PZ_TWIDDLE_TITLE="Twiddle"
+PZ_TWIDDLE_DESC="Rotate the tiles around themselves to arrange them into order."
+PZ_UNDEAD_TITLE="Undead"
+PZ_UNDEAD_DESC="Place ghosts, vampires and zombies so that the right numbers of them can be seen in mirrors."
+PZ_UNEQUAL_TITLE="Unequal"
+PZ_UNEQUAL_DESC="Complete the latin square in accordance with the > signs."
+PZ_UNRULY_TITLE="Unruly"
+PZ_UNRULY_DESC="Fill in the black and white grid to avoid runs of three."
+PZ_UNTANGLE_TITLE="Untangle"
+PZ_UNTANGLE_DESC="Reposition the points so that the lines do not cross."
 SERVMAN_TITLE=Service Manager
 SERVMAN_DESC=Launch Service Manager
 DEVMGMT_TITLE=Device Manager

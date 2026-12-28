@@ -1,0 +1,96 @@
+diff --git a/doomgeneric/i_sound.c b/doomgeneric/i_sound.c
+index c80a9d1..b0fc527 100644
+--- a/doomgeneric/i_sound.c
++++ b/doomgeneric/i_sound.c
+@@ -18,7 +18,7 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ 
+-#if defined(FEATURE_SOUND) && !defined(__DJGPP__)
++#if defined(FEATURE_SOUND) && !defined(__DJGPP__) && !defined(OPL_DC_DRIVER)
+ #include <SDL_mixer.h>
+ #endif
+ 
+diff --git a/doomgeneric/i_system.c b/doomgeneric/i_system.c
+index 53ab2c9..b9f8ed5 100644
+--- a/doomgeneric/i_system.c
++++ b/doomgeneric/i_system.c
+@@ -259,9 +259,9 @@ void I_Quit (void)
+ 
+ #if ORIGCODE
+     SDL_Quit();
++#endif
+ 
+     exit(0);
+-#endif
+ }
+ 
+ #if !defined(_WIN32) && !defined(__MACOSX__) && !defined(__DJGPP__)
+diff --git a/doomgeneric/m_config.c b/doomgeneric/m_config.c
+index 865e168..ed2f58a 100644
+--- a/doomgeneric/m_config.c
++++ b/doomgeneric/m_config.c
+@@ -1608,7 +1608,6 @@ static const int scantokey[128] =
+ 
+ static void SaveDefaultCollection(default_collection_t *collection)
+ {
+-#if ORIGCODE
+     default_t *defaults;
+     int i, v;
+     FILE *f;
+@@ -1708,7 +1707,6 @@ static void SaveDefaultCollection(default_collection_t *collection)
+     }
+ 
+     fclose (f);
+-#endif
+ }
+ 
+ // Parses integer values in the configuration file
+@@ -1753,10 +1751,12 @@ static void SetVariable(default_t *def, char *value)
+             {
+                 intparm = scantokey[intparm];
+             }
+-            else
++            else if (intparm < 0 || intparm > 255)
+             {
+                 intparm = 0;
+             }
++            // else doomgeneric's own codes (KEY_FIRE, KEY_USE), which have
++            // no scan code: saved as they are, read back as they are
+ 
+             def->original_translated = intparm;
+             * (int *) def->location = intparm;
+@@ -1770,7 +1770,6 @@ static void SetVariable(default_t *def, char *value)
+ 
+ static void LoadDefaultCollection(default_collection_t *collection)
+ {
+-#if ORIGCODE
+     FILE *f;
+     default_t *def;
+     char defname[80];
+@@ -1828,7 +1827,6 @@ static void LoadDefaultCollection(default_collection_t *collection)
+     }
+ 
+     fclose (f);
+-#endif
+ }
+ 
+ // Set the default filenames to use for configuration files.
+@@ -2042,11 +2040,17 @@ float M_GetFloatVariable(char *name)
+ 
+ static char *GetDefaultConfigDir(void)
+ {
++#ifdef _WIN32
++    // As Chocolate Doom on Windows: no configuration directory, the
++    // files go to the current one (SH-4 port: the IWAD's folder)
++    return strdup("");
++#else
+     char *result = (char *)malloc(2);
+     result[0] = '.';
+     result[1] = '\0';
+ 
+     return result;
++#endif
+ }
+ 
+ // 

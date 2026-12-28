@@ -1,0 +1,94 @@
+diff --git a/opl/opl.c b/opl/opl.c
+index 60f027d..0bc9040 100644
+--- a/opl/opl.c
++++ b/opl/opl.c
+@@ -20,7 +20,12 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ 
++#ifdef _WIN32
++#define WIN32_LEAN_AND_MEAN
++#include <windows.h>
++#else
+ #include "SDL.h"
++#endif
+ 
+ #include "opl.h"
+ #include "opl_internal.h"
+@@ -38,6 +43,16 @@ extern opl_driver_t opl_win32_driver;
+ #endif
+ extern opl_driver_t opl_sdl_driver;
+ 
++#ifdef OPL_DC_DRIVER
++// ReactOS SH-4 port: only its own software driver, on its waveOut mixer
++extern opl_driver_t opl_dc_driver;
++
++static opl_driver_t *drivers[] =
++{
++    &opl_dc_driver,
++    NULL
++};
++#else
+ static opl_driver_t *drivers[] =
+ {
+ #ifdef HAVE_IOPERM
+@@ -52,6 +67,7 @@ static opl_driver_t *drivers[] =
+     &opl_sdl_driver,
+     NULL
+ };
++#endif
+ 
+ static opl_driver_t *driver = NULL;
+ static int init_stage_reg_writes = 1;
+@@ -450,6 +466,42 @@ void OPL_Unlock(void)
+     }
+ }
+ 
++#ifdef _WIN32
++
++// The callback signals an event. The wait is bounded: if the driver's
++// clock does not run (no sound output), the delay gives up after a second
++// and the detection fails instead of hanging.
++
++static void DelayCallback(void *event)
++{
++    SetEvent((HANDLE) event);
++}
++
++void OPL_Delay(uint64_t us)
++{
++    HANDLE event;
++
++    if (driver == NULL)
++    {
++        return;
++    }
++
++    event = CreateEventA(NULL, FALSE, FALSE, NULL);
++    if (event == NULL)
++    {
++        return;
++    }
++
++    OPL_SetCallback(us, DelayCallback, event);
++    if (WaitForSingleObject(event, 1000 + (DWORD) (us / 1000)) != WAIT_OBJECT_0)
++    {
++        OPL_ClearCallbacks();
++    }
++    CloseHandle(event);
++}
++
++#else
++
+ typedef struct
+ {
+     int finished;
+@@ -505,6 +557,8 @@ void OPL_Delay(uint64_t us)
+     SDL_DestroyCond(delay_data.cond);
+ }
+ 
++#endif
++
+ void OPL_SetPaused(int paused)
+ {
+     if (driver != NULL)

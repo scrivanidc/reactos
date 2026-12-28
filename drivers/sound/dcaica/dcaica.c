@@ -24,8 +24,11 @@
  * bus. Each output channel (one for mono, two for stereo, panned full left
  * and full right) loops over a ring of 16384 16-bit samples in sound RAM.
  * A periodic timer DPC reads the play position, copies the queued writes
- * into the rings ahead of it (converted to 16-bit signed, deinterleaved)
- * and completes each write once all of it is in the ring; ahead of the
+ * into the rings ahead of it (converted to 16-bit signed, deinterleaved),
+ * at most DCA_AHEAD_MS ahead, and completes each write once all of it is
+ * in the ring: a write completes about when it starts to play, so what a
+ * program queues next is heard soon (a full ring would hold 1.5 s at
+ * 11025 Hz, a delay a game cannot live with); ahead of the
  * data it keeps the ring silent, so a stream that runs dry plays silence
  * and goes on with no stale samples. When the writer closes its handle,
  * what is in the ring still plays out before the channels stop.
@@ -123,6 +126,7 @@ typedef struct _DCA_WAVEOUTCAPSW
 #define DCA_RING(Device, Ch)    DCA_RING_ADDRESS((Device)->RingSet, Ch)
 #define DCA_GUARD               512     /* samples between the writer and the play head */
 #define DCA_TICK_MS             20
+#define DCA_AHEAD_MS            100     /* data in the ring ahead of the play head: 5 ticks */
 #define DCA_BATCH               128     /* samples converted at a time */
 #define DCA_MAX_PER_TICK        4096    /* samples written by one tick */
 #define DCA_IDLE_TICKS          (1000 / DCA_TICK_MS)    /* open, no data: stop after 1 s */
@@ -166,6 +170,7 @@ typedef struct _DCA_DEVICE
     ULONG DataEnd;              /* end of the samples written */
     ULONG SilentEnd;            /* the ring is silent from DataEnd up to here */
     ULONG Lead;                 /* restart point ahead of the play head */
+    ULONG FillAhead;            /* the most data ahead of the play head */
     ULONG SilenceAhead;
     ULONG IdleTicks;
     ULONG StillTicks;           /* ticks the play position did not move */
@@ -722,8 +727,11 @@ DcaStart(
     Device->StillTicks = 0;
     Device->Lead = ((Device->Rate / 50) + 64) & ~1UL;             /* 20 ms */
     Device->SilenceAhead = ((Device->Rate * 3) / 50 + 256) & ~1UL; /* 60 ms */
+    Device->FillAhead = (Device->Rate * DCA_AHEAD_MS / 1000 + 256) & ~1UL;
+    if (Device->FillAhead > DCA_RING_SAMPLES - DCA_GUARD)
+        Device->FillAhead = DCA_RING_SAMPLES - DCA_GUARD;
 
-    DcaFill(Device, Done, DCA_RING_SAMPLES - DCA_GUARD);
+    DcaFill(Device, Done, Device->FillAhead);
     DcaSilenceAhead(Device);
     DcaKeyOnStream(Device);
 }
@@ -791,7 +799,7 @@ DcaResume(
     Device->SilentEnd = Count;
     Device->IdleTicks = 0;
     Device->StillTicks = 0;
-    DcaFill(Device, Done, DCA_RING_SAMPLES - DCA_GUARD);
+    DcaFill(Device, Done, Device->FillAhead);
     DcaSilenceAhead(Device);
     DcaKeyOnStream(Device);
 }
@@ -826,7 +834,7 @@ DcaUpdate(
     if ((LONG)(Device->WritePos - (Device->Played + Device->Lead)) < 0)
         Device->WritePos = (Device->Played + Device->Lead + 1) & ~1UL;
 
-    DcaFill(Device, Done, Device->Played + DCA_RING_SAMPLES - DCA_GUARD);
+    DcaFill(Device, Done, Device->Played + Device->FillAhead);
     DcaSilenceAhead(Device);
 
     if ((LONG)(Device->Played - Device->DataEnd) >= 0 && !DcaHasData(Device))

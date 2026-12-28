@@ -568,7 +568,7 @@ PORTING-SH4.md, history in `git log`):
   the color of its address, so a user page mapped uncached is not written
   through a cached alias. Clean in the boots since. A per-page history of
   the last memory manager events, printed with a user exception for the
-  stack pages, stays in until the stage 8 stress test.
+  stack pages, stays in until the stage 9 stress test.
 * Stage 7, third part (console-confirmed, CDI reactos20261223_1212, tag
   console-ok-https): `dwnl` downloads over HTTP and HTTPS (example.com,
   google.com) through urlmon and wininet; TLS is schannel on mbedTLS,
@@ -605,6 +605,33 @@ PORTING-SH4.md, history in `git log`):
   The first TLS handshake takes about 12 s (5 s of key exchange in
   mbedTLS, 2.6 s reading the 44 roots, 2.6 s checking the chain), which
   is acceptable; NetSurf logs at DEBUG level.
+* Stage 8, first part (console-confirmed, ELF reactos20261228_1746, tag
+  console-ok-stage8-games): Doom and Simon Tatham's puzzles.
+  - Doom (boot/sh4/doom): doomgeneric with a full screen GDI back end
+    (doomgeneric_dc.c), the IWAD from C:\Doom (DOOM1.WAD, put there by
+    the user), default.cfg and the saved games kept, its icon. The sound
+    (i_dcsound.c): the effects and Chocolate Doom 2.2.1's OPL music
+    (DBOPL) mixed on one waveOut stream at 11025 Hz. `-timedemo demo1`:
+    5.97 fps (every tic drawn); play feels about 15 fps, a little less
+    with the music. Speed work is left for later.
+  - The OPL player had a race of Chocolate Doom's own: a callback taken
+    from the queue ran after I_OPL_StopSong had freed its track, kept
+    the old song playing from freed memory and broke the heap (Doom hung
+    starting a level). Such a callback is now dropped.
+  - dcaica.sys kept its whole 16384-sample ring full (1.5 s ahead at
+    11025 Hz, the delay of every sound); it now stays 100 ms ahead.
+  - The profiles had no AppData\Local\Temp (%TEMP%): dcwin32 makes the
+    TEMP and TMP folders at logon (Doom writes each song there as MIDI).
+  - winnt.h gave programs built with windows.h the Windows CE SHx CONTEXT
+    (224 bytes, another register order; windows.h defines _SH_) instead
+    of the port's (272 bytes, the kernel's): GetThreadContext wrote past
+    the buffer. The _SH_ layout is no longer taken for _SH4_ (only
+    doom.exe, which calls it, changed).
+  - The puzzles (boot/sh4/puzzles): the 40 puzzles of the 2026-11-29
+    snapshot with their Windows front end, one program each in
+    \SystemRoot\Puzzles (6.7 MB), their icons from the collection's XPMs
+    (mkicon.py), shortcuts in Games\Puzzles. compat/tgmath.h keeps their
+    float math in float (msvcrt's sqrtf, sinf...) and adds round.
 
 ### Open issues (found in the stage 3 tests)
 
@@ -807,7 +834,40 @@ Acceptance: DHCP gets an address; ping reaches the LAN and the Internet;
 the Date and Time applet syncs the clock; a file downloads over HTTPS;
 NetSurf browses a web site.
 
-## Stage 8: Leftovers and polish
+## Stage 8: Applications
+Ports of open source programs (external sources, fetched and patched by a
+prepare.sh of their own, as NetSurf's), each a small program on the card
+with its Start menu shortcut. The limits: rebuilt for the SH-4 from
+source, a plain Win32 user interface (no MFC, DirectX, SDL, GTK or Qt),
+16 MB of memory. In this order:
+1. Doom (doomgeneric, its GDI back end for Windows): the engine in C; the
+   shareware WAD on the card, put there by the user. The zone heap sized
+   for 16 MB
+2. Programs in C:
+   * Simon Tatham's Portable Puzzle Collection (its native Windows front
+     end: about 40 puzzles)
+   * WinBoard (chess board) with Fairy-Max (a small chess engine, a child
+     process talking through pipes)
+   * PuTTY (SSH, Telnet, serial), its PSFTP (SFTP) and PSCP, and
+     ReactOS's ftp.exe: the FTP and SFTP clients, in the console
+   * Lua and MicroPython (its Windows port), in the console
+3. An office set of our own (WordPad is the word processor):
+   * a spreadsheet (Win32): sheets of cells, formulas (SUM, AVERAGE, MIN,
+     MAX, IF, references between cells), simple formatting, its own file
+     format and CSV
+   * then a presentation program (Win32): slides with a title, bullet
+     points, BMP and PNG pictures, a background color, a full screen show
+4. C++ foundation: the STL and C++ exceptions for the user-mode modules
+   (boot/sh4/cpprt has the global constructors and RTTI only). If it
+   works out, Notepad++ (an old 5.x) and 7-Zip (9.20) are considered again
+5. Last: a PDF reader, the most workable one (MuPDF's own Win32 viewer,
+   in C, or an old SumatraPDF, in C++)
+Acceptance: each program starts from its shortcut and does its main job
+(a Doom level played; a puzzle, a chess game; an SSH session and an SFTP
+transfer; a Lua and a Python script; a sheet with formulas saved and
+opened again; a slide show; a PDF page read).
+
+## Stage 9: Leftovers and polish
 
 * shdocvw's Wine classes (atl100)
 * explorer: Details view assert (`CDefView.cpp:1043`), shortcut creation

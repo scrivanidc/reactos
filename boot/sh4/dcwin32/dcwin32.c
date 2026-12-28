@@ -1422,11 +1422,18 @@ DcShortcutsStamp(
     GetFileAttributesExW(Path, GetFileExInfoStandard, &Data);
     DcStampFileTime(&Data.ftLastWriteTime);
 
-    for (Pass = 0; Pass < 2; Pass++)
+    /* The programs the shortcuts may name: \SystemRoot, System32 and
+       \SystemRoot\Puzzles (copied there apart from System32) */
+    for (Pass = 0; Pass < 3; Pass++)
     {
-        Length = Pass ? GetSystemDirectoryW(Path, MAX_PATH) : GetWindowsDirectoryW(Path, MAX_PATH);
+        Length = (Pass == 1) ? GetSystemDirectoryW(Path, MAX_PATH) : GetWindowsDirectoryW(Path, MAX_PATH);
         if (!Length || Length >= MAX_PATH)
             continue;
+        if (Pass == 2)
+        {
+            lstrcpyW(Path + Length, L"\\Puzzles");
+            Length += 8;
+        }
         lstrcpyW(Path + Length, L"\\*.exe");
         Search = FindFirstFileW(Path, &Find);
         if (Search == INVALID_HANDLE_VALUE)
@@ -1714,6 +1721,50 @@ DcCreateShortcuts(VOID)
             "%lu ms\r\n", Shortcuts.Made, Shortcuts.Skipped, Shortcuts.Failed,
             GetTickCount() - Start);
     return Shortcuts.Failed;
+}
+
+/*
+ * The user's temporary folders (TEMP and TMP, AppData\Local\Temp). userenv
+ * makes that folder only when it builds a profile from its whole folder
+ * list; the profiles here start with a few folders, and shell32 makes the
+ * shell folders on demand but not this one. Programs that write a
+ * temporary file there failed: Doom's music, the MIDI file it converts
+ * each song into, was never heard.
+ */
+static
+VOID
+DcMakeTempFolders(VOID)
+{
+    static const PCWSTR Names[] = { L"TEMP", L"TMP" };
+    WCHAR Path[MAX_PATH];
+    WCHAR Saved;
+    DWORD Length;
+    ULONG Index;
+    PWSTR Scan;
+
+    for (Index = 0; Index < ARRAYSIZE(Names); Index++)
+    {
+        Length = GetEnvironmentVariableW(Names[Index], Path, MAX_PATH);
+        if (Length < 4 || Length >= MAX_PATH || Path[1] != L':' || Path[2] != L'\\')
+            continue;
+        if (GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES)
+            continue;
+
+        /* Each level after the drive's root */
+        for (Scan = Path + 3; ; Scan++)
+        {
+            if (*Scan != L'\\' && *Scan != UNICODE_NULL)
+                continue;
+            Saved = *Scan;
+            *Scan = UNICODE_NULL;
+            CreateDirectoryW(Path, NULL);
+            *Scan = Saved;
+            if (Saved == UNICODE_NULL)
+                break;
+        }
+        DcPrint("dcwin32: %S folder %S %s\r\n", Names[Index], Path,
+                GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES ? "made" : "could not be made");
+    }
 }
 
 static
@@ -2099,6 +2150,7 @@ VOID
 DcRunShell(VOID)
 {
     DcSetProfileEnvironment();
+    DcMakeTempFolders();
     DcSetUserSettings();
     DcSetSystemSounds(HKEY_CURRENT_USER, L"");
     DcSetTrayIcons();
@@ -3930,6 +3982,7 @@ DcRunSessionShell(VOID)
 {
     DcPrint("dcwin32: shell of the logon session, process %lu, %lu KB free\r\n",
             GetCurrentProcessId(), DcFreeKb());
+    DcMakeTempFolders();
     DcSetSystemSounds(HKEY_CURRENT_USER, L"");
     DcSetTrayIcons();
     DcSetShellIconDepth();

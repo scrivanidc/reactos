@@ -189,6 +189,11 @@ add_subdirectory(network)
 add_subdirectory(inet)
 # The NetSurf web browser, from external sources (stage 7)
 add_subdirectory(netsurf)
+# Doom (doomgeneric), from external sources (stage 8)
+add_subdirectory(doom)
+# Simon Tatham's puzzles, from external sources (stage 8): they set
+# DC_PUZZLES_MODULES, the programs of \SystemRoot\Puzzles
+add_subdirectory(puzzles)
 set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     advapi32 gdi32 user32 winsrv framebuf kbdus ntdll_vista kernel32_vista
     msvcrt cmd msimg32 version usp10 imm32 uxtheme comctl32 dcatl
@@ -217,6 +222,10 @@ set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
 # netsurf.exe, when its external sources are prepared (boot/sh4/netsurf)
 if(TARGET netsurf_pe)
     list(APPEND DC_SDCARD_MODULES netsurf)
+endif()
+# doom.exe, when its external sources are prepared (boot/sh4/doom)
+if(TARGET doom_pe)
+    list(APPEND DC_SDCARD_MODULES doom)
 endif()
 set(DC_SDCARD_DRIVERS null dcvideo dcmaple npfs cdfs dcaica ndis dcbba tcpip afd)
 
@@ -378,6 +387,16 @@ foreach(MODULE ${DC_SDCARD_DRIVERS})
     get_property(MODULE_PE GLOBAL PROPERTY SH4_PE_${MODULE})
     list(APPEND DC_SDCARD_MODULE_COMMANDS
          COMMAND ${CMAKE_COMMAND} -E copy ${MODULE_PE} ${DC_SDCARD_SYSTEM32}/drivers/)
+    list(APPEND DC_SDCARD_MODULE_TARGETS ${MODULE}_pe)
+endforeach()
+if(DC_PUZZLES_MODULES)
+    list(APPEND DC_SDCARD_MODULE_COMMANDS
+         COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_OUTPUT_DIR}/sdcard/ReactOS/Puzzles)
+endif()
+foreach(MODULE ${DC_PUZZLES_MODULES})
+    get_property(MODULE_PE GLOBAL PROPERTY SH4_PE_${MODULE})
+    list(APPEND DC_SDCARD_MODULE_COMMANDS
+         COMMAND ${CMAKE_COMMAND} -E copy ${MODULE_PE} ${DC_OUTPUT_DIR}/sdcard/ReactOS/Puzzles/)
     list(APPEND DC_SDCARD_MODULE_TARGETS ${MODULE}_pe)
 endforeach()
 # Side-by-side common controls (\SystemRoot\winsxs): applications with a

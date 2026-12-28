@@ -1855,7 +1855,11 @@ typedef struct _CONTEXT {
     DWORD ContextFlags;
     DWORD Fill[4];
 } CONTEXT;
-#elif defined(_SH_)
+#elif defined(_SH_) && !defined(_SH4_)
+/* Not the SH-4 port: windows.h defines _SH_ for any SH compiler, and this
+   Windows CE layout (224 bytes) came before the port's own CONTEXT below,
+   the one the kernel fills (272 bytes): GetThreadContext in a program
+   built with windows.h read the wrong fields and wrote past its buffer */
 
 /* These are the debug or break registers on the SH3 */
 typedef struct _DEBUG_REGISTERS {

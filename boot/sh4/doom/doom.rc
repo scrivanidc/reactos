@@ -1,0 +1,9 @@
+/*
+ * PROJECT:     ReactOS SH-4 (Sega Dreamcast) port
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Resources of doom.exe
+ * COPYRIGHT:   Copyright 2026 ReactOS SH-4 port contributors
+ */
+
+/* doom.ico is made at build time from doomgeneric's icon.c (mkicon.py) */
+1 ICON "doom.ico"
