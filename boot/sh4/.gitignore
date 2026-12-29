@@ -1,0 +1,2 @@
+# Python caches of the build scripts (mkicon.py, gen-*.py...)
+__pycache__/
