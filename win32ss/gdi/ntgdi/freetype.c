@@ -5301,7 +5301,13 @@ IntGetRealGlyph(
 #if defined(_M_SH)
     FtSh4.Glyph.Count++;
 #endif
-    error = FT_Load_Glyph(Cache->Hashed.Face, Cache->Hashed.GlyphIndex, FT_LOAD_DEFAULT);
+    /* Italic emulation slants the outline: FT_GlyphSlot_Oblique leaves a
+       glyph from an embedded bitmap strike as it is, and the Tahoma of
+       ReactOS has strikes from 8 to 16 pixels, the sizes of the user
+       interface. A glyph to slant comes from the outline. */
+    error = FT_Load_Glyph(Cache->Hashed.Face, Cache->Hashed.GlyphIndex,
+                          Cache->Hashed.Aspect.Emu.Italic ? FT_LOAD_NO_BITMAP
+                                                          : FT_LOAD_DEFAULT);
     if (error)
     {
         DPRINT1("WARNING: Failed to load and render glyph! [index: %d]\n", Cache->Hashed.GlyphIndex);

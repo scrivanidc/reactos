@@ -42,6 +42,7 @@ QuickLaunchShortcuts=26, Microsoft\Internet Explorer\Quick Launch
 %SystemRoot%\system32\cmd.exe, %CMD_TITLE%, %CMD_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
 %SystemRoot%\system32\notepad.exe, %NOTEPAD_TITLE%, %NOTEPAD_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
 %SystemRoot%\system32\wordpad.exe, %WORDPAD_TITLE%, %WORDPAD_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\system32\sheet.exe, %SHEET_TITLE%, %SHEET_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
 %SystemRoot%\system32\mspaint.exe, %MSPAINT_TITLE%, %MSPAINT_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
 
 [SystemToolsShortcuts]
@@ -148,6 +149,8 @@ PUTTY_TITLE=PuTTY
 PUTTY_DESC=SSH and Telnet client
 LUA_TITLE=Lua
 LUA_DESC=Lua 5.5 interpreter
+SHEET_TITLE=Spreadsheet
+SHEET_DESC=Sheets of cells with formulas
 DOOM_TITLE=Doom
 DOOM_DESC=Play Doom (needs an IWAD in C:\Doom)
 WINBOARD_TITLE=WinBoard

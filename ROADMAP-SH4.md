@@ -671,6 +671,24 @@ PORTING-SH4.md, history in `git log`):
   os.difftime, errors with their traceback, a script run and compiled
   with luac. msvcrt's HUGE_VAL is a variable of the DLL (luacompat.h
   takes the compiler's infinity) and it has no _difftime64 (luacompat.c).
+* Stage 8, the spreadsheet (console-confirmed, ELF reactos20261229_1632,
+  tag console-ok-stage8-sheet): sheet.exe (boot/sh4/sheet), our own, in
+  Accessories. 1024 rows by 64 columns, a formula engine after Excel's
+  (operators, ranges, SUM, AVERAGE, MIN, MAX, COUNT, IF, AND, OR, ROUND,
+  CONCATENATE and more, errors as #DIV/0!, #REF!, circular references),
+  references that shift on copy and paste, bold, italic, alignment,
+  decimals and percent, column widths. Files: its own .sheet, CSV (values
+  only) and Excel's .xlsx (xlsx.c, with minizip and zlib): the first
+  sheet read with its shared strings, styles, shared formulas and widths;
+  a formula with a function it lacks, another sheet or a whole column
+  keeps its saved value; written with formulas, their values and the
+  styles, opened by Excel and LibreOffice. An .xls is refused with a
+  message. Host tests: tests/calctest.c and tests/xlsxtest.c (with the
+  workbook of tests/mkxlsx.py).
+  - Italic in win32k: emulated italic (a face without an italic file, as
+    Tahoma) slanted the outline only, and Tahoma has bitmap strikes from 8
+    to 16 pixels, the sizes of the user interface, so nothing slanted. A
+    glyph to slant now loads from the outline (FT_LOAD_NO_BITMAP).
 
 ### Open issues (found in the stage 3 tests)
 
@@ -889,7 +907,11 @@ source, a plain Win32 user interface (no MFC, DirectX, SDL, GTK or Qt),
      process talking through pipes)
    * PuTTY (SSH, Telnet, serial), its PSFTP (SFTP) and PSCP, and
      ReactOS's ftp.exe: the FTP and SFTP clients, in the console
-   * Lua and MicroPython (its Windows port), in the console
+   * Lua, in the console. Python is dropped (decided 2026-12-29): with
+     no pip, no SSL and 16 MB its use is the language alone, which Lua
+     already gives; MicroPython would only repeat it, and CPython 3.4
+     (the last for XP and 2003) would be a large port at the limit of
+     the memory
 3. An office set of our own (WordPad is the word processor):
    * a spreadsheet (Win32): sheets of cells, formulas (SUM, AVERAGE, MIN,
      MAX, IF, references between cells), simple formatting, its own file
@@ -903,7 +925,7 @@ source, a plain Win32 user interface (no MFC, DirectX, SDL, GTK or Qt),
    in C, or an old SumatraPDF, in C++)
 Acceptance: each program starts from its shortcut and does its main job
 (a Doom level played; a puzzle, a chess game; an SSH session and an SFTP
-transfer; a Lua and a Python script; a sheet with formulas saved and
+transfer; a Lua script; a sheet with formulas saved and
 opened again; a slide show; a PDF page read).
 
 ## Stage 9: Leftovers and polish

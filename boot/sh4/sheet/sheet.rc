@@ -1,0 +1,93 @@
+/*
+ * PROJECT:     ReactOS SH-4 (Sega Dreamcast) port
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Spreadsheet: resources
+ * COPYRIGHT:   Copyright 2026 ReactOS SH-4 port contributors
+ */
+
+#include <windows.h>
+#include "resource.h"
+
+/* sheet.ico is drawn at build time by mkicon.py */
+IDI_SHEET ICON "sheet.ico"
+
+IDR_MENU MENU
+BEGIN
+    POPUP "&File"
+    BEGIN
+        MENUITEM "&New\tCtrl+N", IDM_NEW
+        MENUITEM "&Open...\tCtrl+O", IDM_OPEN
+        MENUITEM "&Save\tCtrl+S", IDM_SAVE
+        MENUITEM "Save &As...", IDM_SAVEAS
+        MENUITEM SEPARATOR
+        MENUITEM "E&xit", IDM_EXIT
+    END
+    POPUP "&Edit"
+    BEGIN
+        MENUITEM "&Undo\tCtrl+Z", IDM_UNDO
+        MENUITEM "&Redo\tCtrl+Y", IDM_REDO
+        MENUITEM SEPARATOR
+        MENUITEM "Cu&t\tCtrl+X", IDM_CUT
+        MENUITEM "&Copy\tCtrl+C", IDM_COPY
+        MENUITEM "&Paste\tCtrl+V", IDM_PASTE
+        MENUITEM "Cl&ear\tDel", IDM_CLEAR
+        MENUITEM SEPARATOR
+        MENUITEM "Edit Ce&ll\tF2", IDM_EDITCELL
+        MENUITEM "Fill &Down\tCtrl+D", IDM_FILLDOWN
+        MENUITEM "Fill R&ight\tCtrl+R", IDM_FILLRIGHT
+        MENUITEM SEPARATOR
+        MENUITEM "Delete R&ows", IDM_DELROWS
+        MENUITEM "Delete Colu&mns", IDM_DELCOLS
+        MENUITEM SEPARATOR
+        MENUITEM "Select &All\tCtrl+A", IDM_SELECTALL
+    END
+    POPUP "&Insert"
+    BEGIN
+        MENUITEM "&Rows", IDM_INSROWS
+        MENUITEM "&Columns", IDM_INSCOLS
+    END
+    POPUP "F&ormat"
+    BEGIN
+        MENUITEM "&Bold\tCtrl+B", IDM_BOLD
+        MENUITEM "&Italic\tCtrl+I", IDM_ITALIC
+        MENUITEM SEPARATOR
+        MENUITEM "&General Alignment", IDM_ALIGN_GENERAL
+        MENUITEM "Align &Left", IDM_ALIGN_LEFT
+        MENUITEM "&Center", IDM_ALIGN_CENTER
+        MENUITEM "Align &Right", IDM_ALIGN_RIGHT
+        MENUITEM SEPARATOR
+        MENUITEM "Ge&neral Number", IDM_NUM_GENERAL
+        MENUITEM "0", IDM_NUM_0
+        MENUITEM "0.0", IDM_NUM_1
+        MENUITEM "0.00", IDM_NUM_2
+        MENUITEM "0.000", IDM_NUM_3
+        MENUITEM "0%", IDM_PCT_0
+        MENUITEM "0.00%", IDM_PCT_2
+        MENUITEM SEPARATOR
+        MENUITEM "&More Decimals", IDM_DEC_MORE
+        MENUITEM "&Fewer Decimals", IDM_DEC_LESS
+    END
+    POPUP "&Help"
+    BEGIN
+        MENUITEM "&Formulas", IDM_HELP_FORMULAS
+        MENUITEM SEPARATOR
+        MENUITEM "&About Spreadsheet", IDM_ABOUT
+    END
+END
+
+IDR_ACCEL ACCELERATORS
+BEGIN
+    "N", IDM_NEW, VIRTKEY, CONTROL
+    "O", IDM_OPEN, VIRTKEY, CONTROL
+    "S", IDM_SAVE, VIRTKEY, CONTROL
+    "Z", IDM_UNDO, VIRTKEY, CONTROL
+    "Y", IDM_REDO, VIRTKEY, CONTROL
+    "X", IDM_CUT, VIRTKEY, CONTROL
+    "C", IDM_COPY, VIRTKEY, CONTROL
+    "V", IDM_PASTE, VIRTKEY, CONTROL
+    "D", IDM_FILLDOWN, VIRTKEY, CONTROL
+    "R", IDM_FILLRIGHT, VIRTKEY, CONTROL
+    "A", IDM_SELECTALL, VIRTKEY, CONTROL
+    "B", IDM_BOLD, VIRTKEY, CONTROL
+    "I", IDM_ITALIC, VIRTKEY, CONTROL
+END

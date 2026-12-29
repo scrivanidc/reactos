@@ -201,6 +201,8 @@ add_subdirectory(winboard)
 add_subdirectory(putty)
 # Lua, from external sources (stage 8): DC_LUA_MODULES, programs of System32
 add_subdirectory(lua)
+# The spreadsheet, a program of the port (stage 8)
+add_subdirectory(sheet)
 set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     advapi32 gdi32 user32 winsrv framebuf kbdus ntdll_vista kernel32_vista
     msvcrt cmd msimg32 version usp10 imm32 uxtheme comctl32 dcatl
@@ -242,6 +244,7 @@ endif()
 if(TARGET lua_pe)
     list(APPEND DC_SDCARD_MODULES ${DC_LUA_MODULES})
 endif()
+list(APPEND DC_SDCARD_MODULES sheet)
 set(DC_SDCARD_DRIVERS null dcvideo dcmaple npfs cdfs dcaica ndis dcbba tcpip afd)
 
 # The system sounds (\SystemRoot\Media), which the sound schemes name
