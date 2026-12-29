@@ -17,6 +17,10 @@
 # would collide. Here the first object defining a read-only symbol keeps
 # it; in the others, copied to the work directory, it becomes local.
 #
+# ar keeps one member per file name ("ar r" replaces a member of the same
+# name): an object whose name an earlier one has (PuTTY's config.c and
+# windows/config.c) goes in as a copy with a name of its own.
+#
 
 import argparse
 import os
@@ -54,14 +58,18 @@ def main():
 
     os.makedirs(args.workdir, exist_ok=True)
     members = []
+    basenames = set()
     for index, obj in enumerate(args.objects):
         names = localize.get(obj)
-        if not names:
+        basename = os.path.basename(obj)
+        if not names and basename not in basenames:
+            basenames.add(basename)
             members.append(obj)
             continue
-        copy = os.path.join(args.workdir, "%d_%s" % (index, os.path.basename(obj)))
+        copy = os.path.join(args.workdir, "%d_%s" % (index, basename))
+        basenames.add(os.path.basename(copy))
         command = [args.objcopy]
-        for name in names:
+        for name in names or []:
             command += ["--localize-symbol", name]
         subprocess.run(command + [obj, copy], check=True)
         members.append(copy)

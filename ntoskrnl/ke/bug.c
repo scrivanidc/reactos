@@ -744,6 +744,13 @@ KeBugCheckWithTf(IN ULONG BugCheckCode,
     /* One processor: with interrupts masked from here on, no other thread
        can start a bugcheck of its own and mix its report with this one */
     _disable();
+
+    /* The code and the call chain, before anything that may hang */
+    {
+        extern VOID NTAPI KiSh4ReportBugCheck(ULONG, ULONG_PTR, ULONG_PTR, ULONG_PTR, ULONG_PTR);
+        KiSh4ReportBugCheck(BugCheckCode, BugCheckParameter1, BugCheckParameter2,
+                            BugCheckParameter3, BugCheckParameter4);
+    }
 #endif
 
     /* Set active bugcheck */

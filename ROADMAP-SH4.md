@@ -632,6 +632,37 @@ PORTING-SH4.md, history in `git log`):
     \SystemRoot\Puzzles (6.7 MB), their icons from the collection's XPMs
     (mkicon.py), shortcuts in Games\Puzzles. compat/tgmath.h keeps their
     float math in float (msvcrt's sqrtf, sinf...) and adds round.
+* Stage 8, second part (console-confirmed, ELF reactos20261228_2226, tag
+  console-ok-stage8-winboard-putty): WinBoard, PuTTY and the FTP clients.
+  - WinBoard (boot/sh4/winboard): XBoard 4.9.1's Win32 front end and
+    Fairy-Max 5.0b, its engine, in \SystemRoot\WinBoard; a game played
+    against the engine. Fairy-Max read an int at any byte offset of a
+    char array (its K macro): the SH-4 traps on a misaligned load, the
+    read now goes through a packed struct. Its hash table is 2^17 entries
+    (1.5 MB) instead of 2^23 (96 MB), and the shortcut asks for 2 MB. The
+    move history, evaluation graph and engine output windows are owned by
+    the board and covered it at 640x480: they start hidden (View menu).
+  - After that misaligned read the kernel stopped with bug check 0xF
+    (SPIN_LOCK_ALREADY_OWNED, on KdpDebuggerLock), not explained yet
+    (stage 9): KeBugCheckEx now prints the code, its parameters and the
+    stack to the serial port before anything else.
+  - PuTTY 0.85 (boot/sh4/putty): putty, psftp, pscp and plink in
+    System32, without GSSAPI; the default font is Terminal 9 (OEM), the
+    one fixed-pitch font of the card. Its one __thread variable
+    (shinydialogbox.c) became a .tbss section over .idata, and the loader
+    refused putty.exe as "not a valid Win32 application": it is a plain
+    static now, and the PE link script fails the link on any thread-local
+    variable (the images have no TLS directory). An SSH session to a
+    Raspberry Pi, SFTP and SCP transfers both ways.
+  - ftp.exe, ReactOS's BSD client (msvcrt's _fmode, _timezone and
+    _daylight through their __imp_ pointers, ftp_sh4.h): an anonymous
+    session and a download from ftp.gnu.org.
+  - mk-archive.py: an object whose file name is already in the archive
+    (PuTTY has several) no longer replaces the first one.
+  - The taskbar network icon went away after each copy of the card:
+    dcnet.inf wrote ShowIcon 0 each time dcwin32 applied it again. It is
+    now 1, written only when missing, so the user's choice stays.
+  - winsock.h is skipped after winsock2.h, as Microsoft's is.
 
 ### Open issues (found in the stage 3 tests)
 
@@ -877,6 +908,9 @@ opened again; a slide show; a PDF page read).
   find, more, sort...), cmd's utilities
 * lpk.dll; `systemcompatible.manifest` (the default activation context:
   comctl32 5.82 and GdiPlus) once gdiplus is built
+* Kernel bug check 0xF (SPIN_LOCK_ALREADY_OWNED, KdpDebuggerLock) after
+  a user-mode exception report (stage 8: Fairy-Max's misaligned read,
+  since fixed): the chain is not known; the next one prints its stack
 * Running out of memory: when heavy work comes together (the network
   registry, the shell registration and the logon services in one boot),
   the free pages reach zero and the system stops on a failed pool

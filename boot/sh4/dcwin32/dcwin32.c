@@ -1406,6 +1406,10 @@ DcShortcutsStamp(
     _Out_writes_(Size) PCHAR Stamp,
     _In_ ULONG Size)
 {
+    /* The folders of the programs the shortcuts may name, in \SystemRoot
+       (System32 apart): the stage 8 applications have folders of their
+       own, copied to the card apart from System32 */
+    static const PCWSTR Folders[] = { L"", NULL, L"\\Puzzles", L"\\WinBoard" };
     WIN32_FILE_ATTRIBUTE_DATA Data;
     WIN32_FIND_DATAW Find;
     WCHAR Path[MAX_PATH + 16];
@@ -1422,17 +1426,15 @@ DcShortcutsStamp(
     GetFileAttributesExW(Path, GetFileExInfoStandard, &Data);
     DcStampFileTime(&Data.ftLastWriteTime);
 
-    /* The programs the shortcuts may name: \SystemRoot, System32 and
-       \SystemRoot\Puzzles (copied there apart from System32) */
-    for (Pass = 0; Pass < 3; Pass++)
+    for (Pass = 0; Pass < ARRAYSIZE(Folders); Pass++)
     {
-        Length = (Pass == 1) ? GetSystemDirectoryW(Path, MAX_PATH) : GetWindowsDirectoryW(Path, MAX_PATH);
+        Length = Folders[Pass] ? GetWindowsDirectoryW(Path, MAX_PATH) : GetSystemDirectoryW(Path, MAX_PATH);
         if (!Length || Length >= MAX_PATH)
             continue;
-        if (Pass == 2)
+        if (Folders[Pass])
         {
-            lstrcpyW(Path + Length, L"\\Puzzles");
-            Length += 8;
+            lstrcpyW(Path + Length, Folders[Pass]);
+            Length += lstrlenW(Folders[Pass]);
         }
         lstrcpyW(Path + Length, L"\\*.exe");
         Search = FindFirstFileW(Path, &Find);

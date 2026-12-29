@@ -347,6 +347,13 @@ sh4_cmdutil(tracert DIR ${NETAPPS_DIR}/tracert SOURCES tracert.cpp
     IMPORTS ws2_32 iphlpapi msvcrt kernel32)
 sh4_cmdutil(nslookup DIR ${NETAPPS_DIR}/nslookup SOURCES nslookup.c utility.c ANSI
     IMPORTS user32 ws2_32 snmpapi iphlpapi msvcrt kernel32)
+# ftp.exe (stage 8): the BSD client, on Winsock 1.1; ftp_sh4.h names
+# msvcrt's data (_fmode, _timezone, _daylight) through __imp_ pointers
+sh4_cmdutil(ftp DIR ${NETAPPS_DIR}/ftp SOURCES cmds.c cmdtab.c domacro.c fake.c ftp.c main.c
+    ruserpass.c ANSI OLDNAMES
+    DEFINITIONS lint
+    IMPORTS ws2_32 iphlpapi msvcrt kernel32)
+target_compile_options(sh4_ftp_objs PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/ftp_sh4.h)
 sh4_cmdutil(dwnl DIR ${NETAPPS_DIR}/dwnl SOURCES dwnl.c
     LIBRARIES sh4_um_uuid
     IMPORTS urlmon wininet msvcrt kernel32 ntdll)

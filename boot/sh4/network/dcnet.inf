@@ -183,7 +183,10 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E972-E325-11CE-BFC1-08002BE103
 HKLM,"SYSTEM\CurrentControlSet\Control\Class\{4D36E972-E325-11CE-BFC1-08002BE10318}\0000\Linkage","UpperBind",0x00000000,"Tcpip"
 HKLM,"SYSTEM\CurrentControlSet\Control\Network\{4D36E972-E325-11CE-BFC1-08002BE10318}\{6D2C1A10-9E3B-4C1F-8B7A-DC00BBA00001}\Connection","Name",0x00000000,"Local Area Connection"
 HKLM,"SYSTEM\CurrentControlSet\Control\Network\{4D36E972-E325-11CE-BFC1-08002BE10318}\{6D2C1A10-9E3B-4C1F-8B7A-DC00BBA00001}\Connection","PnpInstanceID",0x00000000,"Root\DC_BBA\0000"
-HKLM,"SYSTEM\CurrentControlSet\Control\Network\{4D36E972-E325-11CE-BFC1-08002BE10318}\{6D2C1A10-9E3B-4C1F-8B7A-DC00BBA00001}\Connection","ShowIcon",0x00010001,0
+; The taskbar icon on (as netcfgx installs a connection), and NOCLOBBER:
+; dcwin32 applies this file again whenever it changes, and the user's
+; choice in the connection's properties must survive that
+HKLM,"SYSTEM\CurrentControlSet\Control\Network\{4D36E972-E325-11CE-BFC1-08002BE10318}\{6D2C1A10-9E3B-4C1F-8B7A-DC00BBA00001}\Connection","ShowIcon",0x00010003,1
 
 [DcNetwork.Tcpip]
 ; TCP/IP bound to the adapter, its address from DHCP

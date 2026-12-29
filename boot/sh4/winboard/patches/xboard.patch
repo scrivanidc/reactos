@@ -1,0 +1,39 @@
+diff --git a/winboard/wchat.c b/winboard/wchat.c
+index 3be1e7f..c814629 100644
+--- a/winboard/wchat.c
++++ b/winboard/wchat.c
+@@ -33,7 +33,7 @@
+ #include <malloc.h>
+ #include <commdlg.h>
+ #include <dlgs.h>
+-#include <Windowsx.h>
++#include <windowsx.h>
+ 
+ #include "common.h"
+ #include "frontend.h"
+diff --git a/winboard/winboard.rc b/winboard/winboard.rc
+index c55c6da..7caaf5d 100644
+--- a/winboard/winboard.rc
++++ b/winboard/winboard.rc
+@@ -27,7 +27,7 @@ LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+ #endif //_WIN32
+ 
+ // moved to "res" subdir to make testing easier-- don't want it in the root
+-MANIFEST_RESOURCE_ID    24      MOVEABLE PURE   "res\\winboard.exe.manifest"
++MANIFEST_RESOURCE_ID    24      MOVEABLE PURE   "winboard-sh4.exe.manifest"
+ 
+ /////////////////////////////////////////////////////////////////////////////
+ //
+diff --git a/winboard/wsettings.c b/winboard/wsettings.c
+index 893d91b..ed59648 100644
+--- a/winboard/wsettings.c
++++ b/winboard/wsettings.c
+@@ -36,7 +36,7 @@
+ #include "config.h"
+ 
+ #include <windows.h>
+-#include <Windowsx.h>
++#include <windowsx.h>
+ #include <stdio.h>
+ #include <string.h>
+ #include "common.h"

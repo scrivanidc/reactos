@@ -194,6 +194,11 @@ add_subdirectory(doom)
 # Simon Tatham's puzzles, from external sources (stage 8): they set
 # DC_PUZZLES_MODULES, the programs of \SystemRoot\Puzzles
 add_subdirectory(puzzles)
+# WinBoard and Fairy-Max, from external sources (stage 8): \SystemRoot\WinBoard
+add_subdirectory(winboard)
+# PuTTY, PSFTP, PSCP and Plink, from external sources (stage 8): they set
+# DC_PUTTY_MODULES, programs of System32
+add_subdirectory(putty)
 set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     advapi32 gdi32 user32 winsrv framebuf kbdus ntdll_vista kernel32_vista
     msvcrt cmd msimg32 version usp10 imm32 uxtheme comctl32 dcatl
@@ -218,7 +223,7 @@ set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     w32time timedate ncpa netcfgx netshell
     ping ipconfig route
     mbedtls bcrypt rsaenh crypt32 cryptnet schannel normaliz snmpapi wininet urlmon
-    arp netstat tracert nslookup dwnl)
+    arp netstat tracert nslookup dwnl ftp)
 # netsurf.exe, when its external sources are prepared (boot/sh4/netsurf)
 if(TARGET netsurf_pe)
     list(APPEND DC_SDCARD_MODULES netsurf)
@@ -226,6 +231,10 @@ endif()
 # doom.exe, when its external sources are prepared (boot/sh4/doom)
 if(TARGET doom_pe)
     list(APPEND DC_SDCARD_MODULES doom)
+endif()
+# putty.exe, psftp.exe, pscp.exe and plink.exe (boot/sh4/putty)
+if(TARGET putty_pe)
+    list(APPEND DC_SDCARD_MODULES ${DC_PUTTY_MODULES})
 endif()
 set(DC_SDCARD_DRIVERS null dcvideo dcmaple npfs cdfs dcaica ndis dcbba tcpip afd)
 
@@ -399,6 +408,17 @@ foreach(MODULE ${DC_PUZZLES_MODULES})
          COMMAND ${CMAKE_COMMAND} -E copy ${MODULE_PE} ${DC_OUTPUT_DIR}/sdcard/ReactOS/Puzzles/)
     list(APPEND DC_SDCARD_MODULE_TARGETS ${MODULE}_pe)
 endforeach()
+# WinBoard, and Fairy-Max in its Fairy-Max folder with fmax.ini
+if(TARGET winboard_pe AND TARGET fmax_pe)
+    get_property(DC_WINBOARD_PE GLOBAL PROPERTY SH4_PE_winboard)
+    get_property(DC_FMAX_PE GLOBAL PROPERTY SH4_PE_fmax)
+    list(APPEND DC_SDCARD_MODULE_COMMANDS
+         COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_OUTPUT_DIR}/sdcard/ReactOS/WinBoard/Fairy-Max
+         COMMAND ${CMAKE_COMMAND} -E copy ${DC_WINBOARD_PE} ${DC_OUTPUT_DIR}/sdcard/ReactOS/WinBoard/
+         COMMAND ${CMAKE_COMMAND} -E copy ${DC_FMAX_PE} ${DC_WINBOARD_FMAX_INI}
+                 ${DC_OUTPUT_DIR}/sdcard/ReactOS/WinBoard/Fairy-Max/)
+    list(APPEND DC_SDCARD_MODULE_TARGETS winboard_pe fmax_pe)
+endif()
 # Side-by-side common controls (\SystemRoot\winsxs): applications with a
 # manifest (explorer, the shell) get the 6.0 classes (Button with image
 # lists, themed controls). comctl32 registers its classes once in the 5.82

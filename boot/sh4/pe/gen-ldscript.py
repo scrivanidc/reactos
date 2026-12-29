@@ -16,6 +16,11 @@
 # ATL's object map: they are merged into .data and .bss, the ATL ones in
 # the order of their names, as the PE grouped sections would be.
 #
+# The PE images have no TLS directory: a __thread variable of sh-elf-gcc
+# lands in .tbss or .tdata, which the default script would place as an
+# orphan section over the next one, and the loader refuses the image as
+# "not a valid Win32 application". The link fails instead, naming them.
+#
 # With --kbdlayout, the read-only data goes into .data instead, as with
 # dll/keyboard/kbdlayout.lds: win32k reads a keyboard layout's tables, and
 # the key names they point to, from the .data section of the file only.
@@ -39,6 +44,14 @@ CXX_DATA_ADDED = """
 BSS_ANCHOR = "*(.bss)"
 CXX_BSS_ADDED = """
     *(.bss.*)"""
+TLS_ANCHOR = "  .tls BLOCK(__section_alignment__) :"
+TLS_CHECK = """  /* ReactOS SH-4 port: no TLS directory, see gen-ldscript.py */
+  .sh4_no_tls (NOLOAD) :
+  {
+    *(.tdata .tdata.* .tbss .tbss.*)
+  }
+  ASSERT(SIZEOF(.sh4_no_tls) == 0, "thread-local (__thread) variables are not supported in SH-4 PE images")
+"""
 DATA_ADDED = """
     *(.rdata)
     *(SORT(.rdata$*))
@@ -67,6 +80,11 @@ def main():
         sys.exit("gen-ldscript: unexpected .data or .bss section in the default script")
     script = script.replace(DATA_ANCHOR, DATA_ANCHOR + CXX_DATA_ADDED, 1)
     script = script.replace(BSS_ANCHOR, BSS_ANCHOR + CXX_BSS_ADDED, 1)
+
+    # Thread-local variables: fail the link
+    if script.count(TLS_ANCHOR) != 1:
+        sys.exit("gen-ldscript: no .tls section in the default script")
+    script = script.replace(TLS_ANCHOR, TLS_CHECK + TLS_ANCHOR, 1)
 
     # Keyboard layouts: the .data rule comes first and takes them
     if kbdlayout:

@@ -9,6 +9,9 @@
 
 #pragma once
 
+/* Nothing after winsock2.h (which windows.h includes): its definitions
+   are a superset of these, as in Microsoft's winsock.h */
+#ifndef _WINSOCKAPI_
 #define _WINSOCKAPI_
 
 #ifndef _INC_WINDOWS
@@ -902,3 +905,5 @@ GetAcceptExSockaddrs(
 #ifdef __cplusplus
 }
 #endif
+
+#endif /* _WINSOCKAPI_ */

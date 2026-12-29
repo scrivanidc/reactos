@@ -1,0 +1,36 @@
+diff --git a/windows/platform.h b/windows/platform.h
+index 08264c3..bdd9d2e 100644
+--- a/windows/platform.h
++++ b/windows/platform.h
+@@ -35,7 +35,14 @@
+ #define BUILDINFO_PLATFORM "Windows"
+ #endif
+ 
+-#if defined __GNUC__ || defined __clang__
++#if defined __sh__
++/* ReactOS SH-4 port: the PE toolchain writes no TLS directory, so a
++   __thread variable would be an unloadable .tbss section. The one user,
++   shinydialogbox.c, hands a pointer from its caller to the dialog
++   procedure on the same thread, and PuTTY opens one such dialog box at a
++   time: a plain static does the same */
++#define THREADLOCAL
++#elif defined __GNUC__ || defined __clang__
+ #define THREADLOCAL __thread
+ #elif defined _MSC_VER
+ #define THREADLOCAL __declspec(thread)
+diff --git a/windows/utils/defaults.c b/windows/utils/defaults.c
+index 928c02c..8bd7dba 100644
+--- a/windows/utils/defaults.c
++++ b/windows/utils/defaults.c
+@@ -8,8 +8,10 @@
+ 
+ FontSpec *platform_default_fontspec(const char *name)
+ {
++    /* ReactOS SH-4 port: the one fixed-pitch font of the Dreamcast's
++       ReactOS is Terminal (vgaoem.fon, 8x12, OEM character set) */
+     if (!strcmp(name, "Font"))
+-        return fontspec_new("Courier New", false, 10, ANSI_CHARSET);
++        return fontspec_new("Terminal", false, 9, OEM_CHARSET);
+     else
+         return fontspec_new_default();
+ }

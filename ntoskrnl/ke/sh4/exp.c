@@ -141,6 +141,33 @@ KiSh4ReportFaults(VOID)
     }
 }
 
+/*
+ * Called first by KeBugCheckWithTf: the bug check and the return
+ * addresses on the stack, straight to the port. The bug check's own report
+ * goes through DbgPrint and the debugger lock (which may be the lock that
+ * failed), and the debugger break that would show the stack is skipped
+ * when no debugger is present.
+ */
+VOID
+NTAPI
+KiSh4ReportBugCheck(
+    _In_ ULONG BugCheckCode,
+    _In_ ULONG_PTR Parameter1,
+    _In_ ULONG_PTR Parameter2,
+    _In_ ULONG_PTR Parameter3,
+    _In_ ULONG_PTR Parameter4)
+{
+    CHAR Buffer[112];
+    ULONG_PTR StackPointer;
+
+    __asm__ __volatile__("mov r15, %0" : "=r" (StackPointer));
+    sprintf(Buffer, "*** Bug check 0x%08lx (0x%08lx, 0x%08lx, 0x%08lx, 0x%08lx), thread %p\n",
+            BugCheckCode, Parameter1, Parameter2, Parameter3, Parameter4,
+            KeGetCurrentThread());
+    KiSh4Report(Buffer);
+    KiSh4ReportStack(StackPointer);
+}
+
 /* Print the preserved registers, and the strings they point to */
 static
 VOID

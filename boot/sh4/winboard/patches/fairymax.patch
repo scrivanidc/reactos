@@ -1,0 +1,22 @@
+diff --git a/fairymax.c b/fairymax.c
+index ca2971d..611539e 100644
+--- a/fairymax.c
++++ b/fairymax.c
+@@ -140,11 +140,15 @@ int map[1<<16];
+ 
+ #define RBITS 12
+ #define W while
+-#define K(A,B) *(int*)(T+A+S*(B&31))
++/* ReactOS SH-4 port: T is a char array read as int at any byte offset;
++   the SH-4 traps on misaligned loads, so read through a packed struct */
++struct dc_unaligned_int { int v; } __attribute__((packed));
++#define K(A,B) (((struct dc_unaligned_int *)(T+A+S*(B&31)))->v)
+ #define J(A) K(y+A,b[y])-K(x+A,u)-K(H+A,t)
+ #define SETKEY(Key,A) for(Key=i=0;i<=BE;i++)Key+=K(i+A,b[i])
+ 
+-int U=(1<<23)-1;
++/* ReactOS SH-4 port: 2^17 entries (1.5 MB), not 2^23 (96 MB), in 16 MB of RAM */
++int U=(1<<17)-1;
+ struct _ {int K,V;unsigned char X,Y,D,F;} *A;  /* hash table, 16M+8 entries*/
+ 
+ int M=136,S=256,I=8e3,Q,O,K,N,j,R,J,Z,LL,GT,   /* M=0x88                   */
