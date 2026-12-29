@@ -1,0 +1,4 @@
+# The patches of the external sources (prepare.sh) are applied byte for
+# byte: some change files with CRLF line ends, which "* text=auto" in the
+# tree's .gitattributes would turn into LF
+*.patch -text
