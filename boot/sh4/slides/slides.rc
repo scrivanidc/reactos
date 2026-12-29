@@ -1,0 +1,89 @@
+/*
+ * PROJECT:     ReactOS SH-4 (Sega Dreamcast) port
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Presentation: resources
+ * COPYRIGHT:   Copyright 2026 ReactOS SH-4 port contributors
+ */
+
+#include <windows.h>
+#include "resource.h"
+
+/* slides.ico is drawn at build time by mkicon.py */
+IDI_SLIDES ICON "slides.ico"
+
+IDR_MENU MENU
+BEGIN
+    POPUP "&File"
+    BEGIN
+        MENUITEM "&New\tCtrl+N", IDM_NEW
+        MENUITEM "&Open...\tCtrl+O", IDM_OPEN
+        MENUITEM "&Save\tCtrl+S", IDM_SAVE
+        MENUITEM "Save &As...", IDM_SAVEAS
+        MENUITEM SEPARATOR
+        MENUITEM "E&xit", IDM_EXIT
+    END
+    POPUP "&Edit"
+    BEGIN
+        MENUITEM "&Undo\tCtrl+Z", IDM_UNDO
+        MENUITEM "&Redo\tCtrl+Y", IDM_REDO
+        MENUITEM SEPARATOR
+        MENUITEM "Cu&t\tCtrl+X", IDM_CUT
+        MENUITEM "&Copy\tCtrl+C", IDM_COPY
+        MENUITEM "&Paste\tCtrl+V", IDM_PASTE
+        MENUITEM SEPARATOR
+        MENUITEM "Select &All\tCtrl+A", IDM_SELECTALL
+    END
+    POPUP "&Slide"
+    BEGIN
+        MENUITEM "&New Slide\tCtrl+M", IDM_NEWSLIDE
+        MENUITEM "D&uplicate Slide\tCtrl+D", IDM_DUPLICATE
+        MENUITEM "&Delete Slide", IDM_DELETESLIDE
+        MENUITEM SEPARATOR
+        MENUITEM "Move &Up\tCtrl+Shift+Up", IDM_MOVEUP
+        MENUITEM "Move Do&wn\tCtrl+Shift+Down", IDM_MOVEDOWN
+        MENUITEM "Pre&vious Slide\tCtrl+PgUp", IDM_PREV
+        MENUITEM "Ne&xt Slide\tCtrl+PgDn", IDM_NEXT
+        MENUITEM SEPARATOR
+        MENUITEM "&Title Slide", IDM_LAYOUT_TITLE
+        MENUITEM "Title and &Content", IDM_LAYOUT_CONTENT
+        MENUITEM "&Picture Slide", IDM_LAYOUT_PICTURE
+        MENUITEM "&Bullets", IDM_BULLETS
+        MENUITEM SEPARATOR
+        MENUITEM "&Insert Picture...", IDM_PICTURE
+        MENUITEM "&Remove Picture", IDM_NOPICTURE
+        MENUITEM SEPARATOR
+        MENUITEM "Back&ground Color...", IDM_BACKGROUND
+        MENUITEM "Te&xt Color...", IDM_TEXTCOLOR
+        MENUITEM "&Automatic Text Color", IDM_AUTOCOLOR
+        MENUITEM "Apply Colors to A&ll Slides", IDM_APPLYALL
+    END
+    POPUP "S&how"
+    BEGIN
+        MENUITEM "From the &Beginning\tF5", IDM_SHOW_START
+        MENUITEM "From This &Slide\tShift+F5", IDM_SHOW_CURRENT
+    END
+    POPUP "&Help"
+    BEGIN
+        MENUITEM "&Using Presentation", IDM_HELP_USE
+        MENUITEM SEPARATOR
+        MENUITEM "&About Presentation", IDM_ABOUT
+    END
+END
+
+IDR_ACCEL ACCELERATORS
+BEGIN
+    "N", IDM_NEW, VIRTKEY, CONTROL
+    "O", IDM_OPEN, VIRTKEY, CONTROL
+    "S", IDM_SAVE, VIRTKEY, CONTROL
+    "Z", IDM_UNDO, VIRTKEY, CONTROL
+    "Y", IDM_REDO, VIRTKEY, CONTROL
+    "A", IDM_SELECTALL, VIRTKEY, CONTROL
+    "M", IDM_NEWSLIDE, VIRTKEY, CONTROL
+    "D", IDM_DUPLICATE, VIRTKEY, CONTROL
+    VK_UP, IDM_MOVEUP, VIRTKEY, CONTROL, SHIFT
+    VK_DOWN, IDM_MOVEDOWN, VIRTKEY, CONTROL, SHIFT
+    VK_PRIOR, IDM_PREV, VIRTKEY, CONTROL
+    VK_NEXT, IDM_NEXT, VIRTKEY, CONTROL
+    VK_F5, IDM_SHOW_START, VIRTKEY
+    VK_F5, IDM_SHOW_CURRENT, VIRTKEY, SHIFT
+END

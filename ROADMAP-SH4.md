@@ -689,6 +689,21 @@ PORTING-SH4.md, history in `git log`):
     Tahoma) slanted the outline only, and Tahoma has bitmap strikes from 8
     to 16 pixels, the sizes of the user interface, so nothing slanted. A
     glyph to slant now loads from the outline (FT_LOAD_NO_BITMAP).
+* Stage 8, the presentation program (console-confirmed, ELF
+  reactos20261229_1901, tag console-ok-stage8-slides): slides.exe
+  (boot/sh4/slides), our own, in Accessories. Slides of 640 by 480 units,
+  the Dreamcast's screen, in three layouts (title, title and content,
+  picture), paragraphs at four levels with or without bullets, text made
+  smaller to fit its box, background and text colors (automatic black or
+  white). Pictures PNG, JPEG and BMP (picture.c: our own PNG and BMP
+  decoders, libjpeg with setjmp/longjmp for its errors, the JPEG decoded
+  at 1/8 to 1/1 of its size), made 640 by 480 at most when inserted and
+  kept on the card: those of the file read from it, those inserted since
+  in a temporary file. Its file (.slides) is a ZIP of a text part and the
+  pictures. Undo and redo of 30 steps, a full screen show (keys, mouse,
+  a slide by its number, black and white screens). Host tests:
+  tests/pictest.c (with the pictures of tests/mkpics.py), with ASan and
+  UBSan.
 
 ### Open issues (found in the stage 3 tests)
 
