@@ -199,6 +199,8 @@ add_subdirectory(winboard)
 # PuTTY, PSFTP, PSCP and Plink, from external sources (stage 8): they set
 # DC_PUTTY_MODULES, programs of System32
 add_subdirectory(putty)
+# Lua, from external sources (stage 8): DC_LUA_MODULES, programs of System32
+add_subdirectory(lua)
 set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     advapi32 gdi32 user32 winsrv framebuf kbdus ntdll_vista kernel32_vista
     msvcrt cmd msimg32 version usp10 imm32 uxtheme comctl32 dcatl
@@ -235,6 +237,10 @@ endif()
 # putty.exe, psftp.exe, pscp.exe and plink.exe (boot/sh4/putty)
 if(TARGET putty_pe)
     list(APPEND DC_SDCARD_MODULES ${DC_PUTTY_MODULES})
+endif()
+# lua.exe and luac.exe (boot/sh4/lua)
+if(TARGET lua_pe)
+    list(APPEND DC_SDCARD_MODULES ${DC_LUA_MODULES})
 endif()
 set(DC_SDCARD_DRIVERS null dcvideo dcmaple npfs cdfs dcaica ndis dcbba tcpip afd)
 

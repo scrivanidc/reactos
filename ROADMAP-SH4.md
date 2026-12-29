@@ -663,6 +663,14 @@ PORTING-SH4.md, history in `git log`):
     dcnet.inf wrote ShowIcon 0 each time dcwin32 applied it again. It is
     now 1, written only when missing, so the user's choice stays.
   - winsock.h is skipped after winsock2.h, as Microsoft's is.
+* Stage 8, Lua (console-confirmed, ELF reactos20261228_2246, tag
+  console-ok-stage8-lua): Lua 5.5.1 (boot/sh4/lua), lua.exe and luac.exe
+  in System32 with the core linked in, the shortcut Programs, Lua, its
+  icon from the release's logo (mkicon.py, the white background made
+  transparent). The interactive prompt, 64-bit integers, os.date and
+  os.difftime, errors with their traceback, a script run and compiled
+  with luac. msvcrt's HUGE_VAL is a variable of the DLL (luacompat.h
+  takes the compiler's infinity) and it has no _difftime64 (luacompat.c).
 
 ### Open issues (found in the stage 3 tests)
 

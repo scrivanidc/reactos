@@ -1,0 +1,9 @@
+/*
+ * PROJECT:     ReactOS SH-4 (Sega Dreamcast) port
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Resources of lua.exe and luac.exe
+ * COPYRIGHT:   Copyright 2026 ReactOS SH-4 port contributors
+ */
+
+/* lua.ico is made at build time from the release's doc/logo.png (mkicon.py) */
+1 ICON "lua.ico"
