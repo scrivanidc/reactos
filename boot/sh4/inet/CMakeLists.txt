@@ -19,6 +19,36 @@
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../pe/sh4pe.cmake)
 
+#
+# roshttpd.exe (rosapps, stage 8): a small web server of the files of a
+# folder (by default \SystemRoot\roshttpd, which has a sample index.html),
+# in C++ with exceptions. Fixed in its sources: the loops wait for their
+# events (they polled at 100% of the processor), the connection threads
+# end and are freed, the parser takes any header field, the content type
+# comes from the extension, ".." cannot leave the folder.
+#
+set(ROSHTTPD_DIR ${REACTOS_SOURCE_DIR}/modules/rosapps/applications/net/roshttpd)
+set(ROSHTTPD_SOURCE config.cpp error.cpp http.cpp httpd.cpp roshttpd.cpp
+    common/list.cpp common/socket.cpp common/thread.cpp)
+list(TRANSFORM ROSHTTPD_SOURCE PREPEND ${ROSHTTPD_DIR}/)
+add_library(sh4_roshttpd_objs OBJECT ${ROSHTTPD_SOURCE})
+sh4_cxx_exceptions(sh4_roshttpd_objs)
+target_compile_definitions(sh4_roshttpd_objs PRIVATE __USE_W32_SOCKETS)
+target_include_directories(sh4_roshttpd_objs BEFORE PRIVATE ${ROSHTTPD_DIR}/include)
+set_target_properties(sh4_roshttpd_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_roshttpd_objs psdk xdk)
+
+sh4_pe_module(roshttpd
+    FILE roshttpd.exe
+    BASE 0x01000000
+    ENTRY _mainCRTStartup
+    SUBSYSTEM console
+    OBJECTS sh4_roshttpd_objs ${SH4_CXX_EH_OBJECTS}
+    LIBRARIES ${SH4_CXX_EH_LIBRARIES} sh4_um_cxxmaincrt
+    ARCHIVES ${SH4_CXX_EH_ARCHIVES}
+    IMPORTS user32 ws2_32 msvcrt kernel32
+    RESOURCES ${ROSHTTPD_DIR}/common/roshttpd.rc)
+
 set(WIN32_DIR ${REACTOS_SOURCE_DIR}/dll/win32)
 set(PSEH_INCLUDE ${REACTOS_SOURCE_DIR}/sdk/lib/pseh/include)
 set(IDL_DIR ${REACTOS_SOURCE_DIR}/sdk/include/reactos/idl)

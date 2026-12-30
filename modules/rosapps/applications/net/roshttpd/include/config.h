@@ -14,7 +14,7 @@
 
 // Default configuration
 #define dcfgDescription     _T("Default configuration")
-#define dcfgMainBase        _T("C:\\roshttpd\\")
+#define dcfgMainBase        L"C:\\roshttpd\\"
 #define dcfgHttpBase        _T("C:\\roshttpd\\HttpBase\\")
 #define dcfgDefaultResource _T("index.html")
 #define dcfgDefaultPort     80

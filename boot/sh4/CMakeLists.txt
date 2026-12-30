@@ -240,7 +240,7 @@ set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     arp netstat tracert nslookup dwnl ftp mstsc cxxtest stltest
     mazescr starfield circles blankscr matrix extrac32 screenshot
     whoami label sc shutdown logoff runas findstr cacls subst systeminfo uptime cat
-    tee touch lz32 expand samlib netapi32 netmsg usrmgr wkssvc srvsvc net jscript vbscript scrrun wshom cscript wscript whois finger)
+    tee touch lz32 expand samlib netapi32 netmsg usrmgr roshttpd wkssvc srvsvc net jscript vbscript scrrun wshom cscript wscript whois finger)
 # netsurf.exe, when its external sources are prepared (boot/sh4/netsurf)
 if(TARGET netsurf_pe)
     list(APPEND DC_SDCARD_MODULES netsurf)
@@ -454,6 +454,11 @@ if(TARGET winboard_pe AND TARGET fmax_pe)
                  ${DC_OUTPUT_DIR}/sdcard/ReactOS/WinBoard/Fairy-Max/)
     list(APPEND DC_SDCARD_MODULE_TARGETS winboard_pe fmax_pe)
 endif()
+# roshttpd's default folder (\SystemRoot\roshttpd) with its sample page
+list(APPEND DC_SDCARD_MODULE_COMMANDS
+     COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_OUTPUT_DIR}/sdcard/ReactOS/roshttpd
+     COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/inet/roshttpd/index.html
+             ${DC_OUTPUT_DIR}/sdcard/ReactOS/roshttpd/)
 # Side-by-side common controls (\SystemRoot\winsxs): applications with a
 # manifest (explorer, the shell) get the 6.0 classes (Button with image
 # lists, themed controls). comctl32 registers its classes once in the 5.82

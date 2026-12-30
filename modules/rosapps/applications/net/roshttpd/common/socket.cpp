@@ -6,6 +6,9 @@
  * PROGRAMMERS: Casper S. Hornstrup (chorns@users.sourceforge.net)
  * REVISIONS:
  *   CSH  01/09/2000 Created
+ *   2026 (SH-4 port): the message loops wait for their events (they
+ *        polled at 100% of the processor), whole buffers are sent on the
+ *        non-blocking sockets, connections that ended are freed
  */
 #include <socket.h>
 #include <string.h>
@@ -105,10 +108,53 @@ CServerClientSocket::CServerClientSocket(LPCServerSocket lpServerSocket)
     ServerSocket = lpServerSocket;
 }
 
-// Transmit data to socket
+// Destructor: the connection ends with its object
+CServerClientSocket::~CServerClientSocket()
+{
+	Disconnect();
+}
+
+// Close the connection and its event
+VOID CServerClientSocket::Disconnect()
+{
+	if (Socket != INVALID_SOCKET) {
+		if (Event != WSA_INVALID_EVENT)
+			WSAEventSelect(Socket, Event, 0);
+		shutdown(Socket, SD_BOTH);
+		closesocket(Socket);
+		Socket = INVALID_SOCKET;
+	}
+	if (Event != WSA_INVALID_EVENT) {
+		WSACloseEvent(Event);
+		Event = WSA_INVALID_EVENT;
+	}
+}
+
+// Transmit data to socket. The socket is non-blocking (WSAEventSelect):
+// a full send buffer is waited for, so that the whole buffer goes out
 INT CServerClientSocket::Transmit( LPCSTR lpsBuffer, UINT nLength)
 {
-    return send(Socket, lpsBuffer, nLength, 0);
+    UINT nSent = 0;
+    INT nCount;
+    fd_set wfds;
+    struct timeval tv;
+
+    while (nSent < nLength) {
+        nCount = send(Socket, &lpsBuffer[nSent], nLength - nSent, 0);
+        if (nCount == SOCKET_ERROR) {
+            if (WSAGetLastError() != WSAEWOULDBLOCK)
+                return SOCKET_ERROR;
+            FD_ZERO(&wfds);
+            FD_SET(Socket, &wfds);
+            tv.tv_sec = SOCKET_SEND_SECONDS;
+            tv.tv_usec = 0;
+            if (select(0, NULL, &wfds, NULL, &tv) <= 0)
+                return SOCKET_ERROR;
+            continue;
+        }
+        nSent += nCount;
+    }
+    return (INT)nSent;
 }
 
 // Send a string to socket
@@ -128,14 +174,18 @@ INT CServerClientSocket::Receive(LPSTR lpsBuffer, UINT nLength)
     return recv(Socket, lpsBuffer, nLength, 0);
 }
 
-// Process winsock messages if any
+// Wait a little for winsock events and process them
 VOID CServerClientSocket::MessageLoop()
 {
-    UINT nStatus;
+    DWORD nStatus;
     WSANETWORKEVENTS NetworkEvents;
 
-    nStatus = WSAWaitForMultipleEvents(1, &Event, FALSE, 0, FALSE);
-    if ((nStatus == 0) && (WSAEnumNetworkEvents(Socket, Event, &NetworkEvents) != SOCKET_ERROR)) {
+    if (Event == WSA_INVALID_EVENT) {
+        Sleep(SOCKET_WAIT_MS);
+        return;
+    }
+    nStatus = WSAWaitForMultipleEvents(1, &Event, FALSE, SOCKET_WAIT_MS, FALSE);
+    if ((nStatus == WSA_WAIT_EVENT_0) && (WSAEnumNetworkEvents(Socket, Event, &NetworkEvents) != SOCKET_ERROR)) {
         if ((NetworkEvents.lNetworkEvents & FD_READ) != 0) {
 			OnRead();
 		}
@@ -157,11 +207,14 @@ LPCServerSocket CServerClientSocket::GetServerSocket()
 CServerClientThread::CServerClientThread(LPCServerClientSocket lpSocket)
 {
 	ClientSocket = lpSocket;
+	Owner = lpSocket->GetServerSocket();
 }
 
 CServerClientThread::~CServerClientThread()
 {
-	ClientSocket->GetServerSocket()->RemoveClient((LPCServerClientThread) this);
+	// The client socket may be gone already (the thread frees it)
+	if (Owner != NULL)
+		Owner->RemoveClient((LPCServerClientThread) this);
 }
 
 
@@ -196,7 +249,7 @@ VOID CServerSocket::Open()
 
 	// Associate an address with server socket
 	if (bind(Socket, (struct sockaddr FAR *) &SockAddrIn, sizeof(SockAddrIn)) == SOCKET_ERROR)
-		throw ESocketOpen(TS("Unable to associate address with socket."));
+		throw ESocketOpen(TS("Unable to associate address with socket (is the port in use?)."));
 
 	// Listen for incoming connections
 	if (listen(Socket, MAX_PENDING_CONNECTS) != 0)
@@ -211,6 +264,9 @@ VOID CServerSocket::Open()
 // Close server socket and all current connections
 VOID CServerSocket::Close()
 {
+	CIterator<LPCServerClientThread> *i;
+	LPCServerClientThread lpThread;
+
 	assert(Active);
 
 	if (Event != WSA_INVALID_EVENT) {
@@ -223,15 +279,18 @@ VOID CServerSocket::Close()
 		Event = WSA_INVALID_EVENT;
 	}
 
-	CIterator<LPCServerClientThread> *i = Connections.CreateIterator();
-
-	// Terminate and free all client threads
-	for (i->First(); !i->IsDone(); i->Next()) {
-		//i->CurrentItem()->Terminate();
-		delete i->CurrentItem();
+	// Terminate and free all client threads (each one leaves the list as
+	// it is freed)
+	for (;;) {
+		i = Connections.CreateIterator();
+		i->First();
+		lpThread = i->IsDone() ? NULL : i->CurrentItem();
+		delete i;
+		if (lpThread == NULL)
+			break;
+		lpThread->Terminate();
+		delete lpThread;
 	}
-	delete i;
-	Connections.RemoveAll();
 
 	closesocket(Socket);
 	Socket = INVALID_SOCKET;
@@ -247,10 +306,32 @@ VOID CServerSocket::SetPort(UINT nPort)
 	Port = nPort;
 }
 
-// Process messages from winsock if any
+// Free the connections whose thread has ended
+VOID CServerSocket::ReapClients()
+{
+	CIterator<LPCServerClientThread> *i;
+	LPCServerClientThread lpThread;
+
+	for (;;) {
+		lpThread = NULL;
+		i = Connections.CreateIterator();
+		for (i->First(); !i->IsDone(); i->Next()) {
+			if (i->CurrentItem()->Finished()) {
+				lpThread = i->CurrentItem();
+				break;
+			}
+		}
+		delete i;
+		if (lpThread == NULL)
+			break;
+		delete lpThread;
+	}
+}
+
+// Wait a little for winsock events and process them
 VOID CServerSocket::MessageLoop()
 {
-    UINT nStatus;
+    DWORD nStatus;
 	INT nAddrLen;
 	SOCKET ClientSocket;
 	SOCKADDR_IN SockAddrIn;
@@ -258,8 +339,14 @@ VOID CServerSocket::MessageLoop()
 	LPCServerClientSocket lpClient;
 	LPCServerClientThread lpThread;
 
-    nStatus = WSAWaitForMultipleEvents(1, &Event, FALSE, 0, FALSE);
-    if ((nStatus == 0) && (WSAEnumNetworkEvents(Socket, Event, &NetworkEvents) != SOCKET_ERROR)) {
+	ReapClients();
+
+	if (Event == WSA_INVALID_EVENT) {
+		Sleep(SOCKET_WAIT_MS);
+		return;
+	}
+    nStatus = WSAWaitForMultipleEvents(1, &Event, FALSE, SOCKET_WAIT_MS, FALSE);
+    if ((nStatus == WSA_WAIT_EVENT_0) && (WSAEnumNetworkEvents(Socket, Event, &NetworkEvents) != SOCKET_ERROR)) {
         if ((NetworkEvents.lNetworkEvents & FD_ACCEPT) != 0) {
 			lpClient = OnGetSocket(this);
 			nAddrLen = sizeof(SockAddrIn);
@@ -277,10 +364,12 @@ VOID CServerSocket::MessageLoop()
 				InsertClient(lpThread);
 				// Call OnAccept event handler
 				OnAccept(lpThread);
+				// Run it
+				lpThread->Start();
 			} else {
+				// Nothing to accept after all (the client went away)
 				delete lpClient;
 				lpClient = NULL;
-				throw ESocketOpen(TS("No more sockets available."));
 			}
 		}
         /*if ((NetworkEvents.lNetworkEvents & FD_CONNECT) != 0) {

@@ -871,6 +871,17 @@ PORTING-SH4.md, history in `git log`):
     Screenshot shortcut in Accessories.
   - Upstream limits seen: net config server and net share reach
     NetrServerTransportEnum and NetrShareEnum, unimplemented in srvsvc.
+* Stage 8, web server (console-confirmed, ELF reactos20261230_1946, tag
+  console-ok-stage8-roshttpd): roshttpd (rosapps) serves
+  \SystemRoot\roshttpd (a sample index.html on the card), or the port and
+  folder given (roshttpd [port] [folder]), to the network and to NetSurf
+  on localhost. Its request parser was rewritten (a request ends at the
+  empty line; 4 KB), GET and HEAD with the MIME types of the usual files,
+  percent-decoding, .. and drive names refused (403), a folder's
+  index.html (301 to the folder with its slash), Connection: close and one
+  log line per request in its console; the client threads start after
+  accept and are reaped when done, a failed accept no longer ends the
+  server, Ctrl+C stops it.
 
 ### Open issues (found in the stage 3 tests)
 

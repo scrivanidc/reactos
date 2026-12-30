@@ -6,10 +6,16 @@
  * PROGRAMMERS: Casper S. Hornstrup (chorns@users.sourceforge.net)
  * REVISIONS:
  *   CSH  01/09/2000 Created
+ *   2026 (SH-4 port): the type of a file by its extension (all were
+ *        text/plain), GET and HEAD, "%XX" in the paths, no ".." (any
+ *        file of the disk could be read), index.html of folders, one
+ *        request per connection (closed after the answer, or when idle),
+ *        the connection threads end and are freed, a line per request
  */
 #include <debug.h>
 #include <new>
 #include <malloc.h>
+#include <stdio.h>
 #include <string.h>
 #include <config.h>
 #include <httpd.h>
@@ -17,11 +23,52 @@
 
 using namespace std;
 
-CHAR HttpMsg400[] = "<HEAD><TITLE>400 Bad Request</TITLE></HEAD>\n\r<BODY><H1>400 Bad Request</H1>\n\rThe request had bad syntax.<BR>\n\r</BODY>\n\r\n\r";
-CHAR HttpMsg404[] = "<HEAD><TITLE>404 Not Found</TITLE></HEAD>\n\r<BODY><H1>404 Not Found</H1>\n\rThe requested URL was not found on this server.<BR>\n\r</BODY>\n\r\n\r";
-CHAR HttpMsg405[] = "<HEAD><TITLE>405 Method Not Allowed</TITLE></HEAD>\n\r<BODY><H1>405 Method Not Allowed</H1>\n\rThe requested method is not supported on this server.<BR>\n\r</BODY>\n\r\n\r";
-CHAR HttpMsg500[] = "<HEAD><TITLE>500 Internal Server Error</TITLE></HEAD>\n\r<BODY><H1>500 Internal Server Error</H1>\n\rAn internal error occurred.<BR>\n\r</BODY>\n\r\n\r";
-CHAR HttpMsg501[] = "<HEAD><TITLE>501 Not Implemented</TITLE></HEAD>\n\r<BODY><H1>501 Not Implemented</H1>\n\rThe feature is not implemented.<BR>\n\r</BODY>\n\r\n\r";
+static const CHAR HttpMsg400[] = "<HTML><HEAD><TITLE>400 Bad Request</TITLE></HEAD>\r\n<BODY><H1>400 Bad Request</H1>\r\nThe request had bad syntax.<BR>\r\n</BODY></HTML>\r\n";
+static const CHAR HttpMsg403[] = "<HTML><HEAD><TITLE>403 Forbidden</TITLE></HEAD>\r\n<BODY><H1>403 Forbidden</H1>\r\nThe requested URL is outside of the server's folder.<BR>\r\n</BODY></HTML>\r\n";
+static const CHAR HttpMsg404[] = "<HTML><HEAD><TITLE>404 Not Found</TITLE></HEAD>\r\n<BODY><H1>404 Not Found</H1>\r\nThe requested URL was not found on this server.<BR>\r\n</BODY></HTML>\r\n";
+static const CHAR HttpMsg500[] = "<HTML><HEAD><TITLE>500 Internal Server Error</TITLE></HEAD>\r\n<BODY><H1>500 Internal Server Error</H1>\r\nAn internal error occurred.<BR>\r\n</BODY></HTML>\r\n";
+static const CHAR HttpMsg501[] = "<HTML><HEAD><TITLE>501 Not Implemented</TITLE></HEAD>\r\n<BODY><H1>501 Not Implemented</H1>\r\nThe method is not implemented: this server only sends files (GET, HEAD).<BR>\r\n</BODY></HTML>\r\n";
+
+// The content types, by extension
+static const struct {
+    LPCSTR Extension;
+    LPCSTR Type;
+} MimeTable[] = {
+    { "html", "text/html" },  { "htm", "text/html" },   { "txt", "text/plain" },
+    { "css", "text/css" },    { "js", "application/javascript" },
+    { "json", "application/json" }, { "xml", "text/xml" },
+    { "png", "image/png" },   { "gif", "image/gif" },   { "jpg", "image/jpeg" },
+    { "jpeg", "image/jpeg" }, { "bmp", "image/bmp" },   { "ico", "image/x-icon" },
+    { "svg", "image/svg+xml" }, { "wav", "audio/wav" }, { "mp3", "audio/mpeg" },
+    { "pdf", "application/pdf" }, { "zip", "application/zip" },
+    { "7z", "application/x-7z-compressed" },
+};
+
+static LPCSTR GetContentType(LPCSTR lpsFilename)
+{
+    LPCSTR lpsDot = strrchr(lpsFilename, '.');
+    LPCSTR lpsSlash = strrchr(lpsFilename, '\\');
+    UINT i;
+
+    if ((lpsDot != NULL) && ((lpsSlash == NULL) || (lpsDot > lpsSlash))) {
+        for (i = 0; i < sizeof(MimeTable) / sizeof(MimeTable[0]); i++) {
+            if (_stricmp(lpsDot + 1, MimeTable[i].Extension) == 0)
+                return MimeTable[i].Type;
+        }
+    }
+    return "application/octet-stream";
+}
+
+static INT HexValue(CHAR c)
+{
+    if ((c >= '0') && (c <= '9'))
+        return c - '0';
+    if ((c >= 'a') && (c <= 'f'))
+        return c - 'a' + 10;
+    if ((c >= 'A') && (c <= 'F'))
+        return c - 'A' + 10;
+    return -1;
+}
 
 
 // *************************** CHttpClient ***************************
@@ -29,140 +76,147 @@ CHAR HttpMsg501[] = "<HEAD><TITLE>501 Not Implemented</TITLE></HEAD>\n\r<BODY><H
 // Default constructor
 CHttpClient::CHttpClient()
 {
+    bStop = FALSE;
+    bDone = FALSE;
 }
 
 // Constructor with server socket as starter value
 CHttpClient::CHttpClient(CServerSocket *serversocket)
 {
 	ServerSocket = serversocket;
+    bStop = FALSE;
+    bDone = FALSE;
 }
 
-// Split URIs into its parts (ie. |http://|www.host.com|/resource|?parameters|)
-VOID CHttpClient::SplitUri(LPSTR lpsUri, LPSTR lpsHost, LPSTR lpsResource, LPSTR lpsParams)
+// TRUE once the request was answered or the client went away
+BOOL CHttpClient::Done()
 {
-    LPSTR lpsPos;
-    LPSTR lpsStr;
-    UINT i;
+    return bDone;
+}
 
-	strcpy(lpsHost, "");
-	strcpy(lpsResource, "");
-	strcpy(lpsParams, "");
+// A line for the console: client, request, answer
+void CHttpClient::Log(LPCSTR lpsStatus)
+{
+    printf("%s  %s %s  %s\n", inet_ntoa(SockAddrIn.sin_addr),
+           Parser.sMethod[0] ? Parser.sMethod : "-",
+           Parser.sUri[0] ? Parser.sUri : "-", lpsStatus);
+}
 
-    lpsPos = strstr(lpsUri, "://");
-    if (lpsPos != NULL)
-        lpsStr = &lpsPos[3];
-	else
-		lpsStr = lpsUri;
+// The resource of the request URI (|http://host|/path/file|?query|), as a
+// path below the server's folder ("\" for "/", "%XX" decoded); FALSE if it
+// would leave the folder
+BOOL CHttpClient::GetResource(LPSTR lpsResource, UINT nLength)
+{
+    LPCSTR lpsStr = Parser.sUri;
+    LPCSTR lpsPos;
+    UINT i = 0;
+    INT nHigh, nLow;
+    CHAR c;
 
-    lpsPos = strstr(lpsStr, "/");
+    // An absolute URI: from the path on
+    lpsPos = strstr(lpsStr, "://");
     if (lpsPos != NULL) {
-        strncat(lpsHost, lpsPos, lpsPos - lpsStr);
-        lpsStr = &lpsPos[1];
-
-        lpsPos = strstr(lpsStr, "?");
-        if (lpsPos != NULL) {
-            strncat(lpsResource, lpsStr, lpsPos - lpsStr);
-            strcpy(lpsParams, &lpsPos[1]);
-        } else {
-            strcpy(lpsResource, lpsStr);
-            strcpy(lpsParams, "");
-        }
-
-        // Replace "/" with "\"
-		for (i = 0; i < strlen(lpsResource); i++) {
-            if (lpsResource[i] == '/')
-                lpsResource[i] = '\\';
-        }
+        lpsStr = strchr(lpsPos + 3, '/');
+        if (lpsStr == NULL)
+            lpsStr = "/";
     }
-}
 
-// Split resource into its parts (ie. |/path/|filename|.extension|)
-VOID CHttpClient::SplitResource(LPSTR lpsResource, LPSTR lpsPath, LPSTR lpsFilename, LPSTR lpsExtension)
-{
-    INT i,len,fileptr,extptr;
+    while (*lpsStr == '/')
+        lpsStr++;
 
-	strcpy(lpsPath, "");
-	strcpy(lpsFilename, "");
-	strcpy(lpsExtension, "");
+    for (; *lpsStr && (*lpsStr != '?') && (*lpsStr != '#'); lpsStr++) {
+        c = *lpsStr;
+        if ((c == '%') && ((nHigh = HexValue(lpsStr[1])) >= 0) &&
+            ((nLow = HexValue(lpsStr[2])) >= 0)) {
+            c = (CHAR)((nHigh << 4) | nLow);
+            lpsStr += 2;
+        } else if (c == '+') {
+            c = ' ';
+        }
+        if (c == '/')
+            c = '\\';
+        // No drive, no stream, no control character
+        if ((c == ':') || ((UCHAR)c < ' '))
+            return FALSE;
+        if (i + 1 >= nLength)
+            return FALSE;
+        lpsResource[i++] = c;
+    }
+    lpsResource[i] = 0;
 
-	len = strlen(lpsResource);
-	if (len != 0) {
-		if (lpsResource[len - 1] == '/') {
-			// There is only a path
-			strcpy(lpsPath, lpsResource);
-		} else {
-			// Find extension
-			i = len - 1;
-			while ((i >= 0) && (lpsResource[i] != '.')) i--;
-			extptr = i;
-			while ((i >= 0) && (lpsResource[i] != '/')) i--;
-			if (i > 0) {
-				// There is at least one directory in the path (besides root directory)
-				fileptr = i + 1;
-				strncat(lpsPath, lpsResource, fileptr);
-			} else
-				fileptr = 1;
-
-			// Get filename and possibly extension
-			if (extptr != 0) {
-				strncat(lpsFilename, &lpsResource[fileptr], extptr - fileptr);
-				// Get extension
-				strncat(lpsExtension, &lpsResource[extptr + 1], len - extptr - 1);
-			} else
-				strncat(lpsFilename, &lpsResource[fileptr], len - fileptr);
-		}
-	}
+    // No ".." as a part of the path
+    for (lpsPos = lpsResource; (lpsPos = strstr(lpsPos, "..")) != NULL; lpsPos += 2) {
+        if (((lpsPos == lpsResource) || (lpsPos[-1] == '\\')) &&
+            ((lpsPos[2] == 0) || (lpsPos[2] == '\\')))
+            return FALSE;
+    }
+    return TRUE;
 }
 
 // Process HTTP request
 VOID CHttpClient::ProcessRequest()
 {
-    CHAR sStr[255];
-    CHAR sHost[255];
-    CHAR sResource[255];
-    CHAR sParams[255];
+    CHAR sResource[MAX_PATH];
+    CHAR sPath[MAX_PATH + 32];
+    CHAR sLocation[sizeof(Parser.sUri) + 2];
+    DWORD dwAttributes;
+    UINT nLength;
 
-    // Which method?
-    switch (Parser.nMethodNo) {
-		case hmGET: {
-			SplitUri(Parser.sUri, sHost, sResource, sParams);
+    if (Parser.bBadRequest) {
+        Report("400 Bad Request", HttpMsg400);
+        return;
+    }
+    if (Parser.bUnknownMethod ||
+        ((Parser.nMethodNo != hmGET) && (Parser.nMethodNo != hmHEAD))) {
+        Report("501 Not Implemented", HttpMsg501);
+        return;
+    }
 
-			// Default resource?
-			if (strlen(sResource) == 0) {
-				CIterator<LPSTR> *i = pConfiguration->GetDefaultResources()->CreateIterator();
+    if (!GetResource(sResource, sizeof(sResource))) {
+        Report("403 Forbidden", HttpMsg403);
+        return;
+    }
 
-				// FIXME: All default resources should be tried
-				// Iterate through all strings
-				//for (i->First(); !i->IsDone(); i->Next())
-				i->First();
-				if (!i->IsDone()) {
-					strcat(sResource, i->CurrentItem());
-					delete i;
-				} else {
-					// File not found
-					Report("404 Not Found", HttpMsg404);
-					break;
-				}
-			}
-			strcpy(sStr, pConfiguration->GetHttpBase());
-			strcat(sStr, sResource);
-			SendFile(sStr);
-			break;
-		}
-		default: {
-			// Method is not implemented
-			Report("501 Not Implemented", HttpMsg501);
-		}
-	}
+    if (strlen(pConfiguration->GetHttpBase()) + strlen(sResource) + 16 >= sizeof(sPath)) {
+        Report("404 Not Found", HttpMsg404);
+        return;
+    }
+    strcpy(sPath, pConfiguration->GetHttpBase());
+    strcat(sPath, sResource);
+
+    // A folder: its default page; asked for without its "/", the browser
+    // is sent to it with the "/" (or its relative links would be wrong)
+    nLength = strlen(sPath);
+    dwAttributes = GetFileAttributesA(sPath);
+    if ((dwAttributes != INVALID_FILE_ATTRIBUTES) && (dwAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+        if ((sResource[0] != 0) && (sPath[nLength - 1] != '\\')) {
+            LPSTR lpsQuery;
+
+            strcpy(sLocation, Parser.sUri);
+            lpsQuery = strpbrk(sLocation, "?#");
+            if (lpsQuery != NULL)
+                *lpsQuery = 0;
+            strcat(sLocation, "/");
+            Redirect(sLocation);
+            return;
+        }
+        if (sPath[nLength - 1] != '\\')
+            strcat(sPath, "\\");
+        CIterator<LPSTR> *i = pConfiguration->GetDefaultResources()->CreateIterator();
+        i->First();
+        if (!i->IsDone())
+            strcat(sPath, i->CurrentItem());
+        delete i;
+    }
+
+    SendFile(sPath, Parser.nMethodNo == hmHEAD);
 }
 
 // Send a file to socket
-VOID CHttpClient::SendFile(LPSTR lpsFilename)
+VOID CHttpClient::SendFile(LPCSTR lpsFilename, BOOL bHeadOnly)
 {
     CHAR str[255];
-    CHAR str2[32];
     union BigNum {
-      //        unsigned __int64 Big;
       unsigned long long Big;
         struct {
             DWORD Low;
@@ -196,14 +250,8 @@ VOID CHttpClient::SendFile(LPSTR lpsFilename)
         return;
     }
 
-	// Determine buffer size
-	if (nTotalBytes.Big < 65536)
-		nBufferSize = 1024;
-	else
-		nBufferSize = 32768;
-	// Allocate memory on heap
+	nBufferSize = HTTPD_FILE_BUFFER;
 	lpsBuffer = (PCHAR) malloc(nBufferSize);
-
 	if (lpsBuffer == NULL) {
 		// Internal server error
 		Report("500 Internal Server Error", HttpMsg500);
@@ -215,42 +263,33 @@ VOID CHttpClient::SendFile(LPSTR lpsFilename)
     SendText("HTTP/1.1 200 OK");
     SendText("Server: ROSHTTPD");
     SendText("MIME-version: 1.0");
-    SendText("Content-Type: text/plain");
-    SendText("Accept-Ranges: bytes");
-    strcpy(str, "Content-Length: ");
-    _itoa(nTotalBytes.u.Low, str2, 10);
-    strcat(str, str2);
+    sprintf(str, "Content-Type: %s", GetContentType(lpsFilename));
     SendText(str);
+    sprintf(str, "Content-Length: %lu", nTotalBytes.u.Low);
+    SendText(str);
+    SendText("Connection: close");
     SendText("");
+
 	// Read and transmit file
 	nTotalRead = 0;
-	nFileSize = nTotalBytes.Big;
+	nFileSize = bHeadOnly ? 0 : nTotalBytes.Big;
 	bStop = FALSE;
-
-	fd_set wfds;
-	FD_ZERO(&wfds);
-	FD_SET(Socket, &wfds);
-	do {
-		MessageLoop();
-
+	bStatus = TRUE;
+	while ((!bStop) && (bStatus) && (nTotalRead < nFileSize)) {
 		if (nTotalRead + nBufferSize < nFileSize)
 			nBytesToRead = nBufferSize;
 		else nBytesToRead = nFileSize - nTotalRead;
 
-		bStatus = ReadFile(hFile, lpsBuffer, nBytesToRead, &nBytesRead, NULL);
+		bStatus = ReadFile(hFile, lpsBuffer, nBytesToRead, &nBytesRead, NULL) && (nBytesRead != 0);
 		if (bStatus) {
-			select(0, NULL, &wfds, NULL, NULL);
 			bStatus = (Transmit(lpsBuffer, nBytesRead) == (INT)nBytesRead);
 			nTotalRead += nBytesRead;
 		}
-    } while ((!bStop) && (bStatus) && (nTotalRead < nFileSize));
+    }
 
-	if (bStatus)
-		SendText("");
-	else
-		// We can't send an error message here as we are in the process of sending a file.
-		// We have to terminate the connection instead
-		Close();
+	// We can't send an error message here as we are in the process of
+	// sending a file: the connection ends early instead
+	Log(bStatus ? "200 OK" : "200 OK (interrupted)");
 
 	// Free allocated memory
 	free(lpsBuffer);
@@ -260,29 +299,37 @@ VOID CHttpClient::SendFile(LPSTR lpsFilename)
 }
 
 // Report something to client
-VOID CHttpClient::Report(LPCSTR lpsCode, LPSTR lpsStr)
+VOID CHttpClient::Report(LPCSTR lpsCode, LPCSTR lpsStr)
 {
     CHAR sTmp[128];
-    CHAR sTmp2[16];
 
-    strcpy(sTmp, "HTTP/1.1 ");
-    strcat(sTmp, lpsCode);
+    sprintf(sTmp, "HTTP/1.1 %s", lpsCode);
     SendText(sTmp);
     SendText("Server: ROSHTTPD");
     SendText("MIME-version: 1.0");
     SendText("Content-Type: text/html");
-    SendText("Accept-Ranges: bytes");
-    strcpy(sTmp, "Content-Length: ");
-    if (lpsStr != NULL) {
-        _itoa(strlen(lpsStr), sTmp2, 10);
-        strcat(sTmp,  sTmp2);
-    } else
-        strcat(sTmp, "0");
+    sprintf(sTmp, "Content-Length: %u", (lpsStr != NULL) ? (UINT)strlen(lpsStr) : 0);
     SendText(sTmp);
+    SendText("Connection: close");
     SendText("");
-    if (lpsStr != NULL)
-        SendText(lpsStr);
+    if ((lpsStr != NULL) && (Parser.nMethodNo != hmHEAD))
+        Transmit(lpsStr, strlen(lpsStr));
+    Log(lpsCode);
+}
+
+// Send the browser to another URL (a folder with its "/")
+VOID CHttpClient::Redirect(LPCSTR lpsLocation)
+{
+    CHAR sTmp[sizeof(Parser.sUri) + 16];
+
+    SendText("HTTP/1.1 301 Moved Permanently");
+    SendText("Server: ROSHTTPD");
+    sprintf(sTmp, "Location: %s", lpsLocation);
+    SendText(sTmp);
+    SendText("Content-Length: 0");
+    SendText("Connection: close");
     SendText("");
+    Log("301 Moved Permanently");
 }
 
 // OnRead event handler
@@ -290,51 +337,31 @@ VOID CHttpClient::OnRead()
 {
 	LONG nCount;
 
-	nCount = Receive((LPSTR) &Parser.sBuffer[Parser.nHead],
-        sizeof(Parser.sBuffer) - Parser.nHead);
+	if (bDone)
+		return;
 
+	nCount = Receive((LPSTR) &Parser.sBuffer[Parser.nHead],
+        sizeof(Parser.sBuffer) - 1 - Parser.nHead);
+	if (nCount <= 0)
+		return;
     Parser.nHead += nCount;
-	if (Parser.nHead >= sizeof(Parser.sBuffer))
-		Parser.nHead = 0;
 
     if (Parser.Complete()) {
 		ProcessRequest();
-    }
-
-	if (Parser.bUnknownMethod) {
-		// Method Not Allowed
-		Report("405 Method Not Allowed", HttpMsg405);
-		// Terminate connection
-		Close();
+		bDone = TRUE;
+    } else if (Parser.Full()) {
+		// A request line and fields longer than the buffer
+		Report("400 Bad Request", HttpMsg400);
+		bDone = TRUE;
 	}
 }
-/*
-// OnWrite event handler
-VOID CHttpClient::OnWrite()
-{
-	DWORD nBytesToRead;
-	DWORD nBytesRead;
 
-	OutputDebugString(TS("Can write\n"));
-
-	if (bSendingFile) {
-		if (nTotalRead + nBufferSize < nFileSize)
-			nBytesToRead = nBufferSize;
-		else nBytesToRead = nFileSize - nTotalRead;
-
-		bError = ReadFile(hFile, Buffer, nBytesToRead, &nBytesRead, NULL);
-		if (!bError) {
-			Transmit(Buffer, nBytesRead);
-			nTotalRead += nBytesRead;
-		}
-	}
-}
-*/
 // OnClose event handler
 VOID CHttpClient::OnClose()
 {
 	// Stop sending file if we are doing that now
 	bStop = TRUE;
+	bDone = TRUE;
 }
 
 
@@ -342,38 +369,26 @@ VOID CHttpClient::OnClose()
 
 // Constructor with client socket as starter value
 CHttpClientThread::CHttpClientThread(LPCServerClientSocket lpSocket)
+    : CServerClientThread(lpSocket)
 {
-	ClientSocket = lpSocket;
 }
 
-// Execute client thread code
+// Execute client thread code: the connection, until it is answered, the
+// client goes away or it stays idle too long
 VOID CHttpClientThread::Execute()
 {
-    MSG Msg;
+    CHttpClient *Client = (CHttpClient *) ClientSocket;
+    DWORD dwStart = GetTickCount();
 
-	while (!Terminated()) {
-		((  CHttpClient *) ClientSocket)->MessageLoop();
-        if (PeekMessage(&Msg, 0, 0, 0, PM_REMOVE) != 0) {
-            switch (Msg.message) {
-                case HTTPD_START: {
-					// TODO: Start thread
-                    break;
-                }
-                case HTTPD_STOP: {
-					// TODO: Stop thread
-                    break;
-                }
-                default:
-                    DispatchMessage(&Msg);
-            }
-
-        }
+	while (!Terminated() && !Client->Done()) {
+		Client->MessageLoop();
+		if (GetTickCount() - dwStart > HTTPD_IDLE_MS)
+			break;
     }
 
-	if (ClientSocket != NULL) {
-		delete ClientSocket;
-		ClientSocket = NULL;
-	}
+	// Closes the connection
+	delete ClientSocket;
+	ClientSocket = NULL;
 }
 
 
@@ -445,44 +460,16 @@ VOID CHttpDaemon::OnAccept(LPCServerClientThread lpThread)
 
 // ************************ CHttpDaemonThread ************************
 
-// Execute daemon thread code
+// Execute daemon thread code: the listening socket, until the program
+// ends (each turn waits for a connection a little)
 VOID CHttpDaemonThread::Execute()
 {
-	MSG Msg;
-
 	try {
 		Daemon = NULL;
 		Daemon = new CHttpDaemon;
 
-		while (!Terminated()) {
+		while (!Terminated())
 			Daemon->MessageLoop();
-			if (PeekMessage(&Msg, 0, 0, 0, PM_REMOVE) != 0) {
-	            switch (Msg.message) {
-		            case HTTPD_START: {
-			            if (Daemon->GetState() == hsStopped)
-				            Daemon->Start();
-                    break;
-					}
-					case HTTPD_STOP: {
-	                    if (Daemon->GetState() == hsRunning)
-							Daemon->Stop();
-                    break;
-					}
-					case HTTPD_SUSPEND: {
-						if (Daemon->GetState() == hsRunning){}
-							// FIXME: Suspend service
-                    break;
-					}
-					case HTTPD_RESUME: {
-						if (Daemon->GetState() != hsSuspended){}
-							// FIXME: Resume service
-                    break;
-					}
-					default:
-                        DispatchMessage(&Msg);
-				}
-			}
-	    }
 		delete Daemon;
 	} catch (ESocket e) {
 		ReportErrorStr(e.what());

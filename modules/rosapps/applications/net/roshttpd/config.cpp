@@ -42,7 +42,7 @@ void CConfig::Reset()
 void CConfig::Default()
 {
 	Clear();
-	MainBase = _wcsdup((LPWSTR)dcfgMainBase);
+	MainBase = _wcsdup(dcfgMainBase);
 	HttpBase = _strdup(dcfgHttpBase);
 
 	LPSTR lpsStr;

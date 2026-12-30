@@ -15,6 +15,9 @@ struct ThreadData {
 	HANDLE hFinished;
 };
 
+// The thread is created suspended: Start() runs it once the object is
+// fully constructed (Execute is virtual: a thread started by CThread's own
+// constructor could run before the derived class has its virtual table)
 class CThread {
 public:
 	CThread();
@@ -23,6 +26,8 @@ public:
 	virtual void Execute();
 	virtual void Terminate();
 	BOOL Terminated();
+	VOID Start();
+	BOOL Finished();
 protected:
 	BOOL bTerminated;
 	DWORD dwThreadId;

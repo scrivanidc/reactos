@@ -13,6 +13,8 @@
 #include <assert.h>
 
 #define MAX_PENDING_CONNECTS 4      // The backlog allowed for listen()
+#define SOCKET_WAIT_MS       200    // The longest wait for a network event
+#define SOCKET_SEND_SECONDS  30     // The longest wait for a slow client
 
 VOID InitWinsock();
 VOID DeinitWinsock();
@@ -99,6 +101,7 @@ class CServerClientSocket : public CSocket {
 public:
 	CServerClientSocket() {};
 	CServerClientSocket(LPCServerSocket lpServerSocket);
+	virtual ~CServerClientSocket();
 	CServerSocket *GetServerSocket();
 	virtual INT Transmit( LPCSTR lpsBuffer,  UINT nLength);
 	virtual INT Receive(LPSTR lpsBuffer,  UINT nLength);
@@ -107,17 +110,19 @@ public:
 	virtual VOID OnRead() {};
 	//virtual VOID OnWrite() {};
 	virtual VOID OnClose() {};
+	VOID Disconnect();
 protected:
 	LPCServerSocket ServerSocket;
 };
 
 class CServerClientThread : public CThread {
 public:
-	CServerClientThread() {};
+	CServerClientThread() { ClientSocket = NULL; Owner = NULL; };
 	CServerClientThread(CServerClientSocket *socket);
 	virtual ~CServerClientThread();
 protected:
 	CServerClientSocket *ClientSocket;
+	CServerSocket *Owner;       // Keeps the connection in its list
 };
 
 class CServerSocket : public CSocket {
@@ -133,6 +138,7 @@ public:
 	virtual VOID MessageLoop();
 	VOID InsertClient(LPCServerClientThread lpClient);
 	VOID RemoveClient(LPCServerClientThread lpClient);
+	VOID ReapClients();
 protected:
 	CList<LPCServerClientThread> Connections;
 };

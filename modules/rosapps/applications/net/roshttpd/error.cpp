@@ -12,5 +12,6 @@
 
 void ReportErrorStr(LPTSTR lpsText)
 {
-    wprintf((wchar_t*)lpsText);
+    // An ANSI program: the text is ANSI (it was printed as wide)
+    printf("%s\n", lpsText);
 }

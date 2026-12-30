@@ -10,9 +10,6 @@
 
 // Generel HTTP related constants
 #define NUMMETHODS 7
-#define NUMGENERELS 7
-#define NUMREQUESTS 17
-#define NUMENTITIES 12
 
 // HTTP method constants
 #define hmOPTIONS	0
@@ -23,35 +20,24 @@
 #define hmDELETE	5
 #define hmTRACE		6
 
+// The request: its line (method, URI, version); the header fields are
+// read up to the empty line that ends them, and not used
 class CHttpParser {
 public:
-    CHAR sBuffer[2048];
-    UINT nHead;
-    UINT nTail;
-    CHAR sUri[255];
-    CHAR sVersion[15];
-    CHAR sHeader[63];
-    CHAR sMethod[63];
+    CHAR sBuffer[4096];
+    UINT nHead;                 // Bytes received
+    CHAR sUri[1024];
+    CHAR sVersion[16];
+    CHAR sMethod[16];
     UINT nMethodNo;
     BOOL bUnknownMethod;
     BOOL bBadRequest;
     CHttpParser();
     ~CHttpParser();
     BOOL Complete();
-    BOOL Parse();
+    BOOL Full();
 private:
-    BOOL ReadChar(LPSTR lpsStr);
-    BOOL PeekChar(LPSTR lpsStr);
-    BOOL ReadString(LPSTR lpsStr, UINT nLength);
-    BOOL ReadSpecial(LPSTR lpStr, UINT nLength);
-    VOID Skip(CHAR sStr);
-    BOOL Expect(CHAR sStr);
-    BOOL ExpectCRLF();
-    BOOL RequestLine();
-    BOOL GenerelHeader();
-    BOOL RequestHeader();
-    BOOL EntityHeader();
-    BOOL MessageBody();
+    BOOL Parse();
 };
 
 #endif /* __HTTP_H */

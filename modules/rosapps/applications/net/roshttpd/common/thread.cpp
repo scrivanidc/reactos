@@ -35,8 +35,9 @@ CThread::CThread()
 	// FIXME: Do some error handling
 	assert(Data.hFinished != NULL);
 
-	// Create thread
-    hThread = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)ThreadEntry, &Data, 0, &dwThreadId);
+	// Create thread, suspended until Start()
+    hThread = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)ThreadEntry, &Data,
+                           CREATE_SUSPENDED, &dwThreadId);
 
 	// FIXME: Do some error handling
 	assert(hThread != NULL);
@@ -48,6 +49,8 @@ CThread::~CThread()
 	if ((hThread != NULL) && (Data.hFinished != NULL)) {
 		if (!bTerminated)
 			Terminate();
+		// A thread that never started cannot finish
+		ResumeThread(hThread);
 		WaitForSingleObject(Data.hFinished, INFINITE);
 		CloseHandle(Data.hFinished);
 		CloseHandle(hThread);
@@ -58,7 +61,19 @@ CThread::~CThread()
 // Execute thread code
 void CThread::Execute()
 {
-	while (!bTerminated) Sleep(0);
+	while (!bTerminated) Sleep(100);
+}
+
+// Run the thread
+VOID CThread::Start()
+{
+	ResumeThread(hThread);
+}
+
+// Returns TRUE once Execute has returned
+BOOL CThread::Finished()
+{
+	return (WaitForSingleObject(Data.hFinished, 0) == WAIT_OBJECT_0);
 }
 
 // Post a message to the thread's message queue

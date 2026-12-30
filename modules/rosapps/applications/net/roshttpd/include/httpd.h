@@ -15,6 +15,11 @@
 #define HTTPD_SUSPEND   WM_USER + 3
 #define HTTPD_RESUME    WM_USER + 4
 
+// A connection that sends no whole request in this time is closed
+#define HTTPD_IDLE_MS   30000
+// The buffer of a file being sent
+#define HTTPD_FILE_BUFFER 16384
+
 enum HTTPdState {
     hsStopped = 0,
     hsRunning,
@@ -23,6 +28,7 @@ enum HTTPdState {
 
 class CHttpDaemon;
 
+// One request per connection: the connection is closed after the answer
 class CHttpClient : public CServerClientSocket {
 public:
 	CHttpClient();
@@ -30,21 +36,22 @@ public:
 	virtual void OnRead();
 	//virtual void OnWrite();
 	virtual void OnClose();
+    BOOL Done();
     HANDLE ThreadHandle;
     DWORD ThreadId;
     CHttpParser Parser;
-    void SplitUri(const LPSTR lpsUri, LPSTR lpsHost, LPSTR lpsResource, LPSTR lpsParams);
-	void SplitResource(const LPSTR lpsResource, LPSTR lpsPath, LPSTR lpsFilename, LPSTR lpsExtension);
     void ProcessRequest();
-    void SendFile(const LPSTR lpsFilename);
-    void Report(LPCSTR lpsCode, const LPSTR lpsStr);
+    void SendFile(LPCSTR lpsFilename, BOOL bHeadOnly);
+    void Report(LPCSTR lpsCode, LPCSTR lpsStr);
+    void Redirect(LPCSTR lpsLocation);
 private:
+    BOOL GetResource(LPSTR lpsResource, UINT nLength);
+    void Log(LPCSTR lpsStatus);
 	BOOL bStop;
+	BOOL bDone;
 	LPSTR lpsBuffer;
 	LONG nBufferSize;
-	//    unsigned __int64 nTotalRead;
 	unsigned long long nTotalRead;
-	//	unsigned __int64 nFileSize;
 	unsigned long long nFileSize;
     HANDLE hFile;
 };
