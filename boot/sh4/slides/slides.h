@@ -103,6 +103,33 @@ const wchar_t *slide_title(const SLIDE *s);
 const wchar_t *slide_text(const SLIDE *s);
 unsigned long slide_text_color(const SLIDE *s);
 
+/* Where a slide's title, text and picture go, in units: what render.c
+   draws and pptx.c writes */
+typedef struct SLIDE_BOX
+{
+    int left, top, right, bottom;
+} SLIDE_BOX;
+
+typedef struct SLIDE_BOXES
+{
+    SLIDE_BOX title, text, picture;
+    int title_valign;           /* 0 top, 1 center, 2 bottom */
+    int title_center, text_center;
+    int title_size;             /* units, bold */
+    const int *text_sizes;      /* by level */
+    int text_bullets;
+    int grow;                   /* the picture may be shown larger than it is */
+    int show_text;
+    int rule;                   /* a rule under the title, at RULE_Y */
+} SLIDE_BOXES;
+
+#define RULE_Y              100
+#define LEVEL_INDENT        30      /* units of a level of a paragraph */
+#define BULLET_SPACE        0.9     /* of the size: from a bullet to its text */
+#define PARAGRAPH_GAP       0.3     /* of the size: before a paragraph but the first */
+
+void slide_layout(const SLIDE *s, SLIDE_BOXES *b);
+
 /* The index of the new slide, -1 without memory */
 int doc_insert(DOC *d, int at, const SLIDE *like);
 void doc_delete(DOC *d, int at);
@@ -117,6 +144,23 @@ int doc_save(DOC *d, const wchar_t *path);
 int doc_add_picture(DOC *d, const wchar_t *path);
 /* Its bytes, malloc'ed */
 int doc_picture_data(DOC *d, int picture, unsigned char **data, size_t *length);
+
+/* PowerPoint presentations (.pptx, pptx.c) ---------------------------------- */
+
+/* What pptx_load could not keep */
+#define PPTX_FOREIGN        0x01    /* made by another program (not this one) */
+#define PPTX_MORE_PICTURES  0x02    /* slides with more pictures: the largest kept */
+#define PPTX_PICTURES_LOST  0x04    /* pictures of a kind not read (EMF, GIF, SVG...) */
+#define PPTX_MORE_SLIDES    0x08    /* more than MAX_SLIDES */
+
+/* The percent of its size a slide's title (text 0) or text (1) is drawn
+   at to fit its box */
+typedef int (*PPTX_FIT)(const SLIDE *s, int text);
+
+/* The titles, text, one picture and the colors of each slide */
+int pptx_load(DOC *d, const wchar_t *path, int *notes, int *lost);
+/* fit NULL: the text at its size */
+int pptx_save(DOC *d, const wchar_t *path, PPTX_FIT fit);
 
 /* Pictures ---------------------------------------------------------------- */
 

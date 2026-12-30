@@ -5,7 +5,8 @@
 ; PURPOSE:     The registry of the network: the Broadband Adapter, TCP/IP,
 ;              AFD, the Winsock catalogs, the DHCP, DNS and time clients, the
 ;              default time zone, the cryptographic providers (rsaenh,
-;              schannel) and urlmon's zones
+;              schannel), urlmon's zones, and the file types of the stage 8
+;              programs
 ; COPYRIGHT:   Copyright 2026 ReactOS SH-4 port contributors
 ;
 ; What ReactOS setup and the network class installer (netcfgx) write when
@@ -22,7 +23,37 @@ ClassGUID = {4D36E972-E325-11CE-BFC1-08002BE10318}
 Provider  = "ReactOS SH-4 port"
 
 [DcNetwork]
-AddReg = DcNetwork.Services, DcNetwork.Adapter, DcNetwork.Tcpip, DcNetwork.Winsock, DcNetwork.Crypto
+AddReg = DcNetwork.Services, DcNetwork.Adapter, DcNetwork.Tcpip, DcNetwork.Winsock, DcNetwork.Crypto, DcNetwork.FileTypes
+
+[DcNetwork.FileTypes]
+; The files of the stage 8 programs open in them (a double click in a
+; folder, "Open" of its menu), shown with their icons. The registry of the
+; card is not built again, so they are here: hivecls.inf is read only
+; when the hives are made.
+HKLM,"SOFTWARE\Classes\.sheet","",0x00000000,"ReactOS.Spreadsheet"
+HKLM,"SOFTWARE\Classes\ReactOS.Spreadsheet","",0x00000000,"Spreadsheet"
+HKLM,"SOFTWARE\Classes\ReactOS.Spreadsheet\DefaultIcon","",0x00020000,"%SystemRoot%\system32\sheet.exe,0"
+HKLM,"SOFTWARE\Classes\ReactOS.Spreadsheet\shell\open\command","",0x00020000,"""%SystemRoot%\system32\sheet.exe"" ""%1"""
+HKLM,"SOFTWARE\Classes\.xlsx","",0x00000000,"ReactOS.ExcelWorkbook"
+HKLM,"SOFTWARE\Classes\ReactOS.ExcelWorkbook","",0x00000000,"Excel Workbook"
+HKLM,"SOFTWARE\Classes\ReactOS.ExcelWorkbook\DefaultIcon","",0x00020000,"%SystemRoot%\system32\sheet.exe,0"
+HKLM,"SOFTWARE\Classes\ReactOS.ExcelWorkbook\shell\open\command","",0x00020000,"""%SystemRoot%\system32\sheet.exe"" ""%1"""
+HKLM,"SOFTWARE\Classes\.csv","",0x00000000,"ReactOS.CsvFile"
+HKLM,"SOFTWARE\Classes\ReactOS.CsvFile","",0x00000000,"CSV File"
+HKLM,"SOFTWARE\Classes\ReactOS.CsvFile\DefaultIcon","",0x00020000,"%SystemRoot%\system32\sheet.exe,0"
+HKLM,"SOFTWARE\Classes\ReactOS.CsvFile\shell\open\command","",0x00020000,"""%SystemRoot%\system32\sheet.exe"" ""%1"""
+HKLM,"SOFTWARE\Classes\.slides","",0x00000000,"ReactOS.Presentation"
+HKLM,"SOFTWARE\Classes\ReactOS.Presentation","",0x00000000,"Presentation"
+HKLM,"SOFTWARE\Classes\ReactOS.Presentation\DefaultIcon","",0x00020000,"%SystemRoot%\system32\slides.exe,0"
+HKLM,"SOFTWARE\Classes\ReactOS.Presentation\shell\open\command","",0x00020000,"""%SystemRoot%\system32\slides.exe"" ""%1"""
+HKLM,"SOFTWARE\Classes\ReactOS.Presentation\shell\show","",0x00000000,"&Show"
+HKLM,"SOFTWARE\Classes\ReactOS.Presentation\shell\show\command","",0x00020000,"""%SystemRoot%\system32\slides.exe"" /show ""%1"""
+HKLM,"SOFTWARE\Classes\.pptx","",0x00000000,"ReactOS.PowerPointPresentation"
+HKLM,"SOFTWARE\Classes\ReactOS.PowerPointPresentation","",0x00000000,"PowerPoint Presentation"
+HKLM,"SOFTWARE\Classes\ReactOS.PowerPointPresentation\DefaultIcon","",0x00020000,"%SystemRoot%\system32\slides.exe,0"
+HKLM,"SOFTWARE\Classes\ReactOS.PowerPointPresentation\shell\open\command","",0x00020000,"""%SystemRoot%\system32\slides.exe"" ""%1"""
+HKLM,"SOFTWARE\Classes\ReactOS.PowerPointPresentation\shell\show","",0x00000000,"&Show"
+HKLM,"SOFTWARE\Classes\ReactOS.PowerPointPresentation\shell\show\command","",0x00020000,"""%SystemRoot%\system32\slides.exe"" /show ""%1"""
 
 [DcNetwork.Services]
 ; dcbba.sys: the Broadband Adapter (its device node, Root\DC_BBA, loads it)

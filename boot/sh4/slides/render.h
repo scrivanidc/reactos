@@ -21,3 +21,6 @@ void render_sketch(HDC hdc, const SLIDE *s, const RECT *rc);
 BOOL render_on_title(const SLIDE *s, int x, int y);
 /* The pictures drawn are forgotten: a presentation was opened or made */
 void render_forget(void);
+/* The percent of its size the title (text 0) or the text (1) of a slide is
+   drawn at, to fit its box (a PPTX_FIT) */
+int render_text_fit(const SLIDE *s, int text);

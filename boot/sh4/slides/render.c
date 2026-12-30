@@ -18,7 +18,6 @@
 
 #define CACHE_ENTRIES   8
 #define CACHE_BUDGET    (2560L * 1024)
-#define LEVEL_INDENT    30              /* units of a level of a paragraph */
 #define FONT_FACE       L"Tahoma"
 
 typedef struct BOXES
@@ -32,10 +31,8 @@ typedef struct BOXES
     int text_bullets;
     int grow;                   /* the picture may be shown larger than it is */
     int show_text;
+    int rule;
 } BOXES;
-
-static const int content_sizes[MAX_LEVEL + 1] = { 26, 22, 20, 18, 16 };
-static const int subtitle_sizes[MAX_LEVEL + 1] = { 24, 22, 20, 18, 16 };
 
 typedef struct CACHED
 {
@@ -53,78 +50,30 @@ static unsigned long g_stamp;
 /* Layout --------------------------------------------------------------- */
 
 static void
-set_rect(RECT *r, int l, int t, int rr, int b)
+to_rect(const SLIDE_BOX *box, RECT *r)
 {
-    r->left = l;
-    r->top = t;
-    r->right = rr;
-    r->bottom = b;
+    SetRect(r, box->left, box->top, box->right, box->bottom);
 }
 
 static void
 layout(const SLIDE *s, BOXES *b)
 {
-    int pic = s->picture >= 0, text = slide_text(s)[0] != 0;
+    SLIDE_BOXES l;
 
+    slide_layout(s, &l);
     memset(b, 0, sizeof(*b));
-    b->text_sizes = content_sizes;
-    b->show_text = 1;
-    switch (s->layout)
-    {
-    case LAYOUT_TITLE:
-        b->title_valign = 2;
-        b->title_align = DT_CENTER;
-        b->text_align = DT_CENTER;
-        b->title_size = 44;
-        b->text_sizes = subtitle_sizes;
-        if (pic)
-        {
-            set_rect(&b->picture, 160, 28, 480, 196);
-            set_rect(&b->title, 48, 204, 592, 300);
-            set_rect(&b->text, 64, 312, 576, 452);
-        }
-        else
-        {
-            set_rect(&b->title, 48, 90, 592, 250);
-            set_rect(&b->text, 64, 266, 576, 440);
-        }
-        break;
-    case LAYOUT_PICTURE:
-        b->title_valign = 1;
-        b->title_align = DT_CENTER;
-        b->title_size = 24;
-        b->grow = 1;
-        b->show_text = 0;
-        if (slide_title(s)[0])
-        {
-            set_rect(&b->picture, 16, 16, 624, 410);
-            set_rect(&b->title, 16, 416, 624, 472);
-        }
-        else
-        {
-            set_rect(&b->picture, 0, 0, SLIDE_W, SLIDE_H);
-            set_rect(&b->title, 16, 416, 624, 472);
-        }
-        break;
-    default:
-        b->title_valign = 1;
-        b->title_align = DT_LEFT;
-        b->text_align = DT_LEFT;
-        b->title_size = 34;
-        b->text_bullets = s->bullets;
-        set_rect(&b->title, 32, 18, 608, 94);
-        if (pic && text)
-        {
-            set_rect(&b->text, 40, 116, 336, 460);
-            set_rect(&b->picture, 352, 116, 608, 460);
-        }
-        else
-        {
-            set_rect(&b->text, 40, 116, 600, 460);
-            set_rect(&b->picture, 40, 116, 600, 460);
-        }
-        break;
-    }
+    to_rect(&l.title, &b->title);
+    to_rect(&l.text, &b->text);
+    to_rect(&l.picture, &b->picture);
+    b->title_valign = l.title_valign;
+    b->title_align = l.title_center ? DT_CENTER : DT_LEFT;
+    b->text_align = l.text_center ? DT_CENTER : DT_LEFT;
+    b->title_size = l.title_size;
+    b->text_sizes = l.text_sizes;
+    b->text_bullets = l.text_bullets;
+    b->grow = l.grow;
+    b->show_text = l.show_text;
+    b->rule = l.rule;
 }
 
 BOOL
@@ -228,11 +177,11 @@ block_run(HDC hdc, const BLOCK *b, const RECT *box, int pct, int draw, int top)
             if (!old)
                 old = prev;
         }
-        gap = first ? 0 : (int)(px * 0.3);
+        gap = first ? 0 : (int)(px * PARAGRAPH_GAP);
         y += gap;
         x = box->left + (int)(level * LEVEL_INDENT * b->scale);
         if (b->bullets && n)
-            x += (int)(px * 0.9);
+            x += (int)(px * BULLET_SPACE);
         if (x > box->right - px)
             x = box->right - px;
         if (!n)
@@ -274,11 +223,12 @@ block_run(HDC hdc, const BLOCK *b, const RECT *box, int pct, int draw, int top)
     return y - top;
 }
 
-/* The paragraphs made to fit their box, then drawn */
-static void
-block_draw(HDC hdc, const BLOCK *b, const RECT *box, int valign)
+/* The percent of their size the paragraphs fit their box at (half their
+   size at least), and their height then */
+static int
+block_fit(HDC hdc, const BLOCK *b, const RECT *box, int *height)
 {
-    int pct, h = 0, top;
+    int pct, h = 0;
 
     for (pct = 100; pct >= 50; pct -= 10)
     {
@@ -286,8 +236,16 @@ block_draw(HDC hdc, const BLOCK *b, const RECT *box, int valign)
         if (h <= box->bottom - box->top)
             break;
     }
-    if (pct < 50)
-        pct = 50;
+    *height = h;
+    return pct < 50 ? 50 : pct;
+}
+
+/* The paragraphs made to fit their box, then drawn */
+static void
+block_draw(HDC hdc, const BLOCK *b, const RECT *box, int valign)
+{
+    int h, top, pct = block_fit(hdc, b, box, &h);
+
     top = box->top;
     if (valign == 1)
         top += (box->bottom - box->top - h) / 2;
@@ -523,10 +481,10 @@ render_slide(HDC hdc, DOC *d, const SLIDE *s, const RECT *rc, BOOL hints)
         hint(hdc, &box, L"Title", blend(fg, bg, 40), scale);
         SetTextColor(hdc, fg);
     }
-    if (s->layout == LAYOUT_CONTENT && slide_title(s)[0])
+    if (b.rule)
     {
         /* a rule under the title */
-        int y = rc->top + 100 * (rc->bottom - rc->top) / SLIDE_H;
+        int y = rc->top + RULE_Y * (rc->bottom - rc->top) / SLIDE_H;
         int t = scale >= 1.5 ? 2 : 1;
         RECT line;
         HBRUSH rule = CreateSolidBrush(blend(fg, bg, 45));
@@ -562,6 +520,44 @@ render_slide(HDC hdc, DOC *d, const SLIDE *s, const RECT *rc, BOOL hints)
         hint(hdc, &box, L"Picture (Slide menu, Insert Picture)", blend(fg, bg, 40), scale);
     }
     RestoreDC(hdc, saved);
+}
+
+int
+render_text_fit(const SLIDE *s, int text)
+{
+    HDC hdc = CreateCompatibleDC(NULL);
+    BOXES b;
+    BLOCK blk;
+    RECT *box;
+    int size, h, pct = 100;
+
+    if (!hdc)
+        return 100;
+    layout(s, &b);
+    memset(&blk, 0, sizeof(blk));
+    blk.scale = 1.0;
+    if (!text)
+    {
+        size = b.title_size;
+        blk.text = slide_title(s);
+        blk.sizes = &size;
+        blk.bold = 1;
+        blk.align = b.title_align;
+        box = &b.title;
+    }
+    else
+    {
+        blk.text = slide_text(s);
+        blk.sizes = b.text_sizes;
+        blk.levels = 1;
+        blk.bullets = b.text_bullets;
+        blk.align = b.text_align;
+        box = &b.text;
+    }
+    if (blk.text[0] && (!text || b.show_text))
+        pct = block_fit(hdc, &blk, box, &h);
+    DeleteDC(hdc);
+    return pct;
 }
 
 void

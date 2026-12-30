@@ -53,6 +53,8 @@ static DOC g_doc;
 static int g_cur;
 static WCHAR g_path[MAX_PATH];
 static BOOL g_modified, g_loading;
+static BOOL g_foreign;              /* a .pptx of another program: saving it over loses what was not read */
+static BOOL g_showonly;             /* started with /show: the show of a file, then the end */
 static SNAP *g_undo[UNDO_DEPTH], *g_redo[UNDO_DEPTH];
 static int g_nundo, g_nredo;
 static WNDPROC g_titleproc, g_textproc;
@@ -606,23 +608,70 @@ new_presentation(void)
     }
     g_doc.slides[0].layout = LAYOUT_TITLE;
     g_path[0] = 0;
+    g_foreign = FALSE;
     reset_view();
+}
+
+/* A PowerPoint presentation, show or template: read as a .pptx */
+static BOOL
+is_pptx(const WCHAR *path)
+{
+    return has_extension(path, L".pptx") || has_extension(path, L".ppsx") ||
+           has_extension(path, L".pptm") || has_extension(path, L".potx");
+}
+
+/* What was not read of a PowerPoint presentation */
+static void
+pptx_notes(int notes, int lost)
+{
+    WCHAR text[1024] = L"";
+    size_t len;
+
+    if (notes & PPTX_FOREIGN)
+        wcscat(text, L"This presentation was made by another program. Its titles, text, pictures "
+                     L"and colors were read; its animations, transitions, notes, shapes, charts "
+                     L"and the design of its slides were not.\n\n");
+    if (notes & PPTX_MORE_PICTURES)
+        wcscat(text, L"A slide with more than one picture keeps the largest.\n\n");
+    if (notes & PPTX_PICTURES_LOST)
+    {
+        len = wcslen(text);
+        _snwprintf(text + len, 1024 - len,
+                   L"%d %s of a kind this program does not read (EMF, WMF, GIF, SVG or TIFF) "
+                   L"or damaged, and left out.\n\n", lost,
+                   lost == 1 ? L"picture is" : L"pictures are");
+        text[1023] = 0;
+    }
+    if (notes & PPTX_MORE_SLIDES)
+        wcscat(text, L"Only the first 999 slides were read.\n\n");
+    len = wcslen(text);
+    if (len < 2)
+        return;
+    text[len - 2] = 0;
+    MessageBoxW(g_main, text, APP_NAME, MB_OK | MB_ICONINFORMATION);
 }
 
 static BOOL
 load_file(const WCHAR *path)
 {
     HCURSOR cursor;
-    int r;
+    int r, notes = 0, lost = 0;
+    BOOL pptx = is_pptx(path);
 
-    if (has_extension(path, L".pptx") || has_extension(path, L".ppt") ||
-        has_extension(path, L".odp"))
+    if (has_extension(path, L".ppt") || has_extension(path, L".pps"))
     {
-        error_box(L"%s is a presentation of another program, which this one cannot read.", path);
+        error_box(L"%s is a PowerPoint 97-2003 presentation, which this program cannot read. "
+                  L"Save it as a PowerPoint presentation (.pptx).", path);
+        return FALSE;
+    }
+    if (has_extension(path, L".odp"))
+    {
+        error_box(L"%s is an OpenDocument presentation, which this program cannot read. "
+                  L"Save it as a PowerPoint presentation (.pptx).", path);
         return FALSE;
     }
     cursor = SetCursor(LoadCursor(NULL, IDC_WAIT));
-    r = doc_load(&g_doc, path);
+    r = pptx ? pptx_load(&g_doc, path, &notes, &lost) : doc_load(&g_doc, path);
     SetCursor(cursor);
     switch (r)
     {
@@ -638,11 +687,15 @@ load_file(const WCHAR *path)
         error_box(L"%s is too large to open.", path);
         return FALSE;
     default:
-        error_box(L"%s is not a presentation file, or it is damaged.", path);
+        error_box(pptx ? L"%s is not a PowerPoint presentation, or it is damaged." :
+                         L"%s is not a presentation file, or it is damaged.", path);
         return FALSE;
     }
     lstrcpynW(g_path, path, MAX_PATH);
+    g_foreign = pptx && (notes & PPTX_FOREIGN);
     reset_view();
+    if (pptx && !g_showonly)
+        pptx_notes(notes, lost);
     return TRUE;
 }
 
@@ -650,7 +703,8 @@ static BOOL
 save_file(const WCHAR *path)
 {
     HCURSOR cursor = SetCursor(LoadCursor(NULL, IDC_WAIT));
-    int r = doc_save(&g_doc, path);
+    int r = has_extension(path, L".pptx") ? pptx_save(&g_doc, path, render_text_fit) :
+                                           doc_save(&g_doc, path);
     SetCursor(cursor);
     switch (r)
     {
@@ -668,6 +722,7 @@ save_file(const WCHAR *path)
     }
     lstrcpynW(g_path, path, MAX_PATH);
     g_modified = FALSE;
+    g_foreign = FALSE;
     update_title();
     return TRUE;
 }
@@ -676,23 +731,55 @@ static BOOL
 save(BOOL as)
 {
     OPENFILENAMEW ofn;
-    WCHAR path[MAX_PATH];
+    WCHAR path[MAX_PATH], text[MAX_PATH + 320], *dot;
 
     if (!as && g_path[0])
-        return save_file(g_path);
+    {
+        /* a show or a template of PowerPoint is saved as a .pptx */
+        if (is_pptx(g_path) && !has_extension(g_path, L".pptx"))
+        {
+            as = TRUE;
+        }
+        else if (g_foreign && has_extension(g_path, L".pptx"))
+        {
+            _snwprintf(text, MAX_PATH + 320,
+                       L"%s was made by another program. Saved here, it keeps only what this "
+                       L"program read of it: the titles, the text, a picture of each slide and "
+                       L"the colors.\n\nYes replaces the file; No saves the presentation under "
+                       L"another name.", file_name());
+            text[MAX_PATH + 319] = 0;
+            switch (MessageBoxW(g_main, text, APP_NAME, MB_YESNOCANCEL | MB_ICONWARNING))
+            {
+            case IDYES:
+                break;
+            case IDNO:
+                as = TRUE;
+                break;
+            default:
+                return FALSE;
+            }
+        }
+        if (!as)
+            return save_file(g_path);
+    }
     lstrcpynW(path, g_path, MAX_PATH);
+    if (is_pptx(path) && !has_extension(path, L".pptx") && (dot = wcsrchr(path, '.')) != NULL)
+        *dot = 0;
     memset(&ofn, 0, sizeof(ofn));
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = g_main;
-    ofn.lpstrFilter = L"Presentation (*.slides)\0*.slides\0";
-    ofn.nFilterIndex = 1;
+    ofn.lpstrFilter = L"Presentation (*.slides)\0*.slides\0"
+                      L"PowerPoint presentation (*.pptx)\0*.pptx\0";
+    ofn.nFilterIndex = is_pptx(g_path) ? 2 : 1;
     ofn.lpstrFile = path;
     ofn.nMaxFile = MAX_PATH;
     ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
     if (!GetSaveFileNameW(&ofn))
         return FALSE;
+    if (is_pptx(path) && !has_extension(path, L".pptx") && (dot = wcsrchr(path, '.')) != NULL)
+        *dot = 0;
     if (!wcschr(path + ofn.nFileOffset, '.') && wcslen(path) + 8 < MAX_PATH)
-        wcscat(path, L".slides");
+        wcscat(path, ofn.nFilterIndex == 2 ? L".pptx" : L".slides");
     return save_file(path);
 }
 
@@ -726,7 +813,10 @@ open_file(void)
     memset(&ofn, 0, sizeof(ofn));
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = g_main;
-    ofn.lpstrFilter = L"Presentation (*.slides)\0*.slides\0All files\0*.*\0";
+    ofn.lpstrFilter = L"Presentations (*.slides, *.pptx)\0*.slides;*.pptx;*.ppsx;*.pptm;*.potx\0"
+                      L"Presentation (*.slides)\0*.slides\0"
+                      L"PowerPoint presentation (*.pptx)\0*.pptx;*.ppsx;*.pptm;*.potx\0"
+                      L"All files\0*.*\0";
     ofn.nFilterIndex = 1;
     ofn.lpstrFile = path;
     ofn.nMaxFile = MAX_PATH;
@@ -939,7 +1029,10 @@ ShowProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         /* the editor at the slide the show ended on */
         if (!g_showend)
             select_slide(g_showidx);
-        SetForegroundWindow(g_main);
+        if (g_showonly)
+            PostMessageW(g_main, WM_CLOSE, 0, 0);
+        else
+            SetForegroundWindow(g_main);
         return 0;
     }
     return DefWindowProcW(hwnd, msg, wp, lp);
@@ -1140,7 +1233,10 @@ help_use(void)
         L"or up arrow, Page Up or Backspace; a number and Enter goes to that slide; B or W "
         L"makes the screen black or white; Esc ends it.\n\n"
         L"Undo (Ctrl+Z) undoes the typing in the box with the focus, then the changes "
-        L"of the slides.",
+        L"of the slides.\n\n"
+        L"Files: a presentation of its own (.slides), or PowerPoint's (.pptx). Of a "
+        L"PowerPoint presentation the titles, text, a picture of each slide and the colors "
+        L"are read; one saved as .pptx opens in PowerPoint and LibreOffice.",
         L"Using Presentation", MB_OK | MB_ICONINFORMATION);
 }
 
@@ -1152,7 +1248,8 @@ about(void)
         L"A presentation program of the ReactOS port to the Sega Dreamcast: slides with "
         L"a title, points and a picture (PNG, JPEG or BMP), a background and a text color, "
         L"a show on the whole screen. Its file (.slides) is a ZIP archive of the text of "
-        L"the slides and their pictures.",
+        L"the slides and their pictures; it also reads and writes PowerPoint presentations "
+        L"(.pptx).",
         L"About Presentation", MB_OK | MB_ICONINFORMATION);
 }
 
@@ -1429,8 +1526,8 @@ create_font(void)
     g_lineh = tm.tmHeight;
 }
 
-/* The program's argument: a file to open */
-static void
+/* The program's arguments: [/show] a file to open (and show) */
+static BOOL
 open_argument(void)
 {
     WCHAR path[MAX_PATH], *line = GetCommandLineW(), *end;
@@ -1450,8 +1547,15 @@ open_argument(void)
     }
     while (*line == ' ' || *line == '\t')
         line++;
+    if (!_wcsnicmp(line, L"/show", 5) && (line[5] == ' ' || line[5] == '\t'))
+    {
+        g_showonly = TRUE;
+        line += 5;
+        while (*line == ' ' || *line == '\t')
+            line++;
+    }
     if (!*line)
-        return;
+        return FALSE;
     if (*line == '"')
     {
         line++;
@@ -1465,10 +1569,10 @@ open_argument(void)
             len--;
     }
     if (!len || len >= MAX_PATH)
-        return;
+        return FALSE;
     memcpy(path, line, len * sizeof(WCHAR));
     path[len] = 0;
-    load_file(path);
+    return load_file(path);
 }
 
 int WINAPI
@@ -1524,11 +1628,24 @@ WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nShow
     refresh_list();
     select_slide(0);
     update_title();
-    ShowWindow(g_main, (nShowCmd == SW_SHOWNORMAL || nShowCmd == SW_SHOWDEFAULT) ?
-                       SW_SHOWMAXIMIZED : nShowCmd);
-    UpdateWindow(g_main);
-    SetFocus(g_title);
-    open_argument();
+    if (open_argument() && g_showonly)
+    {
+        /* the show only, its window the program's */
+        show_start(0);
+        if (!g_show)
+            return 1;
+    }
+    else if (g_showonly)
+    {
+        return 1;
+    }
+    else
+    {
+        ShowWindow(g_main, (nShowCmd == SW_SHOWNORMAL || nShowCmd == SW_SHOWDEFAULT) ?
+                           SW_SHOWMAXIMIZED : nShowCmd);
+        UpdateWindow(g_main);
+        SetFocus(g_title);
+    }
 
     while (GetMessageW(&msg, NULL, 0, 0) > 0)
     {

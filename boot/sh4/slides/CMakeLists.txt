@@ -24,7 +24,7 @@ add_custom_command(
 
 set(SLIDES_ZLIB_DIR ${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/zlib)
 set(SLIDES_LIBS_INCLUDE ${REACTOS_SOURCE_DIR}/sdk/include/reactos/libs)
-add_library(sh4_slides_objs OBJECT main.c render.c doc.c picture.c)
+add_library(sh4_slides_objs OBJECT main.c render.c doc.c picture.c pptx.c)
 target_include_directories(sh4_slides_objs PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_BINARY_DIR} ${SLIDES_LIBS_INCLUDE}/zlib ${SLIDES_LIBS_INCLUDE}/libjpeg
     ${SLIDES_ZLIB_DIR}/contrib/minizip)

@@ -704,6 +704,24 @@ PORTING-SH4.md, history in `git log`):
   a slide by its number, black and white screens). Host tests:
   tests/pictest.c (with the pictures of tests/mkpics.py), with ASan and
   UBSan.
+  - PowerPoint (console-confirmed, ELF reactos20261229_2053, tag
+    console-ok-stage8-pptx): pptx.c reads a .pptx (.ppsx, .pptm, .potx):
+    of each slide the title, the text with its levels (text boxes, groups,
+    the rows of tables, the fallback of mc:AlternateContent), the largest
+    PNG, JPEG or BMP picture (taken out to a temporary file), the
+    background of the slide, its layout or its master with the theme's
+    colors (lumMod, lumOff, tint, shade, a gradient's first color), the
+    text color and the bullets named or inherited; a note says what was
+    not read. It writes 4:3 slides with the boxes of slide_layout (moved
+    from render.c to doc.c), the text at the size drawn (render_text_fit)
+    and explicit fonts, colors and bullets; LibreOffice opens and draws
+    them as the program does. Saving over another program's .pptx asks
+    first. `slides.exe /show <file>` shows a file and ends. Host tests:
+    tests/pptxtest.c with tests/mkpptx.py (a presentation as PowerPoint
+    writes one), 91 checks.
+  - File types (dcnet.inf, [DcNetwork.FileTypes]): .sheet, .xlsx and .csv
+    open in sheet.exe, .slides and .pptx in slides.exe (with a Show verb),
+    with their icons.
 
 ### Open issues (found in the stage 3 tests)
 

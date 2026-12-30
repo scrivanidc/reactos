@@ -33,9 +33,7 @@
 #include <windows.h>
 #define snprintf _snprintf
 #endif
-#include "unzip.h"
-#include "zip.h"
-#include "slides.h"
+#include "docio.h"
 
 #define MAGIC           "ReactOS Presentation 1"
 #define MAGIC_PREFIX    "ReactOS Presentation "
@@ -165,8 +163,8 @@ wide_to_utf8(const wchar_t *s)
 
 /* Files ------------------------------------------------------------------ */
 
-static FILE *
-open_path(const wchar_t *path, const char *mode)
+FILE *
+doc_open_path(const wchar_t *path, const char *mode)
 {
 #ifdef _WIN32
     wchar_t m[8];
@@ -183,8 +181,8 @@ open_path(const wchar_t *path, const char *mode)
 #endif
 }
 
-static void
-remove_path(const wchar_t *path)
+void
+doc_remove_path(const wchar_t *path)
 {
 #ifdef _WIN32
     DeleteFileW(path);
@@ -196,8 +194,8 @@ remove_path(const wchar_t *path)
 #endif
 }
 
-static int
-replace_path(const wchar_t *from, const wchar_t *to)
+int
+doc_replace_path(const wchar_t *from, const wchar_t *to)
 {
 #ifdef _WIN32
     return MoveFileExW(from, to, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED) ? 0 : -1;
@@ -221,6 +219,22 @@ temp_open(DOC *d)
     return _wfopen(d->temppath, L"w+b");
 #else
     d->temppath[0] = 0;
+    return tmpfile();
+#endif
+}
+
+FILE *
+doc_scratch_file(wchar_t *path)
+{
+#ifdef _WIN32
+    wchar_t dir[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, dir);
+    path[0] = 0;
+    if (!n || n >= MAX_PATH || !GetTempFileNameW(dir, L"sld", 0, path))
+        return NULL;
+    return _wfopen(path, L"w+b");
+#else
+    path[0] = 0;
     return tmpfile();
 #endif
 }
@@ -281,8 +295,8 @@ io_error(voidpf opaque, voidpf stream)
     return ferror((FILE *)stream);
 }
 
-static void
-io_fill(zlib_filefunc64_def *io)
+void
+doc_io_fill(zlib_filefunc64_def *io)
 {
     memset(io, 0, sizeof(*io));
     io->zopen64_file = io_open;
@@ -295,8 +309,9 @@ io_fill(zlib_filefunc64_def *io)
 }
 
 /* An entry of the archive, whole */
-static int
-read_entry(unzFile uf, const char *name, unsigned char **data, size_t *length)
+int
+doc_read_entry(unzFile uf, const char *name, int casesens, unsigned char **data,
+               size_t *length)
 {
     unz_file_info64 info;
     unsigned char *p;
@@ -304,7 +319,7 @@ read_entry(unzFile uf, const char *name, unsigned char **data, size_t *length)
 
     *data = NULL;
     *length = 0;
-    if (unzLocateFile(uf, name, 1) != UNZ_OK ||
+    if (unzLocateFile(uf, name, casesens ? 1 : 2) != UNZ_OK ||
         unzGetCurrentFileInfo64(uf, &info, NULL, 0, NULL, 0, NULL, 0) != UNZ_OK)
     {
         return DOC_BADFILE;
@@ -338,8 +353,8 @@ read_entry(unzFile uf, const char *name, unsigned char **data, size_t *length)
     return DOC_OK;
 }
 
-static int
-write_entry(zipFile zf, const char *name, const void *data, size_t length, int compress)
+int
+doc_write_entry(zipFile zf, const char *name, const void *data, size_t length, int compress)
 {
     zip_fileinfo zi;
     time_t now = time(NULL);
@@ -494,6 +509,78 @@ slide_text_color(const SLIDE *s)
     return (r * 299 + g * 587 + b * 114) / 1000 >= 140 ? 0x000000 : 0xFFFFFF;
 }
 
+static const int content_sizes[MAX_LEVEL + 1] = { 26, 22, 20, 18, 16 };
+static const int subtitle_sizes[MAX_LEVEL + 1] = { 24, 22, 20, 18, 16 };
+
+static void
+set_box(SLIDE_BOX *r, int l, int t, int rr, int b)
+{
+    r->left = l;
+    r->top = t;
+    r->right = rr;
+    r->bottom = b;
+}
+
+void
+slide_layout(const SLIDE *s, SLIDE_BOXES *b)
+{
+    int pic = s->picture >= 0, text = slide_text(s)[0] != 0;
+
+    memset(b, 0, sizeof(*b));
+    b->text_sizes = content_sizes;
+    b->show_text = 1;
+    switch (s->layout)
+    {
+    case LAYOUT_TITLE:
+        b->title_valign = 2;
+        b->title_center = 1;
+        b->text_center = 1;
+        b->title_size = 44;
+        b->text_sizes = subtitle_sizes;
+        if (pic)
+        {
+            set_box(&b->picture, 160, 28, 480, 196);
+            set_box(&b->title, 48, 204, 592, 300);
+            set_box(&b->text, 64, 312, 576, 452);
+        }
+        else
+        {
+            set_box(&b->title, 48, 90, 592, 250);
+            set_box(&b->text, 64, 266, 576, 440);
+        }
+        break;
+    case LAYOUT_PICTURE:
+        b->title_valign = 1;
+        b->title_center = 1;
+        b->title_size = 24;
+        b->grow = 1;
+        b->show_text = 0;
+        if (slide_title(s)[0])
+            set_box(&b->picture, 16, 16, 624, 410);
+        else
+            set_box(&b->picture, 0, 0, SLIDE_W, SLIDE_H);
+        set_box(&b->title, 16, 416, 624, 472);
+        break;
+    default:
+        b->title_valign = 1;
+        b->title_size = 34;
+        b->text_bullets = s->bullets;
+        b->rule = slide_title(s)[0] != 0;
+        set_box(&b->title, 32, 18, 608, 94);
+        if (pic && text)
+        {
+            set_box(&b->text, 40, 116, 336, 460);
+            set_box(&b->picture, 352, 116, 608, 460);
+        }
+        else
+        {
+            set_box(&b->text, 40, 116, 600, 460);
+            set_box(&b->picture, 40, 116, 600, 460);
+        }
+        break;
+    }
+}
+
 /* The document ----------------------------------------------------------- */
 
 void
@@ -514,7 +601,7 @@ doc_free(DOC *d)
     {
         fclose(d->temp);
         if (d->temppath[0])
-            remove_path(d->temppath);
+            doc_remove_path(d->temppath);
     }
     doc_init(d);
 }
@@ -628,17 +715,17 @@ doc_picture_data(DOC *d, int picture, unsigned char **data, size_t *length)
     }
     if (!d->path[0])
         return DOC_BADFILE;
-    f = open_path(d->path, "rb");
+    f = doc_open_path(d->path, "rb");
     if (!f)
         return DOC_CANNOTOPEN;
-    io_fill(&io);
+    doc_io_fill(&io);
     uf = unzOpen2_64(f, &io);
     if (!uf)
     {
         fclose(f);
         return DOC_BADFILE;
     }
-    result = read_entry(uf, p->name, data, length);
+    result = doc_read_entry(uf, p->name, 1, data, length);
     unzClose(uf);
     fclose(f);
     return result;
@@ -677,26 +764,33 @@ pic_error(int result)
 int
 doc_add_picture(DOC *d, const wchar_t *path)
 {
+    FILE *f = doc_open_path(path, "rb");
+    int result;
+
+    if (!f)
+        return DOC_CANNOTOPEN;
+    result = doc_add_picture_file(d, f);
+    fclose(f);
+    return result;
+}
+
+int
+doc_add_picture_file(DOC *d, FILE *f)
+{
     PICSRC src;
     PICOUT out;
     PICTURE pic;
-    FILE *f = open_path(path, "rb");
     unsigned char *data = NULL;
     size_t length = 0;
     int type, w, h, result;
     long at, size = 0;
 
-    if (!f)
-        return DOC_CANNOTOPEN;
     picsrc_file(&src, f);
     result = pic_probe(&src, &type, &w, &h);
     if (!result && (fseek(f, 0, SEEK_END) || (size = ftell(f)) <= 0 || fseek(f, 0, SEEK_SET)))
         result = PICERR_FORMAT;
     if (result)
-    {
-        fclose(f);
         return pic_error(result);
-    }
     memset(&out, 0, sizeof(out));
     if ((type == PIC_PNG || type == PIC_JPEG) && w <= PICTURE_MAX_W && h <= PICTURE_MAX_H &&
         size <= MAX_SOURCE)
@@ -740,7 +834,6 @@ doc_add_picture(DOC *d, const wchar_t *path)
         w = out.width;
         h = out.height;
     }
-    fclose(f);
     if (result)
     {
         free(data);
@@ -987,7 +1080,7 @@ int
 doc_load(DOC *d, const wchar_t *path)
 {
     DOC n;
-    FILE *f = open_path(path, "rb");
+    FILE *f = doc_open_path(path, "rb");
     unzFile uf;
     zlib_filefunc64_def io;
     unsigned char *text;
@@ -996,7 +1089,7 @@ doc_load(DOC *d, const wchar_t *path)
 
     if (!f)
         return DOC_CANNOTOPEN;
-    io_fill(&io);
+    doc_io_fill(&io);
     uf = unzOpen2_64(f, &io);
     if (!uf)
     {
@@ -1004,7 +1097,7 @@ doc_load(DOC *d, const wchar_t *path)
         return DOC_BADFILE;
     }
     doc_init(&n);
-    result = read_entry(uf, TEXT_ENTRY, &text, &len);
+    result = doc_read_entry(uf, TEXT_ENTRY, 1, &text, &len);
     if (result == DOC_OK)
     {
         result = parse(&n, uf, (char *)text, len);
@@ -1227,18 +1320,18 @@ doc_save(DOC *d, const wchar_t *path)
     /* the archive, written beside the file and then put in its place */
     wcscpy(tmp, path);
     wcscat(tmp, L".tmp");
-    f = open_path(tmp, "wb");
+    f = doc_open_path(tmp, "wb");
     if (!f)
     {
         free(t.s);
         free(used);
         return DOC_CANNOTWRITE;
     }
-    io_fill(&io);
+    doc_io_fill(&io);
     zf = zipOpen2_64(f, APPEND_STATUS_CREATE, NULL, &io);
     if (!zf)
         result = DOC_CANNOTWRITE;
-    if (result == DOC_OK && write_entry(zf, TEXT_ENTRY, t.s, t.len, 1))
+    if (result == DOC_OK && doc_write_entry(zf, TEXT_ENTRY, t.s, t.len, 1))
         result = DOC_CANNOTWRITE;
     for (i = 0; i < d->npictures && result == DOC_OK; i++)
     {
@@ -1255,7 +1348,7 @@ doc_save(DOC *d, const wchar_t *path)
         }
         entry_name(d, i, name, sizeof(name));
         /* a PNG or JPEG is compressed already */
-        if (write_entry(zf, name, data, length, 0))
+        if (doc_write_entry(zf, name, data, length, 0))
             result = DOC_CANNOTWRITE;
         free(data);
     }
@@ -1264,11 +1357,11 @@ doc_save(DOC *d, const wchar_t *path)
     if (fclose(f) && result == DOC_OK)
         result = DOC_CANNOTWRITE;
     free(t.s);
-    if (result == DOC_OK && replace_path(tmp, path))
+    if (result == DOC_OK && doc_replace_path(tmp, path))
         result = DOC_CANNOTWRITE;
     if (result != DOC_OK)
     {
-        remove_path(tmp);
+        doc_remove_path(tmp);
         free(used);
         return result;
     }
