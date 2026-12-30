@@ -722,6 +722,15 @@ PORTING-SH4.md, history in `git log`):
   - File types (dcnet.inf, [DcNetwork.FileTypes]): .sheet, .xlsx and .csv
     open in sheet.exe, .slides and .pptx in slides.exe (with a Show verb),
     with their icons.
+* Stage 8, Remote Desktop Connection (console-confirmed, ELF
+  reactos20261229_2146, tag console-ok-stage8-mstsc): ReactOS's mstsc.exe
+  (base/applications/mstsc, rdesktop's RDP 5 client with a Win32 window),
+  built unchanged through sh4_accessory in boot/sh4/inet, in Accessories >
+  Communications. TLS through schannel (WITH_SSL); no CredSSP, so the
+  server must not require Network Level Authentication. A Windows 10
+  session at 16 bits: the desktop, the Start menu, the keyboard and the
+  mouse, in a window with scroll bars. 1564 KB free after the session,
+  as before it.
 
 ### Open issues (found in the stage 3 tests)
 
@@ -940,6 +949,7 @@ source, a plain Win32 user interface (no MFC, DirectX, SDL, GTK or Qt),
      process talking through pipes)
    * PuTTY (SSH, Telnet, serial), its PSFTP (SFTP) and PSCP, and
      ReactOS's ftp.exe: the FTP and SFTP clients, in the console
+   * ReactOS's Remote Desktop Connection (mstsc), RDP without NLA
    * Lua, in the console. Python is dropped (decided 2026-12-29): with
      no pip, no SSL and 16 MB its use is the language alone, which Lua
      already gives; MicroPython would only repeat it, and CPython 3.4
@@ -954,12 +964,27 @@ source, a plain Win32 user interface (no MFC, DirectX, SDL, GTK or Qt),
 4. C++ foundation: the STL and C++ exceptions for the user-mode modules
    (boot/sh4/cpprt has the global constructors and RTTI only). If it
    works out, Notepad++ (an old 5.x) and 7-Zip (9.20) are considered again
-5. Last: a PDF reader, the most workable one (MuPDF's own Win32 viewer,
+5. The ReactOS classics left out so far (decided 2026-12-29), from the
+   official sources, in this order:
+   1. one batch: the GDI screen savers of rosapps (mazescr, starfield,
+      matrix, circles, blankscr) and the console utilities (net, sc,
+      shutdown, logoff, runas, whoami, systeminfo, findstr, help, cacls,
+      subst, expand, extrac32, label, whois, finger, uptime, cat, tee,
+      touch, screenshot)
+   2. the Windows Script Host: cscript and wscript, with jscript and
+      vbscript
+   3. the Dreamcast controller as a joystick: a driver for the maple
+      controller and joy.cpl (Game Controllers)
+   4. user accounts: usrmgr.cpl (Users and Groups), over lsass and samsrv
+   5. a web server: roshttpd (rosapps, in C++)
+6. Last: a PDF reader, the most workable one (MuPDF's own Win32 viewer,
    in C, or an old SumatraPDF, in C++)
 Acceptance: each program starts from its shortcut and does its main job
 (a Doom level played; a puzzle, a chess game; an SSH session and an SFTP
 transfer; a Lua script; a sheet with formulas saved and
-opened again; a slide show; a PDF page read).
+opened again; a slide show; a screen saver, a .vbs script, the controller
+in Game Controllers, a new user logged on, a page served to a browser;
+a PDF page read).
 
 ## Stage 9: Leftovers and polish
 
@@ -967,8 +992,9 @@ opened again; a slide show; a PDF page read).
 * explorer: Details view assert (`CDefView.cpp:1043`), shortcut creation
   errors (`CShellLink.cpp:1750`), Start menu edge cases
 * winhlp32 (help files); HTML Help needs mshtml (Gecko): out of scope
-* screen savers, the remaining games and command-line utilities (xcopy,
-  find, more, sort...), cmd's utilities
+* the remaining games and command-line utilities (xcopy, find, more,
+  sort...), cmd's utilities; the screen savers and the utilities of
+  stage 8's item 5 are no longer leftovers
 * lpk.dll; `systemcompatible.manifest` (the default activation context:
   comctl32 5.82 and GdiPlus) once gdiplus is built
 * Kernel bug check 0xF (SPIN_LOCK_ALREADY_OWNED, KdpDebuggerLock) after

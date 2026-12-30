@@ -357,3 +357,14 @@ target_compile_options(sh4_ftp_objs PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}
 sh4_cmdutil(dwnl DIR ${NETAPPS_DIR}/dwnl SOURCES dwnl.c
     LIBRARIES sh4_um_uuid
     IMPORTS urlmon wininet msvcrt kernel32 ntdll)
+
+#
+# mstsc.exe (stage 8): the Remote Desktop client, rdesktop's RDP 5 with a
+# Win32 window. TLS through schannel (WITH_SSL); without CredSSP, so a
+# server must not require Network Level Authentication.
+#
+sh4_accessory(mstsc ${REACTOS_SOURCE_DIR}/base/applications/mstsc _wWinMainCRTStartup
+    DEFINITIONS UNICODE _UNICODE WITH_SSL _CRT_NON_CONFORMING_SWPRINTFS
+    IMPORTS user32 gdi32 comctl32 ws2_32 crypt32 secur32 advapi32 shell32 ole32 comdlg32
+            msvcrt kernel32
+    RC ${REACTOS_SOURCE_DIR}/base/applications/mstsc/rdc.rc)
