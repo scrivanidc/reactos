@@ -151,9 +151,11 @@ static JOYINFOEX TestInfo;
 static BOOL TestConnected;
 
 static VOID
-ReadTestController(HWND hwndDlg)
+ReadTestController(HWND hwndDlg, BOOL Redraw)
 {
     WCHAR szFormat[64], szText[64];
+    JOYINFOEX Previous = TestInfo;
+    BOOL WasConnected = TestConnected;
 
     ZeroMemory(&TestInfo, sizeof(TestInfo));
     TestInfo.dwSize = sizeof(TestInfo);
@@ -176,11 +178,57 @@ ReadTestController(HWND hwndDlg)
         wsprintfW(szText, szFormat, TestInfo.dwPOV / 100);
     }
 
-    SetDlgItemTextW(hwndDlg, IDC_TEST_POV, szText);
-    SendDlgItemMessageW(hwndDlg, IDC_TEST_Z, PBM_SETPOS, TestInfo.dwZpos >> 8, 0);
-    SendDlgItemMessageW(hwndDlg, IDC_TEST_R, PBM_SETPOS, TestInfo.dwRpos >> 8, 0);
-    InvalidateRect(GetDlgItem(hwndDlg, IDC_TEST_XY), NULL, FALSE);
-    InvalidateRect(GetDlgItem(hwndDlg, IDC_TEST_BUTTONS), NULL, FALSE);
+    /* Only what changed is drawn again (20 times a second, every control
+       flickered) */
+    if (Redraw || (TestConnected != WasConnected) || (TestInfo.dwPOV != Previous.dwPOV))
+        SetDlgItemTextW(hwndDlg, IDC_TEST_POV, szText);
+    if (Redraw || (TestInfo.dwZpos >> 8) != (Previous.dwZpos >> 8))
+        SendDlgItemMessageW(hwndDlg, IDC_TEST_Z, PBM_SETPOS, TestInfo.dwZpos >> 8, 0);
+    if (Redraw || (TestInfo.dwRpos >> 8) != (Previous.dwRpos >> 8))
+        SendDlgItemMessageW(hwndDlg, IDC_TEST_R, PBM_SETPOS, TestInfo.dwRpos >> 8, 0);
+    if (Redraw || (TestConnected != WasConnected) ||
+        (TestInfo.dwXpos != Previous.dwXpos) || (TestInfo.dwYpos != Previous.dwYpos))
+    {
+        InvalidateRect(GetDlgItem(hwndDlg, IDC_TEST_XY), NULL, FALSE);
+    }
+    if (Redraw || (TestInfo.dwButtons != Previous.dwButtons))
+        InvalidateRect(GetDlgItem(hwndDlg, IDC_TEST_BUTTONS), NULL, FALSE);
+}
+
+/* Draws an owner-drawn control off the screen first, then copies it in
+   one go: the background never shows alone between the two steps */
+static VOID
+DrawBuffered(LPDRAWITEMSTRUCT Draw, VOID (*Drawer)(LPDRAWITEMSTRUCT))
+{
+    LONG Width = Draw->rcItem.right - Draw->rcItem.left;
+    LONG Height = Draw->rcItem.bottom - Draw->rcItem.top;
+    DRAWITEMSTRUCT Buffered = *Draw;
+    HDC hMemory = CreateCompatibleDC(Draw->hDC);
+    HBITMAP hBitmap = CreateCompatibleBitmap(Draw->hDC, Width, Height);
+    HGDIOBJ hOldBitmap, hOldFont;
+
+    if (!hMemory || !hBitmap)
+    {
+        if (hBitmap)
+            DeleteObject(hBitmap);
+        if (hMemory)
+            DeleteDC(hMemory);
+        Drawer(Draw);
+        return;
+    }
+
+    hOldBitmap = SelectObject(hMemory, hBitmap);
+    hOldFont = SelectObject(hMemory, GetCurrentObject(Draw->hDC, OBJ_FONT));
+    Buffered.hDC = hMemory;
+    SetRect(&Buffered.rcItem, 0, 0, Width, Height);
+    Drawer(&Buffered);
+    BitBlt(Draw->hDC, Draw->rcItem.left, Draw->rcItem.top, Width, Height,
+           hMemory, 0, 0, SRCCOPY);
+
+    SelectObject(hMemory, hOldFont);
+    SelectObject(hMemory, hOldBitmap);
+    DeleteObject(hBitmap);
+    DeleteDC(hMemory);
 }
 
 /* The stick: a cross in a square, the axes' center lines behind it */
@@ -271,14 +319,14 @@ TestPageProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
                 SetWindowTextW(hwndDlg, Caps.szPname);
             SendDlgItemMessageW(hwndDlg, IDC_TEST_Z, PBM_SETRANGE32, 0, 255);
             SendDlgItemMessageW(hwndDlg, IDC_TEST_R, PBM_SETRANGE32, 0, 255);
-            ReadTestController(hwndDlg);
+            ReadTestController(hwndDlg, TRUE);
             SetTimer(hwndDlg, TEST_TIMER, TEST_PERIOD, NULL);
             return TRUE;
         }
 
         case WM_TIMER:
             if (wParam == TEST_TIMER)
-                ReadTestController(hwndDlg);
+                ReadTestController(hwndDlg, FALSE);
             break;
 
         case WM_DRAWITEM:
@@ -286,9 +334,9 @@ TestPageProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
             LPDRAWITEMSTRUCT Draw = (LPDRAWITEMSTRUCT)lParam;
 
             if (wParam == IDC_TEST_XY)
-                DrawTestAxes(Draw);
+                DrawBuffered(Draw, DrawTestAxes);
             else if (wParam == IDC_TEST_BUTTONS)
-                DrawTestButtons(Draw);
+                DrawBuffered(Draw, DrawTestButtons);
             else
                 break;
             return TRUE;

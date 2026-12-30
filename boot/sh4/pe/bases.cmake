@@ -155,4 +155,6 @@ set(SH4_PE_BASE_jscript          0x79FF0000)  #  488 KB image,  640 KB slot
 # The controllers as joysticks (stage 8): winmm's driver, Game Controllers
 set(SH4_PE_BASE_winejoystick_drv 0x79FE0000)  #  new,            64 KB slot
 set(SH4_PE_BASE_joy              0x79FC0000)  #  new,           128 KB slot
+# User Accounts (stage 8)
+set(SH4_PE_BASE_usrmgr           0x79F90000)  #  new,           192 KB slot
 set(SH4_PE_BASE_mmsys            0x7A890000)  #  460 KB image,  640 KB slot

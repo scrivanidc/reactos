@@ -853,6 +853,11 @@ PORTING-SH4.md, history in `git log`):
     last 300 ms) the controller does not move the pointer nor send keys;
     the capabilities only peek. joy.cpl lists the controllers (every two
     seconds) and Properties opens a test page.
+* Stage 8, User Accounts (console-confirmed, ELF reactos20261230_1922,
+  tag console-ok-stage8-usrmgr): usrmgr.cpl as upstream, on netapi32,
+  samlib and samsrv (users, groups, their properties and passwords).
+  joy.cpl's test page draws off the screen and only what changed (its
+  controls flickered at 20 redraws a second).
   - msvcrt's _findfirst fills a _finddata_t of 32-bit times (Wine's
     headers), the SDK's io.h declares it with a 64-bit time_t: findstr
     read its file names at the wrong offset (built with

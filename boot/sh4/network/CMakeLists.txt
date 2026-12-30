@@ -443,6 +443,29 @@ sh4_pe_module(netapi32
     IMPORTS iphlpapi ws2_32 advapi32 rpcrt4 msvcrt kernel32 ntdll
     DELAY_IMPORTS samlib secur32)
 
+# usrmgr.cpl (User Accounts: the local users and groups), through
+# netapi32's NetUser* and NetLocalGroup* calls (stage 8)
+set(USRMGR_DIR ${REACTOS_SOURCE_DIR}/dll/cpl/usrmgr)
+sh4_sources_from(USRMGR_SOURCE ${USRMGR_DIR}/CMakeLists.txt)
+add_library(sh4_usrmgr_objs OBJECT ${USRMGR_SOURCE})
+target_compile_definitions(sh4_usrmgr_objs PRIVATE UNICODE _UNICODE)
+target_include_directories(sh4_usrmgr_objs BEFORE PRIVATE ${WINE_INCLUDE})
+target_include_directories(sh4_usrmgr_objs PRIVATE ${USRMGR_DIR})
+set_target_properties(sh4_usrmgr_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_usrmgr_objs psdk xdk)
+
+sh4_pe_module(usrmgr
+    DLL
+    FILE usrmgr.cpl
+    BASE 0x79f90000
+    ENTRY _DllMain
+    SUBSYSTEM windows
+    SPEC ${USRMGR_DIR}/usrmgr.spec
+    OBJECTS sh4_usrmgr_objs
+    LIBRARIES sh4_um_wine
+    IMPORTS netapi32 advapi32 user32 gdi32 comctl32 msvcrt kernel32 ntdll
+    RESOURCES ${USRMGR_DIR}/usrmgr.rc)
+
 # wkssvc.dll and srvsvc.dll: the Workstation (LanmanWorkstation) and Server
 # (LanmanServer) services, in svchost -k netsvcs with the DHCP and DNS
 # clients, started on demand (dcnet.inf): netapi32's NetWksta* and
