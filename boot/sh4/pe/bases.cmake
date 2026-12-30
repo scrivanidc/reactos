@@ -138,4 +138,13 @@ set(SH4_PE_BASE_normaliz         0x7A300000)  #   48 KB image,   64 KB slot
 set(SH4_PE_BASE_urlmon           0x7A290000)  #  332 KB image,  448 KB slot
 set(SH4_PE_BASE_cryptnet         0x7A270000)  #   68 KB image,  128 KB slot
 set(SH4_PE_BASE_snmpapi          0x7A260000)  #   48 KB image,   64 KB slot
+
+# The ReactOS classics (stage 8): net.exe and systeminfo.exe, expand.exe
+set(SH4_PE_BASE_netapi32         0x7A210000)  #  220 KB image,  320 KB slot
+set(SH4_PE_BASE_samlib           0x7A1F0000)  #   72 KB image,  128 KB slot
+set(SH4_PE_BASE_lz32             0x7A1E0000)  #   16 KB image,   64 KB slot
+set(SH4_PE_BASE_netmsg           0x7A1A0000)  #  ~190 KB image, 256 KB slot
+# The Workstation and Server services (svchost -k netsvcs)
+set(SH4_PE_BASE_wkssvc           0x7A180000)  #  new,           128 KB slot
+set(SH4_PE_BASE_srvsvc           0x7A160000)  #  new,           128 KB slot
 set(SH4_PE_BASE_mmsys            0x7A890000)  #  460 KB image,  640 KB slot

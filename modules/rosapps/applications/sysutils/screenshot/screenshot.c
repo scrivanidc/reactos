@@ -345,8 +345,18 @@ int WINAPI _tWinMain(HINSTANCE hInstance,
 {
     PSCREENSHOT pScrSht;
     TCHAR szFileName[MAX_PATH] = _T("");
+    HANDLE hMutex;
 
     BOOL bFullScreen = TRUE;
+
+    /* One at a time: each holds the screen twice (about 1.2 MB at 640x480)
+       while its Save As dialog is open */
+    hMutex = CreateMutex(NULL, FALSE, _T("ReactOS.Screenshot"));
+    if (hMutex != NULL && GetLastError() == ERROR_ALREADY_EXISTS)
+    {
+        CloseHandle(hMutex);
+        return 0;
+    }
 
     pScrSht = HeapAlloc(GetProcessHeap(),
                         0,

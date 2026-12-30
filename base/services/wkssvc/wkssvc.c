@@ -86,6 +86,7 @@ ServiceInit(VOID)
     GetVersionExW(&VersionInfo);
 
     InitWorkstationInfo();
+    NetpCheckWorkgroup();
 
     Status = LsaRegisterLogonProcess(&ProcessName,
                                      &LsaHandle,

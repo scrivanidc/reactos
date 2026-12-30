@@ -42,6 +42,12 @@ int __cdecl gettimeofday(struct timeval *__restrict__ tv, void *__restrict__ tz)
     return 0;
 }
 
+/* msvcrt's _findfirst fills a _finddata_t of 32-bit times (Wine's headers),
+ * the SDK's io.h declares it with a 64-bit time_t: the search goes through
+ * _findfirst32 and _findnext32, their _finddata32_t (the smaller of the two)
+ * kept in the DIR's dd_dta */
+#define DIR_DTA32(dir) ((struct _finddata32_t *)&(dir)->dd_dta)
+
 DIR * __cdecl opendir(const char *path)
 {
     DIR *dir;
@@ -69,10 +75,10 @@ DIR * __cdecl opendir(const char *path)
     dir->dd_dir.d_ino = 0;
     dir->dd_dir.d_reclen = 0;
     dir->dd_dir.d_namlen = 0;
-    dir->dd_dir.d_name = dir->dd_dta.name;
+    dir->dd_dir.d_name = DIR_DTA32(dir)->name;
 
     /* The directory must exist (_findfirst says so on the first read) */
-    dir->dd_handle = (long)_findfirst(dir->dd_name, &dir->dd_dta);
+    dir->dd_handle = (long)_findfirst32(dir->dd_name, DIR_DTA32(dir));
     if (dir->dd_handle == -1)
     {
         free(dir);
@@ -93,15 +99,15 @@ struct dirent * __cdecl readdir(DIR *dir)
         return NULL;
     if (dir->dd_stat > 0)
     {
-        if (_findnext(dir->dd_handle, &dir->dd_dta))
+        if (_findnext32(dir->dd_handle, DIR_DTA32(dir)))
         {
             dir->dd_stat = -1;
             return NULL;
         }
     }
     dir->dd_stat++;
-    dir->dd_dir.d_namlen = (unsigned short)strlen(dir->dd_dta.name);
-    dir->dd_dir.d_name = dir->dd_dta.name;
+    dir->dd_dir.d_namlen = (unsigned short)strlen(DIR_DTA32(dir)->name);
+    dir->dd_dir.d_name = DIR_DTA32(dir)->name;
     return &dir->dd_dir;
 }
 
@@ -126,7 +132,7 @@ void __cdecl rewinddir(DIR *dir)
         return;
     if (dir->dd_handle != -1)
         _findclose(dir->dd_handle);
-    dir->dd_handle = (long)_findfirst(dir->dd_name, &dir->dd_dta);
+    dir->dd_handle = (long)_findfirst32(dir->dd_name, DIR_DTA32(dir));
     dir->dd_stat = 0;
 }
 

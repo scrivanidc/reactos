@@ -388,9 +388,144 @@ sh4_pe_module(wsock32
     RESOURCES ${WSOCK32_DIR}/wsock32.rc)
 
 #
+# samlib.dll, the client of the Security Accounts Manager (samsrv, in
+# lsass), and netapi32.dll, the LAN Manager functions: users and groups
+# through samlib, the workstation and server services and the others
+# through RPC, NetBIOS. For net.exe and systeminfo.exe (stage 8), with
+# the Workstation and Server services below.
+#
+add_rpc_files(client ${IDL_DIR}/sam.idl)
+set(SAMLIB_DIR ${WIN32_DIR}/samlib)
+add_library(sh4_samlib_objs OBJECT ${SAMLIB_DIR}/dllmain.c ${SAMLIB_DIR}/samlib.c
+    ${GEN}/sam_c.c)
+target_compile_definitions(sh4_samlib_objs PRIVATE UNICODE _UNICODE __WINESRC__)
+target_include_directories(sh4_samlib_objs PRIVATE ${SAMLIB_DIR} ${GEN} ${IDL_DIR}
+    ${WINE_INCLUDE} ${PSEH_INCLUDE})
+set_target_properties(sh4_samlib_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_samlib_objs psdk xdk)
+
+sh4_pe_module(samlib
+    DLL
+    FILE samlib.dll
+    BASE 0x7a1f0000
+    ENTRY _DllMain
+    SUBSYSTEM console
+    SPEC ${SAMLIB_DIR}/samlib.spec
+    OBJECTS sh4_samlib_objs
+    LIBRARIES sh4_um_wine sh4_um_pseh
+    IMPORTS rpcrt4 advapi32 msvcrt kernel32 ntdll
+    RESOURCES ${SAMLIB_DIR}/samlib.rc)
+
+set(NETAPI32_IDL atsvc browser dssetup netdfs netlogon srvsvc wkssvc)
+set(NETAPI32_RPC)
+foreach(_idl ${NETAPI32_IDL})
+    add_rpc_files(client ${IDL_DIR}/${_idl}.idl)
+    list(APPEND NETAPI32_RPC ${GEN}/${_idl}_c.c)
+endforeach()
+set(NETAPI32_DIR ${WIN32_DIR}/netapi32)
+sh4_sources_from(NETAPI32_SOURCE ${NETAPI32_DIR}/CMakeLists.txt)
+add_library(sh4_netapi32_objs OBJECT ${NETAPI32_SOURCE} ${NETAPI32_RPC})
+target_compile_definitions(sh4_netapi32_objs PRIVATE WIN32_LEAN_AND_MEAN=)
+target_include_directories(sh4_netapi32_objs PRIVATE ${NETAPI32_DIR} ${GEN} ${IDL_DIR}
+    ${WINE_INCLUDE} ${PSEH_INCLUDE})
+set_target_properties(sh4_netapi32_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_netapi32_objs psdk xdk)
+
+sh4_pe_module(netapi32
+    DLL
+    FILE netapi32.dll
+    BASE 0x7a210000
+    ENTRY _DllMain
+    SUBSYSTEM console
+    SPEC ${NETAPI32_DIR}/netapi32.spec
+    OBJECTS sh4_netapi32_objs
+    LIBRARIES sh4_um_wine sh4_um_pseh
+    IMPORTS iphlpapi ws2_32 advapi32 rpcrt4 msvcrt kernel32 ntdll
+    DELAY_IMPORTS samlib secur32)
+
+# wkssvc.dll and srvsvc.dll: the Workstation (LanmanWorkstation) and Server
+# (LanmanServer) services, in svchost -k netsvcs with the DHCP and DNS
+# clients, started on demand (dcnet.inf): netapi32's NetWksta* and
+# NetServer* calls (net config, net share) go to them through
+# \pipe\wkssvc and \pipe\srvsvc
+set(SERVICES_SRC_DIR ${REACTOS_SOURCE_DIR}/base/services)
+foreach(_svc wkssvc srvsvc)
+    add_rpc_files(server ${IDL_DIR}/${_svc}.idl)
+endforeach()
+set(WKSSVC_DIR ${SERVICES_SRC_DIR}/wkssvc)
+add_library(sh4_wkssvc_objs OBJECT ${WKSSVC_DIR}/domain.c ${WKSSVC_DIR}/info.c
+    ${WKSSVC_DIR}/rpcserver.c ${WKSSVC_DIR}/wkssvc.c ${GEN}/wkssvc_s.c)
+set(SRVSVC_DIR ${SERVICES_SRC_DIR}/srvsvc)
+add_library(sh4_srvsvc_objs OBJECT ${SRVSVC_DIR}/rpcserver.c ${SRVSVC_DIR}/srvsvc.c
+    ${GEN}/srvsvc_s.c)
+foreach(_svc wkssvc srvsvc)
+    string(TOUPPER ${_svc} _upper)
+    target_compile_definitions(sh4_${_svc}_objs PRIVATE UNICODE _UNICODE __WINESRC__)
+    target_include_directories(sh4_${_svc}_objs PRIVATE ${${_upper}_DIR} ${GEN} ${IDL_DIR}
+        ${WINE_INCLUDE} ${PSEH_INCLUDE})
+    set_target_properties(sh4_${_svc}_objs PROPERTIES SH4_USER_MODE TRUE)
+    add_dependencies(sh4_${_svc}_objs psdk xdk)
+endforeach()
+
+sh4_pe_module(wkssvc
+    DLL
+    FILE wkssvc.dll
+    BASE 0x7a180000
+    ENTRY _DllMain
+    SUBSYSTEM console
+    SPEC ${WKSSVC_DIR}/wkssvc.spec
+    OBJECTS sh4_wkssvc_objs
+    LIBRARIES sh4_um_wine sh4_um_pseh
+    IMPORTS secur32 advapi32 rpcrt4 msvcrt kernel32 ntdll
+    RESOURCES ${WKSSVC_DIR}/wkssvc.rc)
+
+sh4_pe_module(srvsvc
+    DLL
+    FILE srvsvc.dll
+    BASE 0x7a160000
+    ENTRY _DllMain
+    SUBSYSTEM console
+    SPEC ${SRVSVC_DIR}/srvsvc.spec
+    OBJECTS sh4_srvsvc_objs
+    LIBRARIES sh4_um_wine sh4_um_pseh
+    IMPORTS advapi32 rpcrt4 msvcrt kernel32 ntdll
+    RESOURCES ${SRVSVC_DIR}/srvsvc.rc)
+
+#
 # The command-line tools (sh4_cmdutil: boot/sh4/cmdutils)
 #
 set(NETAPPS_DIR ${REACTOS_SOURCE_DIR}/base/applications/network)
+# netmsg.dll: the messages net.exe loads (netmsgmsg.mc, English only),
+# resources only
+set(MC_BINARY_DIR ${REACTOS_BINARY_DIR}/sdk/include/reactos/mc)
+add_library(sh4_netmsg_objs OBJECT netmsg.c)
+target_include_directories(sh4_netmsg_objs PRIVATE ${MC_BINARY_DIR})
+set_target_properties(sh4_netmsg_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_netmsg_objs psdk xdk)
+sh4_pe_module(netmsg
+    DLL
+    FILE netmsg.dll
+    BASE 0x7a1a0000
+    ENTRY 0
+    SUBSYSTEM console
+    OBJECTS sh4_netmsg_objs
+    RESOURCES netmsg.rc
+    RC_DEPENDS netmsgmsg)
+# The ReactOS classics (stage 8): net (users, groups, shares, services:
+# its messages from net_msg.mc), whois and finger
+sh4_cmdutil(net DIR ${NETAPPS_DIR}/net
+    SOURCES main.c cmdAccounts.c cmdComputer.c cmdConfig.c cmdContinue.c cmdGroup.c
+        cmdHelp.c cmdHelpMsg.c cmdLocalGroup.c cmdPause.c cmdSession.c cmdShare.c
+        cmdStart.c cmdStatistics.c cmdStop.c cmdUse.c cmdUser.c
+    DEFINITIONS __USE_W32_SOCKETS
+    IMPORTS advapi32 netapi32 mpr msvcrt kernel32 ntdll)
+target_include_directories(sh4_net_objs PRIVATE ${MC_BINARY_DIR})
+add_dependencies(sh4_net_objs net_msg)
+sh4_cmdutil(whois DIR ${NETAPPS_DIR}/whois SOURCES whois.c ANSI
+    IMPORTS ws2_32 msvcrt kernel32)
+sh4_cmdutil(finger DIR ${NETAPPS_DIR}/finger SOURCES finger.c err.c getopt.c net.c ANSI
+    DEFINITIONS __USE_W32_SOCKETS
+    IMPORTS ws2_32 msvcrt kernel32)
 sh4_cmdutil(ping DIR ${NETAPPS_DIR}/ping SOURCES ping.c
     IMPORTS ws2_32 iphlpapi msvcrt kernel32 ntdll)
 sh4_cmdutil(ipconfig DIR ${NETAPPS_DIR}/ipconfig SOURCES ipconfig.c

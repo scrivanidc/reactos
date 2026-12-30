@@ -2707,6 +2707,56 @@ DcSetDefaultLocale(
                           Locale, TRUE);
 }
 
+/*
+ * The computer's name: ReactOS's placeholder (hivesys.inf: COMPUTERNAME)
+ * becomes DREAMCAST, the NetBIOS form of the TCP/IP host name (dcnet.inf:
+ * Dreamcast); a name the user gave (System Properties) stays. The name of
+ * this boot (ActiveComputerName, volatile: kernel32 copies it there at the
+ * first GetComputerName) follows when it is there. TRUE when written.
+ */
+#define DC_COMPUTERNAME_KEY     L"SYSTEM\\CurrentControlSet\\Control\\ComputerName"
+#define DC_COMPUTERNAME         L"DREAMCAST"
+
+static
+BOOL
+DcSetComputerName(VOID)
+{
+    WCHAR Current[MAX_COMPUTERNAME_LENGTH + 1];
+    DWORD Type, Size = sizeof(Current) - sizeof(WCHAR);
+    BOOL Written = FALSE;
+    HKEY Key;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, DC_COMPUTERNAME_KEY L"\\ComputerName", 0,
+                      KEY_QUERY_VALUE | KEY_SET_VALUE, &Key) != ERROR_SUCCESS)
+    {
+        return FALSE;
+    }
+    if (RegQueryValueExW(Key, L"ComputerName", NULL, &Type, (LPBYTE)Current, &Size) ==
+            ERROR_SUCCESS &&
+        Type == REG_SZ)
+    {
+        Current[Size / sizeof(WCHAR)] = UNICODE_NULL;
+        if (lstrcmpiW(Current, L"COMPUTERNAME") == 0)
+        {
+            Written = (RegSetValueExW(Key, L"ComputerName", 0, REG_SZ,
+                                      (const BYTE *)DC_COMPUTERNAME,
+                                      sizeof(DC_COMPUTERNAME)) == ERROR_SUCCESS);
+            DcPrint("dcwin32: computer name %ls%s\r\n", DC_COMPUTERNAME,
+                    Written ? "" : " FAILED");
+        }
+    }
+    RegCloseKey(Key);
+    if (Written &&
+        RegOpenKeyExW(HKEY_LOCAL_MACHINE, DC_COMPUTERNAME_KEY L"\\ActiveComputerName", 0,
+                      KEY_SET_VALUE, &Key) == ERROR_SUCCESS)
+    {
+        RegSetValueExW(Key, L"ComputerName", 0, REG_SZ, (const BYTE *)DC_COMPUTERNAME,
+                       sizeof(DC_COMPUTERNAME));
+        RegCloseKey(Key);
+    }
+    return Written;
+}
+
 /* A profile's hive (ntuser.dat) made from a .DEFAULT without the locale:
    loaded under HKEY_USERS for a moment and given it */
 #define DC_REPAIR_HIVE          L"DcProfileRepair"
@@ -3715,6 +3765,8 @@ DcPrepareLogon(VOID)
     DcSaveDefaultUserHive();
     if (LocaleAdded)
         DcRepairProfileHives(Locale);
+
+    Changed |= DcSetComputerName();
 
     /* winlogon starts services.exe */
     Changed |= DcPrepareServices();

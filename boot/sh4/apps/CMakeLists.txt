@@ -583,3 +583,89 @@ sh4_pe_module(logon
     LIBRARIES sh4_um_crtinit
     IMPORTS user32 gdi32 msvcrt kernel32
     RESOURCES ${LOGON_DIR}/logon.rc)
+
+#
+# The GDI screen savers of rosapps (stage 8): mazescr, starfield, circles
+# and blankscr with the scrnsave library, matrix with its own window code;
+# Display Properties > Screen Saver lists them as logon.scr.
+# sh4_screensaver(<name> SOURCES <files...> RC <.rc file> IMPORTS <dlls...>
+# [SCRNSAVE]): modules/rosapps/applications/screensavers/<name> as
+# <name>.scr, a Unicode program.
+#
+set(SCREENSAVERS_DIR ${REACTOS_SOURCE_DIR}/modules/rosapps/applications/screensavers)
+function(sh4_screensaver NAME)
+    cmake_parse_arguments(S "SCRNSAVE" "RC" "SOURCES;IMPORTS" ${ARGN})
+    set(_dir ${SCREENSAVERS_DIR}/${NAME})
+    set(_sources)
+    foreach(_source ${S_SOURCES})
+        list(APPEND _sources ${_dir}/${_source})
+    endforeach()
+    if(S_SCRNSAVE)
+        list(APPEND _sources ${REACTOS_SOURCE_DIR}/sdk/lib/scrnsave/scrnsave.c)
+    endif()
+    add_library(sh4_${NAME}_objs OBJECT ${_sources})
+    target_compile_definitions(sh4_${NAME}_objs PRIVATE UNICODE _UNICODE)
+    target_include_directories(sh4_${NAME}_objs PRIVATE ${_dir} ${PSEH_INCLUDE})
+    set_target_properties(sh4_${NAME}_objs PROPERTIES SH4_USER_MODE TRUE)
+    add_dependencies(sh4_${NAME}_objs psdk xdk)
+    sh4_pe_module(${NAME}
+        FILE ${NAME}.scr
+        BASE 0x01000000
+        ENTRY _wWinMainCRTStartup
+        SUBSYSTEM windows
+        OBJECTS sh4_${NAME}_objs
+        LIBRARIES sh4_um_crtinit
+        IMPORTS ${S_IMPORTS}
+        RESOURCES ${_dir}/${S_RC})
+endfunction()
+
+sh4_screensaver(mazescr SOURCES maze.c RC maze.rc SCRNSAVE
+    IMPORTS user32 gdi32 advapi32 msvcrt kernel32)
+sh4_screensaver(starfield SOURCES screensaver.c RC starfield.rc SCRNSAVE
+    IMPORTS user32 gdi32 msvcrt kernel32)
+sh4_screensaver(circles SOURCES circles.c RC circles.rc SCRNSAVE
+    IMPORTS user32 gdi32 msvcrt kernel32)
+sh4_screensaver(blankscr SOURCES scrnsave.c RC scrnsave.rc SCRNSAVE
+    IMPORTS user32 gdi32 msvcrt kernel32)
+sh4_screensaver(matrix
+    SOURCES config.c matrix.c message.c password.c screensave.c settings.c RC rsrc.rc
+    IMPORTS user32 gdi32 winspool advapi32 comctl32 comdlg32 shell32 msvcrt kernel32)
+
+#
+# extrac32 (it takes files out of .cab archives, as Windows' Setup and
+# Explorer call it) and screenshot (rosapps: the screen or a window to a
+# .bmp file), the GUI programs of the ReactOS classics (stage 8)
+#
+set(EXTRAC32_DIR ${APPS_DIR}/extrac32)
+add_library(sh4_extrac32_objs OBJECT ${EXTRAC32_DIR}/extrac32.c)
+target_compile_definitions(sh4_extrac32_objs PRIVATE UNICODE _UNICODE __WINESRC__)
+target_include_directories(sh4_extrac32_objs BEFORE PRIVATE ${WINE_INCLUDE} ${WINE_BINARY_INCLUDE})
+target_include_directories(sh4_extrac32_objs PRIVATE ${EXTRAC32_DIR} ${PSEH_INCLUDE})
+set_target_properties(sh4_extrac32_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_extrac32_objs psdk xdk)
+
+sh4_pe_module(extrac32
+    FILE extrac32.exe
+    BASE 0x01000000
+    ENTRY _wWinMainCRTStartup
+    SUBSYSTEM windows
+    OBJECTS sh4_extrac32_objs
+    LIBRARIES sh4_um_crtinit sh4_um_wine
+    IMPORTS shell32 setupapi shlwapi user32 msvcrt kernel32 ntdll)
+
+set(SCREENSHOT_DIR ${REACTOS_SOURCE_DIR}/modules/rosapps/applications/sysutils/screenshot)
+add_library(sh4_screenshot_objs OBJECT ${SCREENSHOT_DIR}/screenshot.c)
+target_compile_definitions(sh4_screenshot_objs PRIVATE UNICODE _UNICODE)
+target_include_directories(sh4_screenshot_objs PRIVATE ${SCREENSHOT_DIR} ${PSEH_INCLUDE})
+set_target_properties(sh4_screenshot_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_screenshot_objs psdk xdk)
+
+sh4_pe_module(screenshot
+    FILE screenshot.exe
+    BASE 0x01000000
+    ENTRY _wWinMainCRTStartup
+    SUBSYSTEM windows
+    OBJECTS sh4_screenshot_objs
+    LIBRARIES sh4_um_crtinit
+    IMPORTS user32 gdi32 comdlg32 msvcrt kernel32
+    RESOURCES ${SCREENSHOT_DIR}/screenshot.rc)

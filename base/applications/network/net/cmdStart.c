@@ -49,8 +49,10 @@ EnumerateRunningServices(VOID)
         goto done;
     }
     dwError = GetLastError();
-    if (dwError != ERROR_INSUFFICIENT_BUFFER)
+    /* EnumServicesStatusW reports a small buffer as ERROR_MORE_DATA */
+    if (dwError != ERROR_INSUFFICIENT_BUFFER && dwError != ERROR_MORE_DATA)
         goto done;
+    dwError = ERROR_SUCCESS;
 
     if (dwBufferSize != 0)
     {
@@ -94,6 +96,28 @@ done:
     return nError;
 }
 
+/* A service by its name or, as in Windows, by its display name
+   ("net start workstation" for LanmanWorkstation) */
+SC_HANDLE
+OpenServiceByName(
+    SC_HANDLE hManager,
+    LPCWSTR lpName,
+    DWORD dwDesiredAccess)
+{
+    WCHAR szKeyName[MAX_PATH];
+    DWORD dwSize = ARRAYSIZE(szKeyName);
+    SC_HANDLE hService;
+
+    hService = OpenServiceW(hManager, lpName, dwDesiredAccess);
+    if (hService == NULL &&
+        GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST &&
+        GetServiceKeyNameW(hManager, lpName, szKeyName, &dwSize))
+    {
+        hService = OpenServiceW(hManager, szKeyName, dwDesiredAccess);
+    }
+    return hService;
+}
+
 /* Start the service argv[2] */
 static
 INT
@@ -116,9 +140,9 @@ StartOneService(INT argc, WCHAR **argv)
         goto done;
     }
 
-    hService = OpenServiceW(hManager,
-                            argv[2],
-                            SERVICE_START);
+    hService = OpenServiceByName(hManager,
+                                 argv[2],
+                                 SERVICE_START);
     if (hService == NULL)
     {
         dwError = GetLastError();

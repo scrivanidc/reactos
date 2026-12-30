@@ -66,24 +66,33 @@ EnumerateUsers(VOID)
 {
     PUSER_INFO_0 pBuffer = NULL;
     PSERVER_INFO_100 pServer = NULL;
+    WCHAR szComputerName[MAX_COMPUTERNAME_LENGTH + 1];
+    DWORD dwSize = ARRAYSIZE(szComputerName);
     DWORD dwRead = 0, dwTotal = 0;
     DWORD i;
     DWORD ResumeHandle = 0;
     NET_API_STATUS Status;
 
+    /* The users come from the SAM; the Server service, which names the
+       computer, may be stopped: the local computer's own name then */
     Status = NetServerGetInfo(NULL,
                               100,
                               (LPBYTE*)&pServer);
-    if (Status != NERR_Success)
+    if (Status == NERR_Success)
+    {
+        lstrcpynW(szComputerName, pServer->sv100_name, ARRAYSIZE(szComputerName));
+        NetApiBufferFree(pServer);
+    }
+    else if (!GetComputerNameW(szComputerName, &dwSize))
+    {
         return Status;
+    }
 
     ConPuts(StdOut, L"\n");
-    PrintMessageStringV(4410, pServer->sv100_name);
+    PrintMessageStringV(4410, szComputerName);
     ConPuts(StdOut, L"\n");
     PrintPadding(L'-', 79);
     ConPuts(StdOut, L"\n");
-
-    NetApiBufferFree(pServer);
 
     do
     {

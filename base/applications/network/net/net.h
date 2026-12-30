@@ -71,6 +71,12 @@ ReadFromConsole(
     DWORD dwLength,
     BOOL bEcho);
 
+SC_HANDLE
+OpenServiceByName(
+    SC_HANDLE hManager,
+    LPCWSTR lpName,
+    DWORD dwDesiredAccess);
+
 VOID help(VOID);
 INT unimplemented(INT argc, WCHAR **argv);
 

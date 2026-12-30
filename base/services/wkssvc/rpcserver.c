@@ -126,6 +126,27 @@ done:
 }
 
 
+/* The work group's name, a copy for the caller ("" without one; the
+   UNICODE_STRING need not end with a null) */
+static
+LPWSTR
+CopyLanGroup(
+    _In_ PPOLICY_PRIMARY_DOMAIN_INFO DomainInfo)
+{
+    USHORT Length = (DomainInfo->Name.Buffer != NULL) ? DomainInfo->Name.Length : 0;
+    LPWSTR Name;
+
+    Name = midl_user_allocate(Length + sizeof(WCHAR));
+    if (Name != NULL)
+    {
+        if (Length != 0)
+            CopyMemory(Name, DomainInfo->Name.Buffer, Length);
+        Name[Length / sizeof(WCHAR)] = UNICODE_NULL;
+    }
+    return Name;
+}
+
+
 /* Function 0 */
 unsigned long
 __stdcall
@@ -220,9 +241,7 @@ NetrWkstaGetInfo(
             if (pWkstaInfo100->wki100_computername != NULL)
                 wcscpy(pWkstaInfo100->wki100_computername, szComputerName);
 
-            pWkstaInfo100->wki100_langroup = midl_user_allocate((wcslen(DomainInfo->Name.Buffer) + 1) * sizeof(WCHAR));
-            if (pWkstaInfo100->wki100_langroup != NULL)
-                wcscpy(pWkstaInfo100->wki100_langroup, DomainInfo->Name.Buffer);
+            pWkstaInfo100->wki100_langroup = CopyLanGroup(DomainInfo);
 
             pWkstaInfo100->wki100_ver_major = VersionInfo.dwMajorVersion;
             pWkstaInfo100->wki100_ver_minor = VersionInfo.dwMinorVersion;
@@ -244,9 +263,7 @@ NetrWkstaGetInfo(
             if (pWkstaInfo101->wki101_computername != NULL)
                 wcscpy(pWkstaInfo101->wki101_computername, szComputerName);
 
-            pWkstaInfo101->wki101_langroup = midl_user_allocate((wcslen(DomainInfo->Name.Buffer) + 1) * sizeof(WCHAR));
-            if (pWkstaInfo101->wki101_langroup != NULL)
-                wcscpy(pWkstaInfo101->wki101_langroup, DomainInfo->Name.Buffer);
+            pWkstaInfo101->wki101_langroup = CopyLanGroup(DomainInfo);
 
             pWkstaInfo101->wki101_ver_major = VersionInfo.dwMajorVersion;
             pWkstaInfo101->wki101_ver_minor = VersionInfo.dwMinorVersion;
@@ -272,9 +289,7 @@ NetrWkstaGetInfo(
             if (pWkstaInfo102->wki102_computername != NULL)
                 wcscpy(pWkstaInfo102->wki102_computername, szComputerName);
 
-            pWkstaInfo102->wki102_langroup = midl_user_allocate((wcslen(DomainInfo->Name.Buffer) + 1) * sizeof(WCHAR));
-            if (pWkstaInfo102->wki102_langroup != NULL)
-                wcscpy(pWkstaInfo102->wki102_langroup, DomainInfo->Name.Buffer);
+            pWkstaInfo102->wki102_langroup = CopyLanGroup(DomainInfo);
 
             pWkstaInfo102->wki102_ver_major = VersionInfo.dwMajorVersion;
             pWkstaInfo102->wki102_ver_minor = VersionInfo.dwMinorVersion;

@@ -235,7 +235,10 @@ set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     w32time timedate ncpa netcfgx netshell
     ping ipconfig route
     mbedtls bcrypt rsaenh crypt32 cryptnet schannel normaliz snmpapi wininet urlmon
-    arp netstat tracert nslookup dwnl ftp mstsc cxxtest stltest)
+    arp netstat tracert nslookup dwnl ftp mstsc cxxtest stltest
+    mazescr starfield circles blankscr matrix extrac32 screenshot
+    whoami label sc shutdown logoff runas findstr cacls subst systeminfo uptime cat
+    tee touch lz32 expand samlib netapi32 netmsg wkssvc srvsvc net whois finger)
 # netsurf.exe, when its external sources are prepared (boot/sh4/netsurf)
 if(TARGET netsurf_pe)
     list(APPEND DC_SDCARD_MODULES netsurf)

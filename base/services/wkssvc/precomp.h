@@ -41,6 +41,9 @@ extern WKSTA_INFO_502 WkstaInfo502;
 
 /* domain.c */
 
+VOID
+NetpCheckWorkgroup(VOID);
+
 NET_API_STATUS
 NetpJoinWorkgroup(
     _In_ LPCWSTR WorkgroupName);

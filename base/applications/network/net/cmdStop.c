@@ -48,9 +48,9 @@ INT cmdStop(INT argc, WCHAR **argv)
         goto done;
     }
 
-    hService = OpenServiceW(hManager,
-                            argv[2],
-                            SERVICE_STOP);
+    hService = OpenServiceByName(hManager,
+                                 argv[2],
+                                 SERVICE_STOP);
     if (hService == NULL)
     {
         dwError = GetLastError();

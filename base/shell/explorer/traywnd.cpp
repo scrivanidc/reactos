@@ -43,6 +43,7 @@ HRESULT TrayWindowCtxMenuCreator(ITrayWindow * TrayWnd, IN HWND hWndOwner, ICont
 #define IDHK_SYS_PROPERTIES 0x1fd
 #define IDHK_DESKTOP 0x1fe
 #define IDHK_PAGER 0x1ff
+#define IDHK_SCREENSHOT 0x200
 
 #define IDHK_ACTIVATE_TASK 0x209
 
@@ -800,6 +801,22 @@ public:
             break;
         case IDHK_PAGER:
             break;
+        case IDHK_SCREENSHOT:
+        {
+            /* Win+Print Screen saves a picture of the screen to a file
+               (screenshot.exe asks for its name); Print Screen alone
+               copies it to the clipboard (win32k). A held key repeats and
+               each repeat is a hot key again: one picture a press, the
+               repeats (each within a second of the one before) ignored */
+            static DWORD dwLastScreenshot;
+            DWORD dwNow = GetTickCount();
+            BOOL bRepeat = (dwLastScreenshot != 0 && dwNow - dwLastScreenshot < 1000);
+
+            dwLastScreenshot = dwNow ? dwNow : 1;
+            if (!bRepeat)
+                ShellExecuteW(m_hWnd, NULL, L"screenshot.exe", NULL, NULL, SW_SHOWNORMAL);
+            break;
+        }
         }
 
         return 0;
@@ -2439,6 +2456,7 @@ ChangePos:
             MAKELONG(IDHK_SYS_PROPERTIES, MAKEWORD(VK_PAUSE, MOD_WIN)),
             MAKELONG(IDHK_DESKTOP,        MAKEWORD('D', MOD_WIN)),
             MAKELONG(IDHK_PAGER,          MAKEWORD('B', MOD_WIN)),
+            MAKELONG(IDHK_SCREENSHOT,     MAKEWORD(VK_SNAPSHOT, MOD_WIN)),
 
             MAKELONG(IDHK_ACTIVATE_TASK,  MAKEWORD('1', MOD_WIN)),
             MAKELONG(IDHK_ACTIVATE_TASK,  MAKEWORD('2', MOD_WIN)),

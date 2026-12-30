@@ -134,6 +134,28 @@ HKLM,"SYSTEM\CurrentControlSet\Services\W32Time\Parameters","ServiceDll",0x00020
 HKLM,"SYSTEM\CurrentControlSet\Services\W32Time\Parameters","ServiceMain",0x00000000,"SvchostEntry_W32Time"
 HKLM,"SYSTEM\CurrentControlSet\Services\W32Time\Parameters","Type",0x00000000,"NoSync"
 HKLM,"SYSTEM\CurrentControlSet\Services\W32Time\TimeProviders\NtpClient","SpecialPollInterval",0x00010001,14400
+; The Workstation and Server services (svchost -k netsvcs): what
+; netapi32 asks of the computer (net config, net share, net session).
+; Started on demand ("net start workstation", "net start server"): no
+; everyday program needs them
+HKLM,"SYSTEM\CurrentControlSet\Services\LanmanWorkstation","Type",0x00010001,0x20
+HKLM,"SYSTEM\CurrentControlSet\Services\LanmanWorkstation","Start",0x00010001,3
+HKLM,"SYSTEM\CurrentControlSet\Services\LanmanWorkstation","ErrorControl",0x00010001,1
+HKLM,"SYSTEM\CurrentControlSet\Services\LanmanWorkstation","Group",0x00000000,"NetworkProvider"
+HKLM,"SYSTEM\CurrentControlSet\Services\LanmanWorkstation","ImagePath",0x00020000,"%SystemRoot%\system32\svchost.exe -k netsvcs"
+HKLM,"SYSTEM\CurrentControlSet\Services\LanmanWorkstation","ObjectName",0x00000000,"LocalSystem"
+HKLM,"SYSTEM\CurrentControlSet\Services\LanmanWorkstation","DisplayName",0x00000000,"Workstation"
+HKLM,"SYSTEM\CurrentControlSet\Services\LanmanWorkstation","Description",0x00000000,"Answers the network calls about this computer and its user"
+HKLM,"SYSTEM\CurrentControlSet\Services\LanmanWorkstation\Parameters","ServiceDll",0x00020000,"%SystemRoot%\system32\wkssvc.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\LanmanServer","Type",0x00010001,0x20
+HKLM,"SYSTEM\CurrentControlSet\Services\LanmanServer","Start",0x00010001,3
+HKLM,"SYSTEM\CurrentControlSet\Services\LanmanServer","ErrorControl",0x00010001,1
+HKLM,"SYSTEM\CurrentControlSet\Services\LanmanServer","Group",0x00000000,"NetworkProvider"
+HKLM,"SYSTEM\CurrentControlSet\Services\LanmanServer","ImagePath",0x00020000,"%SystemRoot%\system32\svchost.exe -k netsvcs"
+HKLM,"SYSTEM\CurrentControlSet\Services\LanmanServer","ObjectName",0x00000000,"LocalSystem"
+HKLM,"SYSTEM\CurrentControlSet\Services\LanmanServer","DisplayName",0x00000000,"Server"
+HKLM,"SYSTEM\CurrentControlSet\Services\LanmanServer","Description",0x00000000,"Answers the network calls about this computer's server and shares"
+HKLM,"SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters","ServiceDll",0x00020000,"%SystemRoot%\system32\srvsvc.dll"
 ; Time zones. UTC, the neutral one, is missing from the list of
 ; hivesft.inf: added. Brasilia has had no daylight saving time since 2019
 ; (the list still moves it an hour ahead from November to February).
@@ -163,6 +185,8 @@ HKLM,"SYSTEM\CurrentControlSet\Control\TimeZoneInformation","TimeZoneKeyName",0x
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SvcHost","netsvcs",0x00010008,"DHCP"
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SvcHost","netsvcs",0x00010008,"DnsCache"
 HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SvcHost","netsvcs",0x00010008,"W32Time"
+HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SvcHost","netsvcs",0x00010008,"LanmanWorkstation"
+HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\SvcHost","netsvcs",0x00010008,"LanmanServer"
 
 [DcNetwork.Crypto]
 ; rsaenh.dll, the cryptographic service provider of CryptAcquireContext

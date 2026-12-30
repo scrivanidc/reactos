@@ -47,6 +47,7 @@ QuickLaunchShortcuts=26, Microsoft\Internet Explorer\Quick Launch
 %SystemRoot%\system32\sheet.exe, %SHEET_TITLE%, %SHEET_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
 %SystemRoot%\system32\slides.exe, %SLIDES_TITLE%, %SLIDES_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
 %SystemRoot%\system32\mspaint.exe, %MSPAINT_TITLE%, %MSPAINT_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\system32\screenshot.exe, %SCREENSHOT_TITLE%, %SCREENSHOT_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
 
 [SystemToolsShortcuts]
 %SystemRoot%\system32\charmap.exe, %CHARMAP_TITLE%, %CHARMAP_DESC%, 0
@@ -130,6 +131,8 @@ QuickLaunchShortcuts=26, Microsoft\Internet Explorer\Quick Launch
 
 [Strings]
 ACCESSORIES=Accessories
+SCREENSHOT_TITLE=Screenshot
+SCREENSHOT_DESC=Save a picture of the screen to a file (Win+Print Screen)
 SYSTOOLS=System Tools
 ACCESSIBILITY=Accessibility
 ENTERTAINMENT=Entertainment

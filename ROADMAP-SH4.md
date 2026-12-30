@@ -807,6 +807,40 @@ PORTING-SH4.md, history in `git log`):
   - sh4_accessory FILE (notepad++.exe). In Programs, its shortcut.
   - The first-chance access violations of a session are in kernel32's
     FindResource (wine/res.c), which catches them as on Windows.
+* Stage 8, the ReactOS classics, first batch (console-confirmed, ELF
+  reactos20261230_1536, tag console-ok-stage8-classics): the screen
+  savers of rosapps (mazescr, starfield, circles, blankscr, matrix) and
+  the console utilities: net, sc, shutdown, logoff, runas, whoami,
+  systeminfo, findstr, cacls, subst, expand (with lz32.dll), extrac32,
+  label, whois, finger, uptime, cat, tee, touch, screenshot (help.exe
+  was there). New DLLs: netapi32 (220 KB), samlib (72 KB), lz32, netmsg
+  (net.exe's messages, English only: 186 KB in place of 1.4 MB with the
+  eight languages of dll/win32/netmsg).
+  - The Workstation and Server services (wkssvc.dll, srvsvc.dll) in
+    svchost -k netsvcs, started on demand (dcnet.inf): net config and
+    net share call them; net user and net start/stop do without them.
+  - wkssvc: a system that skipped the second stage of setup has no
+    primary domain (syssetup's SetPrimaryDomain), and NetrWkstaGetInfo
+    took wcslen of its null name (an access violation in svchost):
+    ServiceInit joins WORKGROUP when it is empty, the name is copied by
+    its length.
+  - net.exe: EnumServicesStatusW reports a small buffer as
+    ERROR_MORE_DATA (net start said "Error: 234"); net start and net stop
+    take a display name too ("net start workstation"); net user names
+    the local computer when the Server service is stopped.
+  - msvcrt's _findfirst fills a _finddata_t of 32-bit times (Wine's
+    headers), the SDK's io.h declares it with a 64-bit time_t: findstr
+    read its file names at the wrong offset (built with
+    _USE_32BIT_TIME_T); NetSurf's dirent goes through _findfirst32 and
+    _findnext32.
+  - The computer's name: ReactOS's placeholder COMPUTERNAME becomes
+    DREAMCAST (dcwin32; a name the user gives stays).
+  - Win+Print Screen runs screenshot.exe (explorer's hot keys; the held
+    key's repeats ignored for a second, one screenshot.exe at a time),
+    Print Screen copies the screen to the clipboard (win32k); the
+    Screenshot shortcut in Accessories.
+  - Upstream limits seen: net config server and net share reach
+    NetrServerTransportEnum and NetrShareEnum, unimplemented in srvsvc.
 
 ### Open issues (found in the stage 3 tests)
 
@@ -1053,9 +1087,27 @@ source, a plain Win32 user interface (no MFC, DirectX, SDL, GTK or Qt),
       controller and joy.cpl (Game Controllers)
    4. user accounts: usrmgr.cpl (Users and Groups), over lsass and samsrv
    5. a web server: roshttpd (rosapps, in C++)
-6. A PDF reader, the most workable one (MuPDF's own Win32 viewer, in C,
+6. Emulators of the 8-bit consoles (decided 2026-12-30), after the
+   controller driver of item 5.3, which they use. One Win32 front end
+   of our own shared by the four cores: the frame drawn in RGB565, the
+   screen's own format, so that it takes the store queue path, scaled
+   2x by the program (no GDI stretching); the sound on waveOut at
+   22050 Hz, the emulation paced by it; the keyboard and the controller
+   (joyGetPosEx); the cores built with -O2. The games are the user's
+   own on the card (none is shipped); tested with free homebrew ROMs.
+   In this order, each measured (frames per second) before the next:
+   1. Master System and Game Gear: SMS Plus (C)
+   2. NES: InfoNES or another light core (C), not the accurate ones
+      (Nestopia, Mesen)
+   3. Game Boy: gnuboy (C)
+   4. Atari 2600: an old Stella (1.x or 2.x, C++98, fits STLport); its
+      TIA is emulated at every color clock, the heaviest of the four
+   Doom's GDI back end draws 32 bpp to the 16 bpp screen (EngBitBlt's
+   generic conversion), which may explain much of its 6 fps: to measure
+   with the front end's numbers
+7. A PDF reader, the most workable one (MuPDF's own Win32 viewer, in C,
    or an old SumatraPDF, in C++)
-7. Last (decided 2026-12-30): NTVDM, the DOS programs from cmd
+8. Last (decided 2026-12-30): NTVDM, the DOS programs from cmd
    (subsystems/mvdm). Its CPU is Fast486, an interpreter in portable C,
    so it builds for the SH-4; the 16-bit BIOS and DOS parts need an x86
    assembler and come prebuilt from the host. VGA through the console's
@@ -1067,7 +1119,8 @@ Acceptance: each program starts from its shortcut and does its main job
 transfer; a Lua script; a sheet with formulas saved and
 opened again; a slide show; a screen saver, a .vbs script, the controller
 in Game Controllers, a new user logged on, a page served to a browser;
-a PDF page read; a DOS program run from cmd).
+a homebrew game played with the controller on each emulator; a PDF page
+read; a DOS program run from cmd).
 
 ## Stage 9: Leftovers and polish
 

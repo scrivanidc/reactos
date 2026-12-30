@@ -67,6 +67,46 @@ NetpJoinWorkgroup(
 }
 
 
+/* A system that did not go through the second stage of setup (syssetup's
+   SetPrimaryDomain) has no primary domain: it gets the work group setup
+   gives */
+VOID
+NetpCheckWorkgroup(VOID)
+{
+    LSA_OBJECT_ATTRIBUTES ObjectAttributes;
+    PPOLICY_PRIMARY_DOMAIN_INFO PrimaryDomainInfo = NULL;
+    LSA_HANDLE PolicyHandle = NULL;
+    BOOL bEmpty = FALSE;
+    NTSTATUS Status;
+
+    ZeroMemory(&ObjectAttributes, sizeof(LSA_OBJECT_ATTRIBUTES));
+    ObjectAttributes.Length = sizeof(LSA_OBJECT_ATTRIBUTES);
+
+    Status = LsaOpenPolicy(NULL,
+                           &ObjectAttributes,
+                           POLICY_VIEW_LOCAL_INFORMATION,
+                           &PolicyHandle);
+    if (!LSA_SUCCESS(Status))
+        return;
+
+    Status = LsaQueryInformationPolicy(PolicyHandle,
+                                       PolicyPrimaryDomainInformation,
+                                       (PVOID*)&PrimaryDomainInfo);
+    if (LSA_SUCCESS(Status))
+    {
+        bEmpty = (PrimaryDomainInfo->Name.Length == 0);
+        LsaFreeMemory(PrimaryDomainInfo);
+    }
+    LsaClose(PolicyHandle);
+
+    if (bEmpty)
+    {
+        ERR("No primary domain: joining WORKGROUP (status %lu)\n",
+            NetpSetPrimaryDomain(L"WORKGROUP"));
+    }
+}
+
+
 NET_API_STATUS
 NetpGetJoinInformation(
     _Out_ LPWSTR *NameBuffer,
