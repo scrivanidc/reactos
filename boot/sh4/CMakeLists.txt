@@ -208,6 +208,9 @@ add_subdirectory(slides)
 # The 7-Zip File Manager, from external sources (stage 8): DC_7ZIP_MODULES,
 # programs of System32
 add_subdirectory(7zip)
+# Notepad++, from external sources (stage 8): \SystemRoot\Notepad++ with
+# DC_NPP_FILES
+add_subdirectory(notepadpp)
 set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     advapi32 gdi32 user32 winsrv framebuf kbdus ntdll_vista kernel32_vista
     msvcrt cmd msimg32 version usp10 imm32 uxtheme comctl32 dcatl
@@ -426,6 +429,15 @@ foreach(MODULE ${DC_PUZZLES_MODULES})
          COMMAND ${CMAKE_COMMAND} -E copy ${MODULE_PE} ${DC_OUTPUT_DIR}/sdcard/ReactOS/Puzzles/)
     list(APPEND DC_SDCARD_MODULE_TARGETS ${MODULE}_pe)
 endforeach()
+# Notepad++ (boot/sh4/notepadpp) with its configuration files
+if(TARGET npp_pe)
+    get_property(DC_NPP_PE GLOBAL PROPERTY SH4_PE_npp)
+    list(APPEND DC_SDCARD_MODULE_COMMANDS
+         COMMAND ${CMAKE_COMMAND} -E make_directory ${DC_OUTPUT_DIR}/sdcard/ReactOS/Notepad++
+         COMMAND ${CMAKE_COMMAND} -E copy ${DC_NPP_PE} ${DC_NPP_FILES}
+                 ${DC_OUTPUT_DIR}/sdcard/ReactOS/Notepad++/)
+    list(APPEND DC_SDCARD_MODULE_TARGETS npp_pe)
+endif()
 # WinBoard, and Fairy-Max in its Fairy-Max folder with fmax.ini
 if(TARGET winboard_pe AND TARGET fmax_pe)
     get_property(DC_WINBOARD_PE GLOBAL PROPERTY SH4_PE_winboard)

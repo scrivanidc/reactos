@@ -1,0 +1,227 @@
+diff --git a/PowerEditor/src/MISC/Process/Process.cpp b/PowerEditor/src/MISC/Process/Process.cpp
+index 855d262..e3d6dd7 100644
+--- a/PowerEditor/src/MISC/Process/Process.cpp
++++ b/PowerEditor/src/MISC/Process/Process.cpp
+@@ -17,7 +17,7 @@
+ 
+ #include "precompiledHeaders.h"
+ #include "Parameters.h"
+-#include "process.h"
++#include "Process.h"
+ 
+ 
+ void Process::run()
+diff --git a/PowerEditor/src/Parameters.h b/PowerEditor/src/Parameters.h
+index b49f021..c83893e 100644
+--- a/PowerEditor/src/Parameters.h
++++ b/PowerEditor/src/Parameters.h
+@@ -1089,7 +1089,7 @@ public :
+         _list.push_back(pair<generic_string, bool>(fn, isInBL));
+     };
+ private :
+-    vector<pair<generic_string, bool>>_list;
++    vector<pair<generic_string, bool> > _list;
+ };
+ 
+ const int NB_LANG = 80;
+diff --git a/PowerEditor/src/ScitillaComponent/Buffer.h b/PowerEditor/src/ScitillaComponent/Buffer.h
+index eb3ef2a..75ac4aa 100644
+--- a/PowerEditor/src/ScitillaComponent/Buffer.h
++++ b/PowerEditor/src/ScitillaComponent/Buffer.h
+@@ -23,6 +23,7 @@
+ #endif// UTF8_16_H
+ 
+ class Buffer;
++class Notepad_plus;
+ typedef Buffer * BufferID;	//each buffer has unique ID by which it can be retrieved
+ #define BUFFER_INVALID	(BufferID)0
+ 
+diff --git a/PowerEditor/src/ScitillaComponent/ScintillaEditView.cpp b/PowerEditor/src/ScitillaComponent/ScintillaEditView.cpp
+index 2ef6ca5..76c6ff8 100644
+--- a/PowerEditor/src/ScitillaComponent/ScintillaEditView.cpp
++++ b/PowerEditor/src/ScitillaComponent/ScintillaEditView.cpp
+@@ -19,6 +19,7 @@
+ #include "precompiledHeaders.h"
+ #include "ScintillaEditView.h"
+ #include "Parameters.h"
++#include <stdexcept>
+ 
+ 
+ // initialize the static variable
+@@ -32,7 +33,13 @@ TCHAR * getSciLexerFullPathName(TCHAR * moduleFileName, size_t len){
+ };
+ 
+ TCHAR moduleFileName[1024];
++#ifdef NPP_STATIC_SCINTILLA
++// Scintilla is linked into the program: its window classes are registered
++// by the first view (init)
++HINSTANCE ScintillaEditView::_hLib = NULL;
++#else
+ HINSTANCE ScintillaEditView::_hLib = ::LoadLibrary(getSciLexerFullPathName(moduleFileName, 1024));
++#endif
+ int ScintillaEditView::_refCount = 0;
+ UserDefineDialog ScintillaEditView::_userDefineDlg;
+ 
+@@ -151,9 +158,13 @@ int getNbDigits(int aNum, int base)
+ 
+ void ScintillaEditView::init(HINSTANCE hInst, HWND hPere)
+ {
++#ifdef NPP_STATIC_SCINTILLA
++	if (!_hLib && Scintilla_RegisterClasses(::GetModuleHandle(NULL)))
++		_hLib = ::GetModuleHandle(NULL);
++#endif
+ 	if (!_hLib)
+ 	{
+-		throw std::exception("ScintillaEditView::init : SCINTILLA ERROR - Can not load the dynamic library");
++		throw std::runtime_error("ScintillaEditView::init : SCINTILLA ERROR - Can not load the dynamic library");
+ 	}
+ 
+ 	Window::init(hInst, hPere);
+@@ -170,7 +181,7 @@ void ScintillaEditView::init(HINSTANCE hInst, HWND hPere)
+ 
+ 	if (!_hSelf)
+ 	{
+-		throw std::exception("ScintillaEditView::init : CreateWindowEx() function return null");
++		throw std::runtime_error("ScintillaEditView::init : CreateWindowEx() function return null");
+ 	}
+ 
+ 	_pScintillaFunc = (SCINTILLA_FUNC)::SendMessage(_hSelf, SCI_GETDIRECTFUNCTION, 0, 0);
+@@ -180,12 +191,12 @@ void ScintillaEditView::init(HINSTANCE hInst, HWND hPere)
+ 
+ 	if (!_pScintillaFunc)
+ 	{
+-		throw std::exception("ScintillaEditView::init : SCI_GETDIRECTFUNCTION message failed");
++		throw std::runtime_error("ScintillaEditView::init : SCI_GETDIRECTFUNCTION message failed");
+ 	}
+ 
+ 	if (!_pScintillaPtr)
+ 	{
+-		throw std::exception("ScintillaEditView::init : SCI_GETDIRECTPOINTER message failed");
++		throw std::runtime_error("ScintillaEditView::init : SCI_GETDIRECTPOINTER message failed");
+ 	}
+ 
+     execute(SCI_SETMARGINMASKN, _SC_MARGE_FOLDER, SC_MASK_FOLDERS);
+@@ -2226,7 +2237,7 @@ pair<int, int> ScintillaEditView::getSelectionLinesRange() const
+     range.first = execute(SCI_LINEFROMPOSITION, start);
+     range.second = execute(SCI_LINEFROMPOSITION, end);
+     if (range.first > range.second)
+-        range.swap(range);
++        std::swap(range.first, range.second);
+     return range;
+ }
+ 
+diff --git a/PowerEditor/src/ScitillaComponent/ScintillaEditView.h b/PowerEditor/src/ScitillaComponent/ScintillaEditView.h
+index 4c857ea..3aecee2 100644
+--- a/PowerEditor/src/ScitillaComponent/ScintillaEditView.h
++++ b/PowerEditor/src/ScitillaComponent/ScintillaEditView.h
+@@ -162,7 +162,7 @@ struct ColumnModeInfo {
+ // SortClass for vector<ColumnModeInfo>
+ // sort in _order : increased order
+ struct SortInSelectOrder {
+-	bool operator() (ColumnModeInfo & l, ColumnModeInfo & r) {
++	bool operator() (const ColumnModeInfo & l, const ColumnModeInfo & r) const {
+ 		return (l._order < r._order);
+ 	}
+ };
+@@ -171,7 +171,7 @@ struct SortInSelectOrder {
+ // SortClass for vector<ColumnModeInfo>
+ // sort in _selLpos : increased order
+ struct SortInPositionOrder {
+-	bool operator() (ColumnModeInfo & l, ColumnModeInfo & r) {
++	bool operator() (const ColumnModeInfo & l, const ColumnModeInfo & r) const {
+ 		return (l._selLpos < r._selLpos);
+ 	}
+ };
+@@ -204,7 +204,9 @@ public:
+ 
+ 		if ((!_refCount)&&(_hLib))
+ 		{
++#ifndef NPP_STATIC_SCINTILLA
+ 			::FreeLibrary(_hLib);
++#endif
+ 
+ 			for (BufferStyleMap::iterator it(_hotspotStyles.begin()); it != _hotspotStyles.end(); ++it ) 
+ 			{
+diff --git a/PowerEditor/src/WinControls/Preference/preferenceDlg.cpp b/PowerEditor/src/WinControls/Preference/preferenceDlg.cpp
+index 0d0b527..46b32f5 100644
+--- a/PowerEditor/src/WinControls/Preference/preferenceDlg.cpp
++++ b/PowerEditor/src/WinControls/Preference/preferenceDlg.cpp
+@@ -30,7 +30,7 @@ const int BORDERWIDTH_INTERVAL = 1;
+ 
+ // This int encoding array is built from "EncodingUnit encodings[]" (see EncodingMapper.cpp)
+ // And DefaultNewDocDlg will use "int encoding array" to get more info from "EncodingUnit encodings[]"
+-int encodings[] = {
++static int encodings[] = {
+ 	1250, 
+ 	1251, 
+ 	1252, 
+diff --git a/PowerEditor/src/notepad++.exe.manifest b/PowerEditor/src/notepad++.exe.manifest
+index c80f585..3e09e9d 100644
+--- a/PowerEditor/src/notepad++.exe.manifest
++++ b/PowerEditor/src/notepad++.exe.manifest
+@@ -3,7 +3,7 @@
+                  manifestVersion="1.0">
+ <assemblyIdentity
+     version="1.0.0.0"
+-    processorArchitecture="X86"
++    processorArchitecture="*"
+     name="Notepad++"
+     type="win32"
+ />
+@@ -14,7 +14,7 @@
+             type="win32"
+             name="Microsoft.Windows.Common-Controls"
+             version="6.0.0.0"
+-            processorArchitecture="X86"
++            processorArchitecture="*"
+             publicKeyToken="6595b64144ccf1df"
+             language="*"
+         />
+diff --git a/scintilla/lexers/LexObjC.cxx b/scintilla/lexers/LexObjC.cxx
+index eb36db7..220a34e 100644
+--- a/scintilla/lexers/LexObjC.cxx
++++ b/scintilla/lexers/LexObjC.cxx
+@@ -27,6 +27,10 @@
+ #include "Scintilla.h"
+ #include "SciLexer.h"
+ 
++#ifdef SCI_NAMESPACE
++using namespace Scintilla;
++#endif
++
+ #define KEYWORD_BOXHEADER 1
+ #define KEYWORD_FOLDCONTRACTED 2
+ 
+diff --git a/scintilla/lexers/LexSearchResult.cxx b/scintilla/lexers/LexSearchResult.cxx
+index 6742f62..27be2c6 100644
+--- a/scintilla/lexers/LexSearchResult.cxx
++++ b/scintilla/lexers/LexSearchResult.cxx
+@@ -39,8 +39,12 @@
+ #include "CharacterSet.h"
+ #include "LexerModule.h"
+ 
++#ifdef SCI_NAMESPACE
++using namespace Scintilla;
++#endif
++
+ // The following definitions are a copy of the ones in FindReplaceDlg.h
+-static enum { searchHeaderLevel = SC_FOLDLEVELBASE + 1, fileHeaderLevel, resultLevel };
++enum { searchHeaderLevel = SC_FOLDLEVELBASE + 1, fileHeaderLevel, resultLevel };
+ 
+ 
+ static inline bool AtEOL(Accessor &styler, unsigned int i) {
+diff --git a/scintilla/lexers/LexUser.cxx b/scintilla/lexers/LexUser.cxx
+index b16f9d7..bfb2e74 100644
+--- a/scintilla/lexers/LexUser.cxx
++++ b/scintilla/lexers/LexUser.cxx
+@@ -36,6 +36,10 @@ Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
+ #include "CharClassify.h"
+ #include "LexerModule.h"
+ 
++#ifdef SCI_NAMESPACE
++using namespace Scintilla;
++#endif
++
+ #define KEYWORD_BOXHEADER 1
+ #define KEYWORD_FOLDCONTRACTED 2
+ 

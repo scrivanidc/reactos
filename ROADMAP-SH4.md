@@ -779,6 +779,34 @@ PORTING-SH4.md, history in `git log`):
     only, so a port's C files keep the C headers.
   - In Programs, its shortcut; .7z opens in it (dcnet.inf), .zip stays
     with the compressed folders of zipfldr.
+* Stage 8, Notepad++ (console-confirmed, ELF reactos20261230_1111, tag
+  console-ok-stage8-npp): Notepad++ 5.9.8, the last 5.x
+  (\SystemRoot\Notepad++\notepad++.exe, 3.3 MB, with its configuration
+  files and doLocalConf.xml: its settings and session stay in that
+  folder). Tabs, syntax highlighting with all the lexers, find and
+  replace, the Preferences and the Style Configurator, the session
+  opened again.
+  - boot/sh4/notepadpp: prepare.sh fetches the v5.9.8 tag into
+    ~/reactos-dc-ext, makes a commit for the GNU tools (its UTF-16
+    source as UTF-8, forward slashes in the file names of the resource
+    scripts) and applies patches/npp-5.9.8.patch. mknppsrc.py reads the
+    sources, the resource scripts and the include directories of the
+    Unicode Release configuration of its Visual Studio project.
+  - Scintilla 2.27 is linked into the program in place of SciLexer.dll
+    (STATIC_BUILD, SCI_LEXER, SCI_NAMESPACE; its classes registered by
+    the first view, NPP_STATIC_SCINTILLA), -O2 for the component, -Os
+    for the lexers and Notepad++.
+  - include/nppsdk.h, before the precompiled header, gives what Visual
+    C++ gave it, as Notepad++'s own GCC build: std::runtime_error,
+    __try and __except taken out, the STATUS_* codes (STLport defines
+    WIN32_NO_STATUS), min and max of two types, DWL_MSGRESULT.
+    nppcompat.c: _fseeki64, _ftelli64 and _difftime64 (msvcrt of
+    Windows Vista). The patch: std::runtime_error for std::exception
+    with a message, const comparators, a ">>" of a template, two names
+    MSVC tells apart by their type, the manifest for any processor.
+  - sh4_accessory FILE (notepad++.exe). In Programs, its shortcut.
+  - The first-chance access violations of a session are in kernel32's
+    FindResource (wine/res.c), which catches them as on Windows.
 
 ### Open issues (found in the stage 3 tests)
 

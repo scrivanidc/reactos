@@ -28,6 +28,7 @@ QuickLaunchShortcuts=26, Microsoft\Internet Explorer\Quick Launch
 %SystemRoot%\system32\putty.exe, %PUTTY_TITLE%, %PUTTY_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
 %SystemRoot%\system32\lua.exe, %LUA_TITLE%, %LUA_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
 %SystemRoot%\system32\7zFM.exe, %SEVENZIP_TITLE%, %SEVENZIP_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\Notepad++\notepad++.exe, %NPP_TITLE%, %NPP_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
 
 [AdminToolsShortcuts]
 %SystemRoot%\system32\servman.exe, %SERVMAN_TITLE%, %SERVMAN_DESC%, 0
@@ -153,6 +154,8 @@ LUA_TITLE=Lua
 LUA_DESC=Lua 5.5 interpreter
 SEVENZIP_TITLE=7-Zip File Manager
 SEVENZIP_DESC=Open, extract and make archives (7z, zip, tar, gz, rar, iso)
+NPP_TITLE=Notepad++
+NPP_DESC=Edit text and source code, with syntax highlighting and tabs
 SHEET_TITLE=Spreadsheet
 SHEET_DESC=Sheets of cells with formulas
 SLIDES_TITLE=Presentation

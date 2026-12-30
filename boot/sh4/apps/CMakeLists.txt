@@ -289,13 +289,14 @@ sh4_pe_module(getuname
 # Accessories (ROADMAP-SH4.md stage 2). Each program is an upstream
 # directory of base/applications built unchanged: sh4_accessory(<name>
 # <directory> <entry> [CXX] [SOURCES ...] [DEFINITIONS ...] [LIBRARIES ...]
-# IMPORTS ... [DELAY_IMPORTS ...] [RC <.rc file>]). SOURCES replaces the
-# source list of the upstream CMakeLists.txt, for one that names its files
-# in add_executable; RC defaults to rsrc.rc. The entry point is the GUI
+# IMPORTS ... [DELAY_IMPORTS ...] [RC <.rc files>] [FILE <file name>]).
+# SOURCES replaces the source list of the upstream CMakeLists.txt, for one
+# that names its files in add_executable; RC defaults to rsrc.rc, FILE to
+# <name>.exe. The entry point is the GUI
 # startup of boot/sh4/cpprt (_wWinMainCRTStartup or _WinMainCRTStartup).
 #
 function(sh4_accessory NAME DIR ENTRY)
-    cmake_parse_arguments(ACC "CXX;EXCEPTIONS;OLDNAMES" "" "SOURCES;DEFINITIONS;LIBRARIES;IMPORTS;DELAY_IMPORTS;RC" ${ARGN})
+    cmake_parse_arguments(ACC "CXX;EXCEPTIONS;OLDNAMES" "FILE" "SOURCES;DEFINITIONS;LIBRARIES;IMPORTS;DELAY_IMPORTS;RC" ${ARGN})
     # EXCEPTIONS: C++ with exceptions and RTTI (boot/sh4/cpprt)
     # OLDNAMES: the old C runtime names (isatty), as sh4_pe_module has them
     set(_cxx_objects)
@@ -334,8 +335,11 @@ function(sh4_accessory NAME DIR ENTRY)
     if(ACC_OLDNAMES)
         set(_oldnames OLDNAMES)
     endif()
+    if(NOT ACC_FILE)
+        set(ACC_FILE ${NAME}.exe)
+    endif()
     sh4_pe_module(${NAME}
-        FILE ${NAME}.exe
+        FILE ${ACC_FILE}
         BASE 0x01000000
         ENTRY ${ENTRY}
         SUBSYSTEM windows
