@@ -1,0 +1,14 @@
+// ReactOS SH-4 port (boot/sh4/cpprt/include): the C++ form of a C header,
+// for STLport, found by its #include_next (sh4_cxx_exceptions)
+
+#pragma once
+
+#include <setjmp.h>
+
+#undef longjmp
+
+namespace std
+{
+    using ::jmp_buf;
+    using ::longjmp;
+}

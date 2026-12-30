@@ -269,7 +269,10 @@
 /*
 #define _STLP_USE_UNIX_IO
 */
+/* ReactOS SH-4 port: CreateFile and ReadFile, from stl/config/_reactos.h */
+#if !(defined (__GNUC__) && defined (_SH4_))
 #define _STLP_USE_STDIO_IO
+#endif
 /*
 #define _STLP_USE_WIN32_IO
  */

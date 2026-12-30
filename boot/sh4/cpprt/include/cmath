@@ -1,0 +1,10 @@
+// ReactOS SH-4 port (boot/sh4/cpprt/include): the C++ form of a C header,
+// for STLport, found by its #include_next (sh4_cxx_exceptions). Not ReactOS's own
+// <cmath>: STLport defines the float and long double forms itself.
+
+#pragma once
+#ifndef _CMATH_
+#define _CMATH_
+#endif
+
+#include <math.h>

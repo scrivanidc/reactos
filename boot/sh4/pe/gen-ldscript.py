@@ -11,6 +11,11 @@
 # one more page per image when mapped. This writes the default script with
 # them merged into .rdata.
 #
+# The unwind tables of C++ exceptions (.eh_frame) start at Sh4EhFrameBegin
+# and end with a 0, as crtbegin and crtend would make them, for
+# crtinit_sh4.c to register; the exception tables of the functions
+# (.gcc_except_table.<name>) go with them.
+#
 # C++ adds .data.<name> and .bss.<name> sections (the local statics of
 # inline functions, each in a COMDAT group) and the ATL$__a/m/z sections of
 # ATL's object map: they are merged into .data and .bss, the ATL ones in
@@ -36,7 +41,11 @@ ANCHOR = "*(SORT(.rdata$*))"
 ADDED = """
     *(.rodata)
     *(.rodata.*)
-    KEEP(*(.eh_frame*))"""
+    . = ALIGN(4);
+    _Sh4EhFrameBegin = .;
+    KEEP(*(.eh_frame*))
+    LONG(0)
+    KEEP(*(.gcc_except_table.*))"""
 DATA_ANCHOR = "*(SORT(.data$*))"
 CXX_DATA_ADDED = """
     *(.data.*)

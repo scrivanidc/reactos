@@ -30,6 +30,23 @@
 #    define _STLP_MSVC_LIB _MSC_VER
 #  elif defined __MINGW32__
 #    define _STLP_COMPILER "gcc"
+#  elif defined (__GNUC__) && defined (_SH4_)
+/* ReactOS SH-4 port (boot/sh4/cpprt): sh-elf-gcc on msvcrt.dll, with the
+   C++ runtime of GCC (libsupc++). The native headers come by #include_next
+   in the order of the include path: the C++ forms of the C headers
+   (boot/sh4/cpprt/include), ReactOS's C headers, then GCC's exception, new
+   and typeinfo; new_handler and terminate are in std. The float and long
+   double forms of the math functions are STLport's: _CMATH_ (set by
+   ReactOS's own <cmath>) keeps math.h from defining them too. The file
+   streams use CreateFile, ReadFile and WriteFile, as with MinGW */
+#    define _STLP_COMPILER "gcc"
+#    define _STLP_REACTOS_SH4 1
+#    define _STLP_USE_WIN32_IO 1
+#    define _STLP_HAS_INCLUDE_NEXT 1
+#    define _STLP_LITTLE_ENDIAN 1
+#    ifndef _CMATH_
+#      define _CMATH_
+#    endif
 #  else
 #    error "Unrecognized compiler for reactos!"
 #  endif
@@ -134,7 +151,9 @@
 // #  define _STLP_NO_RTTI 1
 
 // Define this if there is no native type_info definition
+#ifndef _STLP_REACTOS_SH4
 #  define _STLP_NO_TYPEINFO 1
+#endif
 
 // Uncomment if member template methods are not available
 // #  define _STLP_NO_MEMBER_TEMPLATES   1
@@ -290,11 +309,13 @@
 // We have no llabs, lldiv, etc.
 #define _STLP_NO_VENDOR_STDLIB_L
 
+#ifndef _STLP_REACTOS_SH4
 // new_handler is in global namespace
 #  define _STLP_GLOBAL_NEW_HANDLER
 
 // terminate function is in global namespace
 #define _STLP_VENDOR_TERMINATE_STD
+#endif
 
 // We don't want stlport to use its own namespace
 #define _STLP_NO_OWN_NAMESPACE

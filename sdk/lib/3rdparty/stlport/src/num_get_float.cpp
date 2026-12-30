@@ -28,7 +28,8 @@
 #endif
 
 #if defined (__linux__) || defined (__MINGW32__) || defined (__CYGWIN__) || \
-    defined (__BORLANDC__) || defined (__DMC__) || defined (__HP_aCC)
+    defined (__BORLANDC__) || defined (__DMC__) || defined (__HP_aCC) || \
+    defined (_STLP_REACTOS_SH4)
 
 #  if defined (__BORLANDC__)
 typedef unsigned int uint32_t;
@@ -104,7 +105,8 @@ typedef unsigned long uint32;
 typedef unsigned __int64 uint64;
 #  define ULL(x) x##Ui64
 #elif defined (__unix) || defined (__MINGW32__) || \
-      (defined (__DMC__) && (__LONGLONG)) || defined (__WATCOMC__)
+      (defined (__DMC__) && (__LONGLONG)) || defined (__WATCOMC__) || \
+      defined (_STLP_REACTOS_SH4)
 typedef uint32_t uint32;
 typedef uint64_t uint64;
 #  define ULL(x) x##ULL
@@ -476,7 +478,8 @@ static double _Stl_atod(char *buffer, ptrdiff_t ndigit, int dexp) {
 #endif
 
 #if defined (__linux__) || defined (__MINGW32__) || defined (__CYGWIN__) || \
-    defined (__BORLANDC__) || defined (__DMC__) || defined (__HP_aCC)
+    defined (__BORLANDC__) || defined (__DMC__) || defined (__HP_aCC) || \
+    defined (_STLP_REACTOS_SH4)
 
 template <class D, class IEEE, int M, int BIAS>
 D _Stl_atodT(char *buffer, ptrdiff_t ndigit, int dexp)
@@ -742,7 +745,8 @@ static double _Stl_string_to_double(const char *s) {
 #endif
 
 #if defined (__linux__) || defined (__MINGW32__) || defined (__CYGWIN__) || \
-    defined (__BORLANDC__) || defined (__DMC__) || defined (__HP_aCC)
+    defined (__BORLANDC__) || defined (__DMC__) || defined (__HP_aCC) || \
+    defined (_STLP_REACTOS_SH4)
 
 template <class D, class IEEE, int M, int BIAS>
 D _Stl_string_to_doubleT(const char *s)

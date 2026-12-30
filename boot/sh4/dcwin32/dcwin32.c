@@ -2141,6 +2141,7 @@ DcKeepShell(
 
 static BOOL DcPrepareServices(VOID);
 static VOID DcSetSystemSounds(_In_ HKEY Root, _In_ PCWSTR Prefix);
+static BOOL DcRemoveKbswitch(_In_ HKEY Root, _In_ PCWSTR Prefix);
 static VOID DcSetTrayIcons(VOID);
 static VOID DcSetShellIconDepth(VOID);
 
@@ -2155,6 +2156,7 @@ DcRunShell(VOID)
     DcMakeTempFolders();
     DcSetUserSettings();
     DcSetSystemSounds(HKEY_CURRENT_USER, L"");
+    DcRemoveKbswitch(HKEY_CURRENT_USER, L"");
     DcSetTrayIcons();
     DcSetShellIconDepth();
     DcLoadNamedPipes();
@@ -2437,6 +2439,29 @@ DcRegDeleteValue(
     }
     RegCloseKey(Key);
     return Deleted;
+}
+
+/*
+ * hivedef starts kbswitch.exe at logon (the Run key of each user): the
+ * keyboard layout switcher, not on the card. With one layout it has
+ * nothing to switch, and it would stay resident with a hook DLL (kbsdll)
+ * in every program with a window; explorer's Run only failed to start it.
+ * The value is taken away where it still holds hivedef's command, in the
+ * user's hive and in the template of a new user (Root and Prefix as for
+ * DcSetSystemSounds).
+ */
+static
+BOOL
+DcRemoveKbswitch(
+    _In_ HKEY Root,
+    _In_ PCWSTR Prefix)
+{
+    WCHAR KeyName[MAX_PATH];
+
+    lstrcpyW(KeyName, Prefix);
+    lstrcatW(KeyName, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+    return DcRegDeleteValue(Root, KeyName, L"kbswitch.exe",
+                            L"%SystemRoot%\\system32\\kbswitch.exe");
 }
 
 /*
@@ -3680,6 +3705,7 @@ DcPrepareLogon(VOID)
         RegCloseKey(Key);
     }
     DcSetSystemSounds(HKEY_USERS, L".DEFAULT\\");
+    Changed |= DcRemoveKbswitch(HKEY_USERS, L".DEFAULT\\");
 
     /* The user's locale, which winlogon needs; the profiles made before it
        was there get it too */
@@ -3986,6 +4012,7 @@ DcRunSessionShell(VOID)
             GetCurrentProcessId(), DcFreeKb());
     DcMakeTempFolders();
     DcSetSystemSounds(HKEY_CURRENT_USER, L"");
+    DcRemoveKbswitch(HKEY_CURRENT_USER, L"");
     DcSetTrayIcons();
     DcSetShellIconDepth();
     DcRegisterShell();

@@ -432,9 +432,10 @@ function(sh4_pe_module NAME)
     endif()
 
     # GCC writes the pure virtual entries of the vtables as weak references,
-    # which do not pull an archive member: ask for __cxa_pure_virtual
+    # which do not pull an archive member: ask for __cxa_pure_virtual (of
+    # sdk/lib/cpprt, or of libsupc++ for the modules with C++ exceptions)
     set(_undefined)
-    if("sh4_um_cpprt" IN_LIST M_LIBRARIES)
+    if("sh4_um_cpprt" IN_LIST M_LIBRARIES OR "sh4_supcxx" IN_LIST M_ARCHIVES)
         list(APPEND _undefined --undefined=___cxa_pure_virtual)
     endif()
     # The entry point may come from the archive (sh4_um_crtinit). It must

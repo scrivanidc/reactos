@@ -295,7 +295,17 @@ sh4_pe_module(getuname
 # startup of boot/sh4/cpprt (_wWinMainCRTStartup or _WinMainCRTStartup).
 #
 function(sh4_accessory NAME DIR ENTRY)
-    cmake_parse_arguments(ACC "CXX" "" "SOURCES;DEFINITIONS;LIBRARIES;IMPORTS;DELAY_IMPORTS;RC" ${ARGN})
+    cmake_parse_arguments(ACC "CXX;EXCEPTIONS" "" "SOURCES;DEFINITIONS;LIBRARIES;IMPORTS;DELAY_IMPORTS;RC" ${ARGN})
+    # EXCEPTIONS: C++ with exceptions and RTTI (boot/sh4/cpprt)
+    set(_cxx_objects)
+    set(_cxx_libraries sh4_um_crtinit)
+    set(_cxx_archives)
+    if(ACC_EXCEPTIONS)
+        set(ACC_CXX TRUE)
+        set(_cxx_objects ${SH4_CXX_EH_OBJECTS})
+        set(_cxx_libraries ${SH4_CXX_EH_LIBRARIES})
+        set(_cxx_archives ARCHIVES ${SH4_CXX_EH_ARCHIVES})
+    endif()
     if(ACC_SOURCES)
         set(_source ${ACC_SOURCES})
     elseif(ACC_CXX)
@@ -306,7 +316,9 @@ function(sh4_accessory NAME DIR ENTRY)
     add_library(sh4_${NAME}_objs OBJECT ${_source})
     target_compile_definitions(sh4_${NAME}_objs PRIVATE ${ACC_DEFINITIONS})
     target_include_directories(sh4_${NAME}_objs PRIVATE ${DIR} ${PSEH_INCLUDE})
-    if(ACC_CXX)
+    if(ACC_EXCEPTIONS)
+        sh4_cxx_exceptions(sh4_${NAME}_objs)
+    elseif(ACC_CXX)
         target_include_directories(sh4_${NAME}_objs PRIVATE ${CPP_INCLUDE})
     endif()
     set_target_properties(sh4_${NAME}_objs PROPERTIES SH4_USER_MODE TRUE)
@@ -322,8 +334,9 @@ function(sh4_accessory NAME DIR ENTRY)
         BASE 0x01000000
         ENTRY ${ENTRY}
         SUBSYSTEM windows
-        OBJECTS sh4_${NAME}_objs
-        LIBRARIES sh4_um_crtinit ${ACC_LIBRARIES}
+        OBJECTS sh4_${NAME}_objs ${_cxx_objects}
+        LIBRARIES ${_cxx_libraries} ${ACC_LIBRARIES}
+        ${_cxx_archives}
         IMPORTS ${ACC_IMPORTS}
         ${_delay}
         RESOURCES ${ACC_RC})

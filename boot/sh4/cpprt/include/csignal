@@ -1,0 +1,16 @@
+// ReactOS SH-4 port (boot/sh4/cpprt/include): the C++ form of a C header,
+// for STLport, found by its #include_next (sh4_cxx_exceptions)
+
+#pragma once
+
+#include <signal.h>
+
+#undef raise
+#undef signal
+
+namespace std
+{
+    using ::sig_atomic_t;
+    using ::raise;
+    using ::signal;
+}

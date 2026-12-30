@@ -731,6 +731,34 @@ PORTING-SH4.md, history in `git log`):
   session at 16 bits: the desktop, the Start menu, the keyboard and the
   mouse, in a window with scroll bars. 1564 KB free after the session,
   as before it.
+* Stage 8, C++ foundation (console-confirmed, ELF reactos20261230_0038,
+  tag console-ok-stage8-cxx): C++ exceptions, RTTI and the STL for the
+  user-mode modules, in C++98.
+  - Exceptions: the toolchain's libsupc++ and libgcc's DWARF unwinder,
+    linked into each module that uses them (sh4_cxx_exceptions,
+    sh4_accessory EXCEPTIONS). cpprt/cxxeh_sh4.cpp gives them the
+    KallistiOS thread calls they expect (mutexes, condition variables,
+    once, keys) on Win32, a getenv for the emergency pool and the
+    terminate handler (the message on the console, or in a message box
+    for a GUI program, then abort). crtinit_sh4.c (sh4_um_crtinit_eh)
+    registers the module's .eh_frame, gathered by the linker script from
+    Sh4EhFrameBegin to a 0, before the constructors.
+  - sh-pe-ld leaves R_SH_REL32 unapplied, so the unwind tables use
+    absolute pointers: -fno-dwarf2-cfi-asm for our code, pe/fix-ehframe.py
+    on copies of libsupc++ and libgcc (the CIE encodings lose pcrel, the
+    relocations become R_SH_DIR32; the base relocations follow).
+  - The STL: STLport from sdk/lib/3rdparty/stlport (the toolchain's
+    libstdc++ has a 4-byte wchar_t), with Win32 file IO and the native
+    exceptions, linked statically (sh4_um_stlport); cpprt/include has the
+    <cxxx> headers it needs over our CRT.
+  - cpprt/tests: cxxtest.exe (14 checks: throw and catch, destructors on
+    unwinding, rethrow, bad_alloc, nothrow new, dynamic_cast, local
+    statics, two threads; 650 ms for 1000 throws; `cxxtest terminate`)
+    and stltest.exe (14 checks: containers, algorithms, strings,
+    wstring, stringstreams, fstream, cout; 60 ms to sort 20000
+    numbers).
+  - dcwin32 removes kbswitch.exe from the Run key of the user and of
+    .DEFAULT (one keyboard layout on the Dreamcast).
 
 ### Open issues (found in the stage 3 tests)
 

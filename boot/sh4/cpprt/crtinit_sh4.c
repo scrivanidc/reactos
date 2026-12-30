@@ -33,6 +33,22 @@ typedef struct _SH4_CRT_EXIT_ENTRY
 
 extern SH4_CRT_CONSTRUCTOR __CTOR_LIST__[];
 
+/*
+ * The C++ exceptions (cxxeh_sh4.cpp): in the modules built with them
+ * (sh4_um_crtinit_eh, SH4_CRT_EH), the unwind tables of the module, from
+ * Sh4EhFrameBegin (the linker script, gen-ldscript.py) to a 0, go to the
+ * unwinder of libgcc before the constructors run and leave it after the
+ * destructors. (The PE linker does not leave a weak reference null.)
+ */
+#ifdef SH4_CRT_EH
+extern const char Sh4EhFrameBegin[];
+void __register_frame_info(const void *Begin, void *Object);
+void *__deregister_frame_info(const void *Begin);
+/* The unwinder's struct object (unwind-dw2-fde.h, seven words in GCC 15) */
+static void *Sh4CrtEhObject[16];
+static BOOL Sh4CrtEhRegistered;
+#endif
+
 void *__dso_handle = &__dso_handle;
 
 static PSH4_CRT_EXIT_ENTRY volatile Sh4CrtExitList;
@@ -70,6 +86,11 @@ Sh4CrtInitialize(VOID)
         return;
     Sh4CrtInitialized = TRUE;
 
+#ifdef SH4_CRT_EH
+    __register_frame_info(Sh4EhFrameBegin, Sh4CrtEhObject);
+    Sh4CrtEhRegistered = TRUE;
+#endif
+
     while (__CTOR_LIST__[Count + 1])
         Count++;
     while (Count)
@@ -94,4 +115,12 @@ Sh4CrtTerminate(VOID)
             HeapFree(GetProcessHeap(), 0, Entry);
         }
     }
+
+#ifdef SH4_CRT_EH
+    if (Sh4CrtEhRegistered)
+    {
+        Sh4CrtEhRegistered = FALSE;
+        __deregister_frame_info(Sh4EhFrameBegin);
+    }
+#endif
 }
