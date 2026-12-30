@@ -133,10 +133,20 @@ set(SH4_CXX_EH_ARCHIVES sh4_supcxx sh4_gcc_eh CACHE INTERNAL "")
 # (-I, not -isystem, whose directories come after ReactOS's), so the
 # warnings of its templates are left out.
 function(sh4_cxx_exceptions TARGET)
-    target_include_directories(${TARGET} BEFORE PRIVATE ${SH4_STLPORT_INCLUDE})
+    # The C files of the target (a port's own C code) keep the C headers:
+    # STLport's wrappers of them expect C++. BEFORE puts each one first:
+    # the last one goes in first, so they keep their order
+    set(_dirs ${SH4_STLPORT_INCLUDE})
+    list(REVERSE _dirs)
+    foreach(_dir ${_dirs})
+        target_include_directories(${TARGET} BEFORE PRIVATE
+            "$<$<COMPILE_LANGUAGE:CXX>:${_dir}>")
+    endforeach()
     target_compile_definitions(${TARGET} PRIVATE ${SH4_STLPORT_DEFINITIONS})
-    target_compile_options(${TARGET} PRIVATE ${SH4_GXX_RUNTIME_OPTIONS}
-        -Wno-misleading-indentation)
+    foreach(_option ${SH4_GXX_RUNTIME_OPTIONS} -Wno-misleading-indentation)
+        target_compile_options(${TARGET} PRIVATE
+            "$<$<COMPILE_LANGUAGE:CXX>:${_option}>")
+    endforeach()
     set_target_properties(${TARGET} PROPERTIES WITH_CXX_EXCEPTIONS TRUE WITH_CXX_RTTI TRUE
         CXX_STANDARD 98 CXX_EXTENSIONS ON)
 endfunction()
@@ -146,6 +156,9 @@ list(FILTER _stlport_sources EXCLUDE REGEX "\\.h$")
 add_library(sh4_um_stlport OBJECT ${_stlport_sources}
     ${SH4_STLPORT_DIR}/src/cxa.c ${SH4_STLPORT_DIR}/src/c_locale.c)
 sh4_cxx_exceptions(sh4_um_stlport)
+# Its own C files (cxa.c, c_locale.c) are written for its headers too
+target_include_directories(sh4_um_stlport BEFORE PRIVATE
+    "$<$<COMPILE_LANGUAGE:C>:${REACTOS_SOURCE_DIR}/sdk/include/c++/stlport>")
 target_compile_definitions(sh4_um_stlport PRIVATE _STLP_USE_EXCEPTIONS _BUILD_STLPORT)
 target_compile_options(sh4_um_stlport PRIVATE -w -Wno-error)
 set_target_properties(sh4_um_stlport PROPERTIES SH4_USER_MODE TRUE)

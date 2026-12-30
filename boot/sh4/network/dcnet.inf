@@ -54,6 +54,12 @@ HKLM,"SOFTWARE\Classes\ReactOS.PowerPointPresentation\DefaultIcon","",0x00020000
 HKLM,"SOFTWARE\Classes\ReactOS.PowerPointPresentation\shell\open\command","",0x00020000,"""%SystemRoot%\system32\slides.exe"" ""%1"""
 HKLM,"SOFTWARE\Classes\ReactOS.PowerPointPresentation\shell\show","",0x00000000,"&Show"
 HKLM,"SOFTWARE\Classes\ReactOS.PowerPointPresentation\shell\show\command","",0x00020000,"""%SystemRoot%\system32\slides.exe"" /show ""%1"""
+; 7-Zip archives open in the 7-Zip File Manager (.zip stays with the
+; compressed folders of zipfldr)
+HKLM,"SOFTWARE\Classes\.7z","",0x00000000,"ReactOS.7zArchive"
+HKLM,"SOFTWARE\Classes\ReactOS.7zArchive","",0x00000000,"7-Zip Archive"
+HKLM,"SOFTWARE\Classes\ReactOS.7zArchive\DefaultIcon","",0x00020000,"%SystemRoot%\system32\7zFM.exe,0"
+HKLM,"SOFTWARE\Classes\ReactOS.7zArchive\shell\open\command","",0x00020000,"""%SystemRoot%\system32\7zFM.exe"" ""%1"""
 
 [DcNetwork.Services]
 ; dcbba.sys: the Broadband Adapter (its device node, Root\DC_BBA, loads it)

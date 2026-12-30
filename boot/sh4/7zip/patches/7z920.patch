@@ -1,0 +1,108 @@
+diff --git a/CPP/7zip/Archive/Iso/IsoHandler.cpp b/CPP/7zip/Archive/Iso/IsoHandler.cpp
+index 9f78605..ea734cf 100755
+--- a/CPP/7zip/Archive/Iso/IsoHandler.cpp
++++ b/CPP/7zip/Archive/Iso/IsoHandler.cpp
+@@ -92,7 +92,7 @@ static void AddString(AString &s, const char *name, const Byte *p, int size)
+   }
+ }
+ 
+-#define ADD_STRING(n, v) AddString(s, n, vol. ## v, sizeof(vol. ## v))
++#define ADD_STRING(n, v) AddString(s, n, vol.v, sizeof(vol.v))
+ 
+ STDMETHODIMP CHandler::GetArchiveProperty(PROPID propID, PROPVARIANT *value)
+ {
+diff --git a/CPP/7zip/Bundles/Fm/StdAfx.h b/CPP/7zip/Bundles/Fm/StdAfx.h
+index a9ae92e..8bd4d79 100755
+--- a/CPP/7zip/Bundles/Fm/StdAfx.h
++++ b/CPP/7zip/Bundles/Fm/StdAfx.h
+@@ -3,10 +3,14 @@
+ #ifndef __STDAFX_H
+ #define __STDAFX_H
+ 
++#ifndef _WIN32_WINNT
+ #define _WIN32_WINNT 0x0400
++#endif
+ 
+ // it's for Windows NT supporting (MENUITEMINFOW)
++#ifndef WINVER
+ #define WINVER 0x0400
++#endif
+ 
+ #include <windows.h>
+ #include <stdio.h>
+diff --git a/CPP/7zip/Common/StreamObjects.cpp b/CPP/7zip/Common/StreamObjects.cpp
+index a18f1bc..d3544b4 100755
+--- a/CPP/7zip/Common/StreamObjects.cpp
++++ b/CPP/7zip/Common/StreamObjects.cpp
+@@ -78,7 +78,7 @@ Byte *CDynBufSeqOutStream::GetBufPtrForWriting(size_t addSize)
+ void CDynBufSeqOutStream::CopyToBuffer(CByteBuffer &dest) const
+ {
+   dest.SetCapacity(_size);
+-  memcpy(dest, _buffer, _size);
++  memcpy(dest, (const Byte *)_buffer, _size);
+ }
+ 
+ STDMETHODIMP CDynBufSeqOutStream::Write(const void *data, UInt32 size, UInt32 *processedSize)
+diff --git a/CPP/7zip/UI/Common/CompressCall2.cpp b/CPP/7zip/UI/Common/CompressCall2.cpp
+index 913afd8..b7cff5e 100755
+--- a/CPP/7zip/UI/Common/CompressCall2.cpp
++++ b/CPP/7zip/UI/Common/CompressCall2.cpp
+@@ -4,7 +4,7 @@
+ 
+ #include "Common/MyException.h"
+ 
+-#include "../../UI/common/ArchiveCommandLine.h"
++#include "../../UI/Common/ArchiveCommandLine.h"
+ 
+ #include "../../UI/GUI/BenchmarkDialog.h"
+ #include "../../UI/GUI/ExtractGUI.h"
+diff --git a/CPP/7zip/UI/FileManager/PanelOperations.cpp b/CPP/7zip/UI/FileManager/PanelOperations.cpp
+index 864f952..b8b7d79 100755
+--- a/CPP/7zip/UI/FileManager/PanelOperations.cpp
++++ b/CPP/7zip/UI/FileManager/PanelOperations.cpp
+@@ -451,7 +451,7 @@ void CPanel::ChangeComment()
+   comboDialog.Static = LangString(IDS_COMMENT2, 0x03020291);
+   if (comboDialog.Create(GetParent()) == IDCANCEL)
+     return;
+-  NCOM::CPropVariant propVariant = comboDialog.Value;
++  NCOM::CPropVariant propVariant = (const wchar_t *)comboDialog.Value;
+ 
+   HRESULT result = folderOperations->SetProperty(realIndex, kpidComment, &propVariant, NULL);
+   if (result != S_OK)
+diff --git a/CPP/Common/DynamicBuffer.h b/CPP/Common/DynamicBuffer.h
+index 2bd80ac..ed53363 100755
+--- a/CPP/Common/DynamicBuffer.h
++++ b/CPP/Common/DynamicBuffer.h
+@@ -20,7 +20,7 @@ template <class T> class CDynamicBuffer: public CBuffer<T>
+     size_t newCap = this->_capacity + delta;
+     if (newCap < delta)
+       newCap = this->_capacity + size;
+-    SetCapacity(newCap);
++    this->SetCapacity(newCap);
+   }
+ public:
+   CDynamicBuffer(): CBuffer<T>() {};
+@@ -31,7 +31,7 @@ public:
+     this->Free();
+     if (buffer._capacity > 0)
+     {
+-      SetCapacity(buffer._capacity);
++      this->SetCapacity(buffer._capacity);
+       memmove(this->_items, buffer._items, buffer._capacity * sizeof(T));
+     }
+     return *this;
+diff --git a/CPP/Windows/Control/PropertyPage.h b/CPP/Windows/Control/PropertyPage.h
+index 4687ed9..8412e60 100755
+--- a/CPP/Windows/Control/PropertyPage.h
++++ b/CPP/Windows/Control/PropertyPage.h
+@@ -15,8 +15,8 @@ class CPropertyPage: public CDialog
+ public:
+   CPropertyPage(HWND window = NULL): CDialog(window){};
+   
+-  void Changed() { PropSheet_Changed(GetParent(), (HWND)*this); }
+-  void UnChanged() { PropSheet_UnChanged(GetParent(), (HWND)*this); }
++  void Changed() { ::SendMessage(GetParent(), PSM_CHANGED, (WPARAM)(HWND)*this, 0); }
++  void UnChanged() { ::SendMessage(GetParent(), PSM_UNCHANGED, (WPARAM)(HWND)*this, 0); }
+ 
+   virtual bool OnNotify(UINT controlID, LPNMHDR lParam);
+ 

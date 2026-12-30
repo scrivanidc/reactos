@@ -759,6 +759,26 @@ PORTING-SH4.md, history in `git log`):
     numbers).
   - dcwin32 removes kbswitch.exe from the Run key of the user and of
     .DEFAULT (one keyboard layout on the Dreamcast).
+* Stage 8, 7-Zip (console-confirmed, ELF reactos20261230_0214, tag
+  console-ok-stage8-7zip): the 7-Zip File Manager 9.20 (7zFM.exe, 2.6 MB),
+  one program with the formats built in, as its Bundles/Fm makefile makes
+  it: it opens, tests and extracts 7z, zip, rar, tar, gz, bz2, iso, cab
+  and the others, and makes 7z, zip, tar, gz and bz2 archives; a broken
+  archive gives its message (the C++ exceptions of the foundation).
+  - boot/sh4/7zip: prepare.sh fetches the release into ~/reactos-dc-ext
+    and applies patches/7z920.patch (7 small fixes for GCC: template
+    base names, a token paste, two conversions, an include, the
+    _WIN32_WINNT of StdAfx.h, PropSheet_Changed). mk7zsrc.py reads the
+    sources from the nmake makefile. Its precompiled StdAfx.h is
+    included in each C++ file; include/ has the headers by their Windows
+    SDK names and WNetGetResourceParent; HtmlHelp is a stub (no help
+    file). -Os for the user interface, -O2 for Compress, Crypto and the
+    C code, as the original makefile does.
+  - sh4_accessory OLDNAMES (isatty, fileno); the STLport headers and the
+    C++ runtime options of sh4_cxx_exceptions apply to the C++ files
+    only, so a port's C files keep the C headers.
+  - In Programs, its shortcut; .7z opens in it (dcnet.inf), .zip stays
+    with the compressed folders of zipfldr.
 
 ### Open issues (found in the stage 3 tests)
 
@@ -1005,14 +1025,21 @@ source, a plain Win32 user interface (no MFC, DirectX, SDL, GTK or Qt),
       controller and joy.cpl (Game Controllers)
    4. user accounts: usrmgr.cpl (Users and Groups), over lsass and samsrv
    5. a web server: roshttpd (rosapps, in C++)
-6. Last: a PDF reader, the most workable one (MuPDF's own Win32 viewer,
-   in C, or an old SumatraPDF, in C++)
+6. A PDF reader, the most workable one (MuPDF's own Win32 viewer, in C,
+   or an old SumatraPDF, in C++)
+7. Last (decided 2026-12-30): NTVDM, the DOS programs from cmd
+   (subsystems/mvdm). Its CPU is Fast486, an interpreter in portable C,
+   so it builds for the SH-4; the 16-bit BIOS and DOS parts need an x86
+   assembler and come prebuilt from the host. VGA through the console's
+   graphics buffer (to check on our consrv), PC speaker only (no Sound
+   Blaster or AdLib upstream); speed of a slow 286-386 expected. For DOS
+   utilities and simple text, CGA and EGA games; no Win16
 Acceptance: each program starts from its shortcut and does its main job
 (a Doom level played; a puzzle, a chess game; an SSH session and an SFTP
 transfer; a Lua script; a sheet with formulas saved and
 opened again; a slide show; a screen saver, a .vbs script, the controller
 in Game Controllers, a new user logged on, a page served to a browser;
-a PDF page read).
+a PDF page read; a DOS program run from cmd).
 
 ## Stage 9: Leftovers and polish
 

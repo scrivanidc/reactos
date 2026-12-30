@@ -295,8 +295,9 @@ sh4_pe_module(getuname
 # startup of boot/sh4/cpprt (_wWinMainCRTStartup or _WinMainCRTStartup).
 #
 function(sh4_accessory NAME DIR ENTRY)
-    cmake_parse_arguments(ACC "CXX;EXCEPTIONS" "" "SOURCES;DEFINITIONS;LIBRARIES;IMPORTS;DELAY_IMPORTS;RC" ${ARGN})
+    cmake_parse_arguments(ACC "CXX;EXCEPTIONS;OLDNAMES" "" "SOURCES;DEFINITIONS;LIBRARIES;IMPORTS;DELAY_IMPORTS;RC" ${ARGN})
     # EXCEPTIONS: C++ with exceptions and RTTI (boot/sh4/cpprt)
+    # OLDNAMES: the old C runtime names (isatty), as sh4_pe_module has them
     set(_cxx_objects)
     set(_cxx_libraries sh4_um_crtinit)
     set(_cxx_archives)
@@ -329,6 +330,10 @@ function(sh4_accessory NAME DIR ENTRY)
     if(ACC_DELAY_IMPORTS)
         set(_delay DELAY_IMPORTS ${ACC_DELAY_IMPORTS})
     endif()
+    set(_oldnames)
+    if(ACC_OLDNAMES)
+        set(_oldnames OLDNAMES)
+    endif()
     sh4_pe_module(${NAME}
         FILE ${NAME}.exe
         BASE 0x01000000
@@ -339,6 +344,7 @@ function(sh4_accessory NAME DIR ENTRY)
         ${_cxx_archives}
         IMPORTS ${ACC_IMPORTS}
         ${_delay}
+        ${_oldnames}
         RESOURCES ${ACC_RC})
 endfunction()
 
