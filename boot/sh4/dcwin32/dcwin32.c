@@ -1119,7 +1119,10 @@ typedef HRESULT (WINAPI *PDC_DLL_REGISTER_SERVER)(VOID);
 static const PCSTR DcShellDlls[] = { "shell32.dll", "shdocvw.dll" /* 1 */, "browseui.dll",
                                      "windowscodecs.dll", "fontext.dll", "zipfldr.dll",
                                      "ole32.dll", "oleaut32.dll", "netshell.dll",
-                                     "netcfgx.dll" };
+                                     "netcfgx.dll",
+                                     /* the Windows Script Host */
+                                     "jscript.dll", "vbscript.dll", "scrrun.dll",
+                                     "wshom.ocx" };
 
 /* Where dcwin32 notes what the registration was made from */
 #define DC_PORT_KEY             "SOFTWARE\\ReactOS-DC"
@@ -1183,7 +1186,7 @@ DcStampMatches(
     _In_ PCSTR ValueName,
     _In_ PCSTR Stamp)
 {
-    CHAR Value[512];
+    CHAR Value[1024];
     DWORD Type, Size = sizeof(Value) - 1;
     HKEY Key;
     LONG Error;
@@ -1328,7 +1331,7 @@ static
 VOID
 DcRegisterShell(VOID)
 {
-    CHAR Stamp[512];
+    CHAR Stamp[1024];
     WCHAR Line[MAX_PATH + 16];
     DWORD Start, Failed = (DWORD)-1;
 

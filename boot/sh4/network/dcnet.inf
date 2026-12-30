@@ -54,6 +54,10 @@ HKLM,"SOFTWARE\Classes\ReactOS.PowerPointPresentation\DefaultIcon","",0x00020000
 HKLM,"SOFTWARE\Classes\ReactOS.PowerPointPresentation\shell\open\command","",0x00020000,"""%SystemRoot%\system32\slides.exe"" ""%1"""
 HKLM,"SOFTWARE\Classes\ReactOS.PowerPointPresentation\shell\show","",0x00000000,"&Show"
 HKLM,"SOFTWARE\Classes\ReactOS.PowerPointPresentation\shell\show\command","",0x00020000,"""%SystemRoot%\system32\slides.exe"" /show ""%1"""
+; The Windows Script Host: .js and .vbs (JSFile, VBSFile: run in wscript,
+; "Open with Command Prompt" in cscript, their ScriptEngine) are what the
+; DllRegisterServer of scrrun, jscript and vbscript write (ForceRemove:
+; nothing of them here)
 ; 7-Zip archives open in the 7-Zip File Manager (.zip stays with the
 ; compressed folders of zipfldr)
 HKLM,"SOFTWARE\Classes\.7z","",0x00000000,"ReactOS.7zArchive"

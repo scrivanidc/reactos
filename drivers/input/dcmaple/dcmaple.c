@@ -23,7 +23,9 @@
  * - mouse: relative movement, three buttons, wheel;
  * - controller: the analog stick moves the pointer, A and B are the left
  *   and right buttons, the triggers turn the wheel, the D-pad sends the
- *   arrow keys, Start Enter, X Escape and Y Tab.
+ *   arrow keys, Start Enter, X Escape and Y Tab. The controllers are also
+ *   joysticks (\\.\DcJoystick, drivers/sh4/dcjoy.h, for winejoystick.drv):
+ *   while a program reads them, they are only the program's.
  *
  * Ctrl+Alt+F12 on the keyboard prints the threads of the user processes to
  * the debug port, with what each one waits for and its stack (ps/debug.c),
@@ -34,6 +36,7 @@
 #include <ntddkbd.h>
 #include <ntddmou.h>
 #include <drivers/sh4/dcpnp.h>
+#include <drivers/sh4/dcjoy.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -101,6 +104,8 @@
 #define CONT_STICK_DEAD_ZONE    16
 #define CONT_TRIGGER_PRESSED    128
 #define CONT_WHEEL_TICKS        8       /* One wheel step every 8 ticks */
+/* A game read the joystick in the last ticks: no pointer and no keys */
+#define DCM_GAME_TICKS          (DCJOY_GAME_MS / DCM_TICK_MS)
 
 /* Mouse */
 #define MOUSE_AXIS_CENTER       0x200
@@ -130,10 +135,13 @@ typedef struct _DCM_PORT
     UCHAR Keys[6];
     USHORT Buttons;             /* Mouse, controller: previous buttons */
     ULONG WheelTicks;           /* Controller: trigger wheel pacing */
+    UCHAR Condition[8];         /* Controller: the last condition */
 } DCM_PORT, *PDCM_PORT;
 
 static PDEVICE_OBJECT DcmKeyboard;
 static PDEVICE_OBJECT DcmMouse;
+static PDEVICE_OBJECT DcmJoystick;
+static ULONG DcmGameTicks;      /* Ticks the joystick stays a game's */
 static DCM_PORT DcmPorts[DCM_PORTS];
 static KTIMER DcmTimer;
 static KDPC DcmDpc;
@@ -485,9 +493,13 @@ DcmStickSpeed(
     return (Axis < 0) ? -Speed : Speed;
 }
 
+/* A controller with nothing held and the sticks centered */
+static const UCHAR DcmCenteredCondition[8] = { 0xFF, 0xFF, 0, 0, 128, 128, 128, 128 };
+
+/* The desktop mapping of a controller: pointer, wheel and keys */
 static
 VOID
-DcmControllerReport(
+DcmControllerDesktop(
     _Inout_ PDCM_PORT Port,
     _In_reads_(8) const UCHAR *Condition)
 {
@@ -539,6 +551,55 @@ DcmControllerReport(
     Port->Buttons = Buttons;
 }
 
+/* The condition of a controller: kept for the joystick, and the desktop
+   mapping unless a game reads the joystick (then it sees the controller
+   released, which lets go of what it held) */
+static
+VOID
+DcmControllerReport(
+    _Inout_ PDCM_PORT Port,
+    _In_reads_(8) const UCHAR *Condition)
+{
+    RtlCopyMemory(Port->Condition, Condition, sizeof(Port->Condition));
+    DcmControllerDesktop(Port, DcmGameTicks ? DcmCenteredCondition : Condition);
+}
+
+/* The joystick request: the controllers' last conditions */
+static
+VOID
+DcmJoystickState(
+    _Out_ PDCJOY_STATE State,
+    _In_ BOOLEAN Game)
+{
+    PDCM_PORT Port;
+    PDCJOY_PAD Pad;
+    KIRQL OldIrql;
+    ULONG i;
+
+    RtlZeroMemory(State, sizeof(*State));
+
+    /* The timer DPC changes the ports: read them at its level */
+    KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
+    if (Game)
+        DcmGameTicks = DCM_GAME_TICKS;
+    for (i = 0; i < DCM_PORTS; i++)
+    {
+        Port = &DcmPorts[i];
+        Pad = &State->Pads[i];
+        if (Port->Function != MAPLE_FUNCTION_CONTROLLER)
+            continue;
+        Pad->Present = 1;
+        Pad->Buttons = (USHORT)~(Port->Condition[0] | (Port->Condition[1] << 8));
+        Pad->RightTrigger = Port->Condition[2];
+        Pad->LeftTrigger = Port->Condition[3];
+        Pad->StickX = Port->Condition[4];
+        Pad->StickY = Port->Condition[5];
+        Pad->Stick2X = Port->Condition[6];
+        Pad->Stick2Y = Port->Condition[7];
+    }
+    KeLowerIrql(OldIrql);
+}
+
 /* The device of a port went away: release what it held */
 static
 VOID
@@ -547,7 +608,6 @@ DcmPortGone(
     _In_ ULONG Index)
 {
     static const UCHAR Released[10] = { 0xFF, 0xFF, 0, 0, 0x00, 0x02, 0x00, 0x02, 0x00, 0x02 };
-    static const UCHAR Centered[8] = { 0xFF, 0xFF, 0, 0, 128, 128, 128, 128 };
     static const UCHAR NoKeys[8] = { 0 };
 
     DPRINT1("Maple port %c: device removed\n", 'A' + Index);
@@ -560,7 +620,7 @@ DcmPortGone(
             DcmMouseReport(Port, Released);
             break;
         case MAPLE_FUNCTION_CONTROLLER:
-            DcmControllerReport(Port, Centered);
+            DcmControllerReport(Port, DcmCenteredCondition);
             break;
     }
     RtlZeroMemory(Port, sizeof(*Port));
@@ -603,6 +663,7 @@ DcmPortReply(
         Port->Modifiers = 0;
         RtlZeroMemory(Port->Keys, sizeof(Port->Keys));
         Port->Buttons = 0;
+        RtlCopyMemory(Port->Condition, DcmCenteredCondition, sizeof(Port->Condition));
         DPRINT1("Maple port %c: %s (functions %08lx)\n", 'A' + Index,
                 (Port->Function == MAPLE_FUNCTION_KEYBOARD) ? "keyboard" :
                 (Port->Function == MAPLE_FUNCTION_MOUSE) ? "mouse" : "controller",
@@ -721,6 +782,9 @@ DcmTimerDpc(
         }
     }
 
+    if (DcmGameTicks)
+        DcmGameTicks--;
+
     /* Key repeat */
     if (DcmRepeatScanCode && (--DcmRepeatTicks == 0))
     {
@@ -816,6 +880,10 @@ DcmDispatchRead(
     PIO_STACK_LOCATION Stack = IoGetCurrentIrpStackLocation(Irp);
     PIRP Ready;
     KIRQL OldIrql;
+
+    /* The joystick is read by requests only */
+    if (DeviceObject == DcmJoystick)
+        return DcmComplete(Irp, STATUS_INVALID_DEVICE_REQUEST, 0);
 
     if (Stack->Parameters.Read.Length < Device->RecordSize)
         return DcmComplete(Irp, STATUS_BUFFER_TOO_SMALL, 0);
@@ -930,6 +998,19 @@ DcmDispatchDeviceControl(
             }
         }
     }
+    else if (DeviceObject == DcmJoystick)
+    {
+        if (Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_DCJOY_GET_STATE)
+        {
+            /* The input flags share the buffer with the state */
+            ULONG Flags = (InputLength >= sizeof(ULONG)) ? *(PULONG)Buffer : 0;
+
+            if (OutputLength < sizeof(DCJOY_STATE))
+                return DcmComplete(Irp, STATUS_BUFFER_TOO_SMALL, 0);
+            DcmJoystickState(Buffer, !(Flags & DCJOY_PEEK));
+            return DcmComplete(Irp, STATUS_SUCCESS, sizeof(DCJOY_STATE));
+        }
+    }
     else if (Stack->Parameters.DeviceIoControl.IoControlCode == IOCTL_MOUSE_QUERY_ATTRIBUTES)
     {
         PMOUSE_ATTRIBUTES Attributes = Buffer;
@@ -1035,6 +1116,8 @@ DriverEntry(
     _In_ PDRIVER_OBJECT DriverObject,
     _In_ PUNICODE_STRING RegistryPath)
 {
+    UNICODE_STRING LinkName = RTL_CONSTANT_STRING(DCJOY_LINK_NAME);
+    UNICODE_STRING DeviceName = RTL_CONSTANT_STRING(DCJOY_DEVICE_NAME);
     LARGE_INTEGER DueTime;
     NTSTATUS Status;
 
@@ -1054,13 +1137,25 @@ DriverEntry(
         Status = DcmCreateDevice(DriverObject, L"\\Device\\PointerClass0", FILE_DEVICE_MOUSE,
                                  sizeof(MOUSE_INPUT_DATA), &DcmMouse);
     }
+    if (NT_SUCCESS(Status))
+    {
+        Status = DcmCreateDevice(DriverObject, DCJOY_DEVICE_NAME, FILE_DEVICE_UNKNOWN,
+                                 0, &DcmJoystick);
+    }
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("Maple: cannot create the input devices (Status %lx)\n", Status);
+        if (DcmMouse)
+            IoDeleteDevice(DcmMouse);
         if (DcmKeyboard)
             IoDeleteDevice(DcmKeyboard);
         return Status;
     }
+
+    /* \\.\DcJoystick for winejoystick.drv; without it there is no joystick */
+    Status = IoCreateSymbolicLink(&LinkName, &DeviceName);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("Maple: no joystick link (Status %lx)\n", Status);
 
     DriverObject->MajorFunction[IRP_MJ_CREATE] = DcmDispatchCreateClose;
     DriverObject->MajorFunction[IRP_MJ_CLOSE] = DcmDispatchCreateClose;

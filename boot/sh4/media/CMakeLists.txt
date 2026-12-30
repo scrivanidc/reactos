@@ -131,6 +131,27 @@ sh4_pe_module(dcaica_drv
     IMPORTS user32 winmm advapi32 msvcrt kernel32 ntdll)
 
 #
+# winejoystick.drv: the joystick driver that winmm opens for joyGetPos(Ex)
+# and joyGetDevCaps (by that name, as Wine's), our own: the Dreamcast
+# controllers, through dcmaple.sys (\\.\DcJoystick, drivers/sh4/dcjoy.h)
+#
+set(DCJOYSTICK_DIR ${WIN32_DIR}/dcjoystick)
+add_library(sh4_winejoystick_drv_objs OBJECT ${DCJOYSTICK_DIR}/dcjoystick.c)
+target_compile_definitions(sh4_winejoystick_drv_objs PRIVATE UNICODE _UNICODE)
+set_target_properties(sh4_winejoystick_drv_objs PROPERTIES SH4_USER_MODE TRUE)
+add_dependencies(sh4_winejoystick_drv_objs psdk xdk)
+
+sh4_pe_module(winejoystick_drv
+    DLL
+    FILE winejoystick.drv
+    BASE 0x79fe0000
+    ENTRY _DllMain
+    SUBSYSTEM console
+    SPEC ${DCJOYSTICK_DIR}/dcjoystick.spec
+    OBJECTS sh4_winejoystick_drv_objs
+    IMPORTS winmm user32 kernel32 ntdll)
+
+#
 # The multimedia programs and their DLLs: the sound control panel, the
 # volume control, the sound recorder (playback only: the Dreamcast has no
 # audio input), the media player through MCI (mciwave for WAV, mciavi32 on
@@ -182,6 +203,24 @@ sh4_pe_module(mmsys
     IMPORTS user32 comctl32 gdi32 winmm advapi32 shell32 setupapi shlwapi comdlg32 msvcrt kernel32 ntdll
     DELAY_IMPORTS devmgr
     RESOURCES ${MMSYS_DIR}/mmsys.rc)
+
+#
+# joy.cpl (Game Controllers): the controllers that winmm has, and a test
+# page of each one (axes, triggers, point of view, buttons)
+#
+set(JOY_DIR ${CPL_DIR}/joy)
+sh4_media_objs(joy ${JOY_DIR} SOURCES ${JOY_DIR}/joy.c DEFINITIONS UNICODE _UNICODE)
+sh4_pe_module(joy
+    DLL
+    FILE joy.cpl
+    BASE 0x79fc0000
+    ENTRY _DllMain
+    SUBSYSTEM windows
+    SPEC ${JOY_DIR}/joy.spec
+    OBJECTS sh4_joy_objs
+    LIBRARIES sh4_um_uuid
+    IMPORTS user32 comctl32 gdi32 winmm ole32 shell32 msvcrt kernel32 ntdll
+    RESOURCES ${JOY_DIR}/joy.rc)
 
 #
 # MCI: mciwave.dll (WAV), msvfw32.dll (Video for Windows: codecs, DrawDib,

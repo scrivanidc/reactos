@@ -75,6 +75,27 @@ BEGIN
     COMBOBOX IDC_PREFERRED_DEV_COMBO, 34, 38, 179, 75, CBS_DROPDOWNLIST | CBS_SORT | WS_VSCROLL
 END
 
+IDD_TEST DIALOGEX 0, 0, 252, 205
+STYLE DS_SHELLFONT | DS_MODALFRAME | WS_POPUPWINDOW | WS_CAPTION
+CAPTION "Game Controller Test"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "&Axes (X, Y)", -1, 7, 7, 120, 122
+    CONTROL "", IDC_TEST_XY, "Static", SS_OWNERDRAW, 16, 20, 102, 102
+    GROUPBOX "&Triggers", -1, 134, 7, 111, 52
+    LTEXT "Left (Z)", -1, 141, 21, 34, 8
+    CONTROL "", IDC_TEST_Z, "msctls_progress32", WS_BORDER, 177, 20, 61, 10
+    LTEXT "Right (R)", -1, 141, 39, 34, 8
+    CONTROL "", IDC_TEST_R, "msctls_progress32", WS_BORDER, 177, 38, 61, 10
+    GROUPBOX "&Point of view (D-pad)", -1, 134, 65, 111, 30
+    LTEXT "", IDC_TEST_POV, 141, 79, 97, 8
+    LTEXT "Buttons 1 to 4: A, B, X, Y. 5 and 6: the triggers. 7: Start. 8 to 10: C, Z, D of the arcade sticks.", -1, 134, 101, 111, 34
+    GROUPBOX "&Buttons", -1, 7, 134, 238, 38
+    CONTROL "", IDC_TEST_BUTTONS, "Static", SS_OWNERDRAW, 14, 146, 224, 20
+    LTEXT "While this page reads the controller, the controller does not move the pointer.", -1, 7, 179, 180, 18
+    DEFPUSHBUTTON "OK", IDOK, 195, 184, 50, 14
+END
+
 STRINGTABLE
 BEGIN
     IDS_CPLSYSTEMNAME "Game Controllers"
@@ -82,4 +103,8 @@ BEGIN
     IDS_CONTROLLER "Controller"
     IDS_STATUS "Status"
     IDS_NONE "(None)"
+    IDS_OK "OK"
+    IDS_POV_CENTERED "Centered"
+    IDS_POV_DEGREES "%lu degrees"
+    IDS_NOT_CONNECTED "Not connected"
 END

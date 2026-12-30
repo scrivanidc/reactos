@@ -73,6 +73,238 @@ AddColumns(HWND hList)
     (void)ListView_InsertColumn(hList, 0, &dummy);
 }
 
+/* The joysticks that winmm has (on the Dreamcast, its controllers): one
+   row each, with the joystick number as the item's data */
+static VOID
+FillControllerList(HWND hList)
+{
+    UINT Count = joyGetNumDevs(), Id, Selected = (UINT)-1;
+    INT Index = ListView_GetNextItem(hList, -1, LVNI_SELECTED);
+    WCHAR szStatus[64];
+    JOYCAPSW Caps;
+    LVITEMW Item;
+
+    if (Index >= 0)
+    {
+        ZeroMemory(&Item, sizeof(Item));
+        Item.mask = LVIF_PARAM;
+        Item.iItem = Index;
+        if (ListView_GetItem(hList, &Item))
+            Selected = (UINT)Item.lParam;
+    }
+
+    LoadStringW(hApplet, IDS_OK, szStatus, _countof(szStatus));
+    SendMessageW(hList, WM_SETREDRAW, FALSE, 0);
+    (void)ListView_DeleteAllItems(hList);
+    for (Id = 0; Id < Count; Id++)
+    {
+        if (joyGetDevCapsW(Id, &Caps, sizeof(Caps)) != JOYERR_NOERROR)
+            continue;
+
+        ZeroMemory(&Item, sizeof(Item));
+        Item.mask = LVIF_TEXT | LVIF_PARAM | LVIF_STATE;
+        Item.iItem = ListView_GetItemCount(hList);
+        Item.pszText = Caps.szPname;
+        Item.lParam = Id;
+        if (Id == Selected)
+        {
+            Item.state = LVIS_SELECTED | LVIS_FOCUSED;
+            Item.stateMask = LVIS_SELECTED | LVIS_FOCUSED;
+        }
+        Index = (INT)SendMessageW(hList, LVM_INSERTITEMW, 0, (LPARAM)&Item);
+        if (Index >= 0)
+        {
+            Item.mask = LVIF_TEXT;
+            Item.iItem = Index;
+            Item.iSubItem = 1;
+            Item.pszText = szStatus;
+            SendMessageW(hList, LVM_SETITEMTEXTW, Index, (LPARAM)&Item);
+        }
+    }
+    SendMessageW(hList, WM_SETREDRAW, TRUE, 0);
+}
+
+/* The joystick number of the selected row, or -1 */
+static UINT
+GetSelectedController(HWND hList)
+{
+    INT Index = ListView_GetNextItem(hList, -1, LVNI_SELECTED);
+    LVITEMW Item;
+
+    if (Index < 0)
+        return (UINT)-1;
+    ZeroMemory(&Item, sizeof(Item));
+    Item.mask = LVIF_PARAM;
+    Item.iItem = Index;
+    if (!ListView_GetItem(hList, &Item))
+        return (UINT)-1;
+    return (UINT)Item.lParam;
+}
+
+/* The test page of a controller: what joyGetPosEx reads, 20 times a second */
+#define TEST_TIMER      1
+#define TEST_PERIOD     50
+#define TEST_BUTTONS    10
+
+static UINT TestId;
+static JOYINFOEX TestInfo;
+static BOOL TestConnected;
+
+static VOID
+ReadTestController(HWND hwndDlg)
+{
+    WCHAR szFormat[64], szText[64];
+
+    ZeroMemory(&TestInfo, sizeof(TestInfo));
+    TestInfo.dwSize = sizeof(TestInfo);
+    TestInfo.dwFlags = JOY_RETURNALL;
+    TestConnected = (joyGetPosEx(TestId, &TestInfo) == JOYERR_NOERROR);
+    if (!TestConnected)
+    {
+        ZeroMemory(&TestInfo, sizeof(TestInfo));
+        TestInfo.dwXpos = TestInfo.dwYpos = 0x8000;
+        TestInfo.dwPOV = JOY_POVCENTERED;
+        LoadStringW(hApplet, IDS_NOT_CONNECTED, szText, _countof(szText));
+    }
+    else if (TestInfo.dwPOV == JOY_POVCENTERED)
+    {
+        LoadStringW(hApplet, IDS_POV_CENTERED, szText, _countof(szText));
+    }
+    else
+    {
+        LoadStringW(hApplet, IDS_POV_DEGREES, szFormat, _countof(szFormat));
+        wsprintfW(szText, szFormat, TestInfo.dwPOV / 100);
+    }
+
+    SetDlgItemTextW(hwndDlg, IDC_TEST_POV, szText);
+    SendDlgItemMessageW(hwndDlg, IDC_TEST_Z, PBM_SETPOS, TestInfo.dwZpos >> 8, 0);
+    SendDlgItemMessageW(hwndDlg, IDC_TEST_R, PBM_SETPOS, TestInfo.dwRpos >> 8, 0);
+    InvalidateRect(GetDlgItem(hwndDlg, IDC_TEST_XY), NULL, FALSE);
+    InvalidateRect(GetDlgItem(hwndDlg, IDC_TEST_BUTTONS), NULL, FALSE);
+}
+
+/* The stick: a cross in a square, the axes' center lines behind it */
+static VOID
+DrawTestAxes(LPDRAWITEMSTRUCT Draw)
+{
+    RECT Box = Draw->rcItem;
+    HDC hdc = Draw->hDC;
+    LONG Width = Box.right - Box.left - 1, Height = Box.bottom - Box.top - 1;
+    LONG X = Box.left + (LONG)((TestInfo.dwXpos * Width) / 0xFFFF);
+    LONG Y = Box.top + (LONG)((TestInfo.dwYpos * Height) / 0xFFFF);
+    HPEN hGray = CreatePen(PS_DOT, 1, GetSysColor(COLOR_GRAYTEXT));
+    HPEN hCross = CreatePen(PS_SOLID, 3, RGB(0xC0, 0, 0));
+    HGDIOBJ hOld;
+
+    FillRect(hdc, &Box, GetSysColorBrush(COLOR_WINDOW));
+    FrameRect(hdc, &Box, GetSysColorBrush(COLOR_WINDOWFRAME));
+
+    hOld = SelectObject(hdc, hGray);
+    MoveToEx(hdc, Box.left + Width / 2, Box.top, NULL);
+    LineTo(hdc, Box.left + Width / 2, Box.bottom);
+    MoveToEx(hdc, Box.left, Box.top + Height / 2, NULL);
+    LineTo(hdc, Box.right, Box.top + Height / 2);
+
+    if (TestConnected)
+    {
+        SelectObject(hdc, hCross);
+        MoveToEx(hdc, X - 6, Y, NULL);
+        LineTo(hdc, X + 7, Y);
+        MoveToEx(hdc, X, Y - 6, NULL);
+        LineTo(hdc, X, Y + 7);
+    }
+
+    SelectObject(hdc, hOld);
+    DeleteObject(hGray);
+    DeleteObject(hCross);
+}
+
+/* The buttons: numbered circles, filled while held */
+static VOID
+DrawTestButtons(LPDRAWITEMSTRUCT Draw)
+{
+    RECT Box = Draw->rcItem, Cell;
+    HDC hdc = Draw->hDC;
+    LONG Width = (Box.right - Box.left) / TEST_BUTTONS;
+    LONG Size = min(Width - 4, Box.bottom - Box.top - 2);
+    HBRUSH hHeld = CreateSolidBrush(RGB(0xC0, 0, 0));
+    HGDIOBJ hOldBrush, hOldPen;
+    WCHAR szNumber[4];
+    UINT i;
+
+    FillRect(hdc, &Box, GetSysColorBrush(COLOR_BTNFACE));
+    hOldPen = SelectObject(hdc, GetStockObject(BLACK_PEN));
+    hOldBrush = SelectObject(hdc, GetStockObject(WHITE_BRUSH));
+    SetBkMode(hdc, TRANSPARENT);
+
+    for (i = 0; i < TEST_BUTTONS; i++)
+    {
+        BOOL Held = (TestInfo.dwButtons & (1UL << i)) != 0;
+
+        Cell.left = Box.left + (LONG)i * Width + (Width - Size) / 2;
+        Cell.top = Box.top + (Box.bottom - Box.top - Size) / 2;
+        Cell.right = Cell.left + Size;
+        Cell.bottom = Cell.top + Size;
+        SelectObject(hdc, Held ? (HGDIOBJ)hHeld : GetStockObject(WHITE_BRUSH));
+        Ellipse(hdc, Cell.left, Cell.top, Cell.right, Cell.bottom);
+        SetTextColor(hdc, Held ? RGB(0xFF, 0xFF, 0xFF) : GetSysColor(COLOR_WINDOWTEXT));
+        wsprintfW(szNumber, L"%u", i + 1);
+        DrawTextW(hdc, szNumber, -1, &Cell, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+
+    SelectObject(hdc, hOldBrush);
+    SelectObject(hdc, hOldPen);
+    DeleteObject(hHeld);
+}
+
+INT_PTR CALLBACK
+TestPageProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
+{
+    switch (uMsg)
+    {
+        case WM_INITDIALOG:
+        {
+            JOYCAPSW Caps;
+
+            TestId = (UINT)lParam;
+            if (joyGetDevCapsW(TestId, &Caps, sizeof(Caps)) == JOYERR_NOERROR)
+                SetWindowTextW(hwndDlg, Caps.szPname);
+            SendDlgItemMessageW(hwndDlg, IDC_TEST_Z, PBM_SETRANGE32, 0, 255);
+            SendDlgItemMessageW(hwndDlg, IDC_TEST_R, PBM_SETRANGE32, 0, 255);
+            ReadTestController(hwndDlg);
+            SetTimer(hwndDlg, TEST_TIMER, TEST_PERIOD, NULL);
+            return TRUE;
+        }
+
+        case WM_TIMER:
+            if (wParam == TEST_TIMER)
+                ReadTestController(hwndDlg);
+            break;
+
+        case WM_DRAWITEM:
+        {
+            LPDRAWITEMSTRUCT Draw = (LPDRAWITEMSTRUCT)lParam;
+
+            if (wParam == IDC_TEST_XY)
+                DrawTestAxes(Draw);
+            else if (wParam == IDC_TEST_BUTTONS)
+                DrawTestButtons(Draw);
+            else
+                break;
+            return TRUE;
+        }
+
+        case WM_COMMAND:
+            if (LOWORD(wParam) == IDOK || LOWORD(wParam) == IDCANCEL)
+            {
+                KillTimer(hwndDlg, TEST_TIMER);
+                EndDialog(hwndDlg, LOWORD(wParam));
+            }
+            break;
+    }
+    return FALSE;
+}
+
 INT_PTR CALLBACK
 AdvancedPageProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
@@ -243,6 +475,11 @@ MainPageProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
     {
         case WM_INITDIALOG:
             AddColumns(GetDlgItem(hwndDlg, IDC_CONTROLLER_LIST));
+            (void)ListView_SetExtendedListViewStyle(GetDlgItem(hwndDlg, IDC_CONTROLLER_LIST),
+                                                    LVS_EX_FULLROWSELECT);
+            FillControllerList(GetDlgItem(hwndDlg, IDC_CONTROLLER_LIST));
+            /* Controllers come and go: look again every two seconds */
+            SetTimer(hwndDlg, 1, 2000, NULL);
             s_hIcon = LoadIconW(hApplet, MAKEINTRESOURCEW(IDI_CPLSYSTEM));
             s_hIconSm = (HICON)LoadImageW(hApplet, MAKEINTRESOURCEW(IDI_CPLSYSTEM),
                                           IMAGE_ICON,
@@ -269,8 +506,19 @@ MainPageProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
                               AdvancedPageProc);
                     break;
 
+                case IDC_PROPERTIES_BUTTON:
+                {
+                    UINT Id = GetSelectedController(GetDlgItem(hwndDlg, IDC_CONTROLLER_LIST));
+
+                    if (Id != (UINT)-1)
+                        DialogBoxParamW(hApplet, MAKEINTRESOURCEW(IDD_TEST), hwndDlg,
+                                        TestPageProc, Id);
+                    break;
+                }
+
                 case IDOK:
                 case IDCANCEL:
+                    KillTimer(hwndDlg, 1);
                     DestroyIcon(s_hIcon);
                     DestroyIcon(s_hIconSm);
                     EndDialog(hwndDlg,LOWORD(wParam));
@@ -278,13 +526,34 @@ MainPageProc(HWND hwndDlg, UINT uMsg, WPARAM wParam, LPARAM lParam)
             }
             break;
 
-        case WM_NOTIFY:
+        case WM_TIMER:
+            if (wParam == 1)
+                FillControllerList(GetDlgItem(hwndDlg, IDC_CONTROLLER_LIST));
             break;
+
+        case WM_NOTIFY:
+        {
+            LPNMHDR Header = (LPNMHDR)lParam;
+
+            if (Header->idFrom != IDC_CONTROLLER_LIST)
+                break;
+            if (Header->code == LVN_ITEMCHANGED)
+            {
+                EnableWindow(GetDlgItem(hwndDlg, IDC_PROPERTIES_BUTTON),
+                             ListView_GetSelectedCount(Header->hwndFrom) != 0);
+            }
+            else if (Header->code == NM_DBLCLK)
+            {
+                PostMessageW(hwndDlg, WM_COMMAND, IDC_PROPERTIES_BUTTON, 0);
+            }
+            break;
+        }
 
         case WM_SYSCOMMAND:
             switch (LOWORD(wParam))
             {
                 case SC_CLOSE:
+                    KillTimer(hwndDlg, 1);
                     DestroyIcon(s_hIcon);
                     DestroyIcon(s_hIconSm);
                     EndDialog(hwndDlg,LOWORD(wParam));

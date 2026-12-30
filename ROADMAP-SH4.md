@@ -828,6 +828,31 @@ PORTING-SH4.md, history in `git log`):
     ERROR_MORE_DATA (net start said "Error: 234"); net start and net stop
     take a display name too ("net start workstation"); net user names
     the local computer when the Server service is stopped.
+* Stage 8, the Windows Script Host and the controllers as joysticks
+  (console-confirmed, ELF reactos20261230_1811, tag
+  console-ok-stage8-wsh-joystick).
+  - boot/sh4/wsh: cscript and wscript (one source, ihost.tlb per host),
+    jscript.dll (488 KB), vbscript.dll (316 KB), scrrun.dll (the
+    FileSystemObject and Dictionary) and wshom.ocx (WScript.Shell,
+    WScript.Network), with their parsers (bison), type libraries and
+    IDL. dcwin32 registers the four (DllRegisterServer, the stamp of
+    the shell DLLs). Double-clicking a .vbs or .js runs wscript; its
+    menu has Edit, Print and "Open with Command Prompt" (cscript).
+  - The file types of .js and .vbs are in the .rgs of jscript and
+    vbscript, not in dcnet.inf: their registration runs after the inf
+    and its ForceRemove took away the inf's verbs (.js asked for a
+    program, the console verb had no name).
+  - The controllers as joysticks: dcmaple.sys creates \Device\DcJoystick
+    (\\.\DcJoystick, drivers/sh4/dcjoy.h), the last condition of the
+    controller of each port; winejoystick.drv (dll/win32/dcjoystick, the
+    driver winmm opens by that name) answers joyGetNumDevs,
+    joyGetDevCaps and joyGetPos(Ex): joystick 1 is the first port with a
+    controller; X and Y the stick (the D-pad at their ends), Z and R the
+    triggers, the D-pad as the point of view, buttons A B X Y, the
+    triggers, Start, C Z D. While a program reads the positions (in the
+    last 300 ms) the controller does not move the pointer nor send keys;
+    the capabilities only peek. joy.cpl lists the controllers (every two
+    seconds) and Properties opens a test page.
   - msvcrt's _findfirst fills a _finddata_t of 32-bit times (Wine's
     headers), the SDK's io.h declares it with a 64-bit time_t: findstr
     read its file names at the wrong offset (built with

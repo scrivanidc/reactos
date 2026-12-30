@@ -147,4 +147,12 @@ set(SH4_PE_BASE_netmsg           0x7A1A0000)  #  ~190 KB image, 256 KB slot
 # The Workstation and Server services (svchost -k netsvcs)
 set(SH4_PE_BASE_wkssvc           0x7A180000)  #  new,           128 KB slot
 set(SH4_PE_BASE_srvsvc           0x7A160000)  #  new,           128 KB slot
+# The Windows Script Host (stage 8): the engines and the script objects
+set(SH4_PE_BASE_wshom            0x7A130000)  #  124 KB image,  192 KB slot
+set(SH4_PE_BASE_scrrun           0x7A100000)  #  144 KB image,  192 KB slot
+set(SH4_PE_BASE_vbscript         0x7A090000)  #  316 KB image,  448 KB slot
+set(SH4_PE_BASE_jscript          0x79FF0000)  #  488 KB image,  640 KB slot
+# The controllers as joysticks (stage 8): winmm's driver, Game Controllers
+set(SH4_PE_BASE_winejoystick_drv 0x79FE0000)  #  new,            64 KB slot
+set(SH4_PE_BASE_joy              0x79FC0000)  #  new,           128 KB slot
 set(SH4_PE_BASE_mmsys            0x7A890000)  #  460 KB image,  640 KB slot

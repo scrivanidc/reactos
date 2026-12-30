@@ -6,6 +6,9 @@
 #include <stdarg.h>
 #include <windef.h>
 #include <winbase.h>
+#include <wingdi.h>
+#include <winuser.h>
+#include <mmsystem.h>
 #include <objbase.h>
 #include <commctrl.h>
 #include <cpl.h>

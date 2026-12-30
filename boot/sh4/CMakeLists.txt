@@ -211,6 +211,8 @@ add_subdirectory(7zip)
 # Notepad++, from external sources (stage 8): \SystemRoot\Notepad++ with
 # DC_NPP_FILES
 add_subdirectory(notepadpp)
+# The Windows Script Host (stage 8): JScript, VBScript, cscript, wscript
+add_subdirectory(wsh)
 set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     advapi32 gdi32 user32 winsrv framebuf kbdus ntdll_vista kernel32_vista
     msvcrt cmd msimg32 version usp10 imm32 uxtheme comctl32 dcatl
@@ -228,8 +230,8 @@ set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     secur32 msgina winlogon userinit ntmarta
     svchost dcomlaunch umpnpmgr newdev devmgr iernonce devmgmt servman eventvwr msconfig runonce
     powercfg hdwwiz
-    winmm msacm32 wavemap dcaica_drv
-    mmsys mciwave msvfw32 mciavi32 iccvid msrle32 msvidc32
+    winmm msacm32 wavemap dcaica_drv winejoystick_drv
+    mmsys joy mciwave msvfw32 mciavi32 iccvid msrle32 msvidc32
     sndvol32 sndrec32 mplay32 winmine osk
     ws2_32 ws2help msafd wshtcpip mswsock wsock32 iphlpapi dhcpcsvc dnsapi dnsrslvr
     w32time timedate ncpa netcfgx netshell
@@ -238,7 +240,7 @@ set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     arp netstat tracert nslookup dwnl ftp mstsc cxxtest stltest
     mazescr starfield circles blankscr matrix extrac32 screenshot
     whoami label sc shutdown logoff runas findstr cacls subst systeminfo uptime cat
-    tee touch lz32 expand samlib netapi32 netmsg wkssvc srvsvc net whois finger)
+    tee touch lz32 expand samlib netapi32 netmsg wkssvc srvsvc net jscript vbscript scrrun wshom cscript wscript whois finger)
 # netsurf.exe, when its external sources are prepared (boot/sh4/netsurf)
 if(TARGET netsurf_pe)
     list(APPEND DC_SDCARD_MODULES netsurf)
