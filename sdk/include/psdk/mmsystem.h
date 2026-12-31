@@ -438,10 +438,12 @@ extern "C" {
 #define JOY_BUTTON2CHG     512
 #define JOY_BUTTON3CHG     1024
 #define JOY_BUTTON4CHG     2048
-#define JOY_BUTTON5        257
-#define JOY_BUTTON6        513
-#define JOY_BUTTON7        1025
-#define JOY_BUTTON8        2049
+/* The fifth to eighth buttons are the next bits (the Windows SDK), not a
+   button and its CHG flag together */
+#define JOY_BUTTON5        0x10
+#define JOY_BUTTON6        0x20
+#define JOY_BUTTON7        0x40
+#define JOY_BUTTON8        0x80
 #define JOY_BUTTON9        256
 #define JOY_BUTTON10       512
 #define JOY_BUTTON11       1024

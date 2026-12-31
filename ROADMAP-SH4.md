@@ -882,6 +882,39 @@ PORTING-SH4.md, history in `git log`):
   log line per request in its console; the client threads start after
   accept and are reaped when done, a failed accept no longer ends the
   server, Ctrl+C stops it.
+* Stage 8, emulators: Master System and NES (console-confirmed, ELF
+  reactos20261231_0050, tag console-ok-stage8-emu-sms-nes): boot/sh4/emu,
+  the cores from pinned external snapshots (prepare.sh, with their
+  patches) on one Win32 front end of our own (emufront.c).
+  - The front end: the frame in RGB565 scaled 1x or 2x by the program
+    (movca.l lines, no reads of the DIB section) and copied as it is by
+    GDI; waveOut at 22050 Hz, 16-bit stereo, 8 buffers pacing the
+    emulation, the frames run without being drawn when fewer than 4 are
+    queued; the keyboard and the first joystick (A and B the machine's A
+    and B, Start its Start, the left trigger Select); above-normal
+    priority; the screen saver's timeout zeroed in memory while a game is
+    loaded; the frame rate and the time of a frame (machine, scale, blit)
+    in the debug log only (a new title each 3 seconds redrew the caption,
+    the menu bar and the taskbar: a visible flicker).
+  - smsplus.exe: SMS Plus GX (snapshot ebb3fe1), Master System, Game
+    Gear and SG-1000, games in .zip too. No FM unit: its YM2413 took R-Type
+    from 11-12 to 15-21 ms a frame. Its sound core left snd.enabled set
+    at shutdown, so the next game's init saved and freed the freed FM
+    context again (a heap error at the second game): cleared at unload.
+  - infones.exe: InfoNES (snapshot 372e343), its sound at 22050 Hz; its
+    patch repairs the APU: the envelopes and sweeps never ran (unsigned
+    phases tested "< 0"), so the noise of the constant-volume games (Mega
+    Man 2, Contra) played at full volume; a silenced pulse or triangle
+    left the rest of the frame's buffer, and the DPCM channel when off all
+    of it, with older samples. The five channels mixed with the APU's
+    linear weights (the DPCM was 16 times low), the DC taken away.
+  - mmsystem.h: JOY_BUTTON5 to JOY_BUTTON8 were 257, 513, 1025 and 2049
+    (the SDK's are 0x10 to 0x80): joy.cpl lit 1 and 9 for L, 2 and 10 for
+    R, and the emulators read A as Select and Start too.
+  - Measured (1x): the machine 11-12 ms a frame in both cores, scale 1.1-
+    1.5 ms, blit 2.4-3.6 ms; 64 to 702 sound underruns a session (up to
+    8535 before the fixes). .sms, .gg, .sg and .nes open with them
+    (dcnet.inf); shortcuts in Games\Emulators.
 
 ### Open issues (found in the stage 3 tests)
 

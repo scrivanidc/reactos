@@ -64,6 +64,19 @@ HKLM,"SOFTWARE\Classes\.7z","",0x00000000,"ReactOS.7zArchive"
 HKLM,"SOFTWARE\Classes\ReactOS.7zArchive","",0x00000000,"7-Zip Archive"
 HKLM,"SOFTWARE\Classes\ReactOS.7zArchive\DefaultIcon","",0x00020000,"%SystemRoot%\system32\7zFM.exe,0"
 HKLM,"SOFTWARE\Classes\ReactOS.7zArchive\shell\open\command","",0x00020000,"""%SystemRoot%\system32\7zFM.exe"" ""%1"""
+; The games of the 8-bit consoles open in their emulators (boot/sh4/emu)
+HKLM,"SOFTWARE\Classes\.sms","",0x00000000,"ReactOS.SmsGame"
+HKLM,"SOFTWARE\Classes\ReactOS.SmsGame","",0x00000000,"Master System Game"
+HKLM,"SOFTWARE\Classes\ReactOS.SmsGame\shell\open\command","",0x00020000,"""%SystemRoot%\system32\smsplus.exe"" ""%1"""
+HKLM,"SOFTWARE\Classes\.gg","",0x00000000,"ReactOS.GameGearGame"
+HKLM,"SOFTWARE\Classes\ReactOS.GameGearGame","",0x00000000,"Game Gear Game"
+HKLM,"SOFTWARE\Classes\ReactOS.GameGearGame\shell\open\command","",0x00020000,"""%SystemRoot%\system32\smsplus.exe"" ""%1"""
+HKLM,"SOFTWARE\Classes\.sg","",0x00000000,"ReactOS.Sg1000Game"
+HKLM,"SOFTWARE\Classes\ReactOS.Sg1000Game","",0x00000000,"SG-1000 Game"
+HKLM,"SOFTWARE\Classes\ReactOS.Sg1000Game\shell\open\command","",0x00020000,"""%SystemRoot%\system32\smsplus.exe"" ""%1"""
+HKLM,"SOFTWARE\Classes\.nes","",0x00000000,"ReactOS.NesGame"
+HKLM,"SOFTWARE\Classes\ReactOS.NesGame","",0x00000000,"NES Game"
+HKLM,"SOFTWARE\Classes\ReactOS.NesGame\shell\open\command","",0x00020000,"""%SystemRoot%\system32\infones.exe"" ""%1"""
 
 [DcNetwork.Services]
 ; dcbba.sys: the Broadband Adapter (its device node, Root\DC_BBA, loads it)

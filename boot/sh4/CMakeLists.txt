@@ -213,6 +213,8 @@ add_subdirectory(7zip)
 add_subdirectory(notepadpp)
 # The Windows Script Host (stage 8): JScript, VBScript, cscript, wscript
 add_subdirectory(wsh)
+# The emulators of the 8-bit consoles, from external sources (stage 8)
+add_subdirectory(emu)
 set(DC_SDCARD_MODULES csrsrv basesrv csrss kernel32 dcwin32 dccon win32k ftfd
     advapi32 gdi32 user32 winsrv framebuf kbdus ntdll_vista kernel32_vista
     msvcrt cmd msimg32 version usp10 imm32 uxtheme comctl32 dcatl
@@ -248,6 +250,14 @@ endif()
 # doom.exe, when its external sources are prepared (boot/sh4/doom)
 if(TARGET doom_pe)
     list(APPEND DC_SDCARD_MODULES doom)
+endif()
+# smsplus.exe, when its external sources are prepared (boot/sh4/emu)
+if(TARGET smsplus_pe)
+    list(APPEND DC_SDCARD_MODULES smsplus)
+endif()
+# infones.exe (boot/sh4/emu)
+if(TARGET infones_pe)
+    list(APPEND DC_SDCARD_MODULES infones)
 endif()
 # putty.exe, psftp.exe, pscp.exe and plink.exe (boot/sh4/putty)
 if(TARGET putty_pe)

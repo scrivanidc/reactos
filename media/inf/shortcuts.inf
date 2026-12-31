@@ -13,6 +13,7 @@ EntertainmentShortcuts=2, %ACCESSORIES%\%ENTERTAINMENT%
 CommunicationsShortcuts=2, %ACCESSORIES%\%COMMUNICATIONS%
 GamesShortcuts=2, %GAMES%
 PuzzlesShortcuts=2, %GAMES%\%PUZZLES%
+EmulatorsShortcuts=2, %GAMES%\%EMULATORS%
 QuickLaunchShortcuts=26, Microsoft\Internet Explorer\Quick Launch
 
 [DesktopShortcuts]
@@ -78,6 +79,11 @@ QuickLaunchShortcuts=26, Microsoft\Internet Explorer\Quick Launch
 ; (owned by the board window, they stay over it at 640x480: open them from
 ; the View menu)
 %SystemRoot%\WinBoard\winboard.exe, %WINBOARD_TITLE%, %WINBOARD_DESC%, 0, %SystemRoot%\WinBoard, /cp /fcp fmax /fd Fairy-Max /scp fmax /sd Fairy-Max /defaultHashSize 2 /defaultCacheSizeEGTB 0 /moveHistoryUp false /evalGraphUp false /engineOutputUp false
+
+; The emulators of the 8-bit consoles (boot/sh4/emu); the games are the user's own
+[EmulatorsShortcuts]
+%SystemRoot%\system32\smsplus.exe, %SMSPLUS_TITLE%, %SMSPLUS_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
+%SystemRoot%\system32\infones.exe, %INFONES_TITLE%, %INFONES_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
 
 ; Simon Tatham's Portable Puzzle Collection (boot/sh4/puzzles)
 [PuzzlesShortcuts]
@@ -167,6 +173,11 @@ DOOM_TITLE=Doom
 DOOM_DESC=Play Doom (needs an IWAD in C:\Doom)
 WINBOARD_TITLE=WinBoard
 WINBOARD_DESC=Play chess against Fairy-Max
+EMULATORS=Emulators
+SMSPLUS_TITLE=SMS Plus
+SMSPLUS_DESC=Play Master System, Game Gear and SG-1000 games
+INFONES_TITLE=InfoNES
+INFONES_DESC=Play NES games
 PUZZLES=Puzzles
 PZ_BLACKBOX_TITLE="Black Box"
 PZ_BLACKBOX_DESC="Find the hidden balls in the box by bouncing laser beams off them."

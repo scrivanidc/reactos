@@ -1,0 +1,381 @@
+diff --git a/src/InfoNES_pAPU.cpp b/src/InfoNES_pAPU.cpp
+index 12f7a47..69d4faa 100644
+--- a/src/InfoNES_pAPU.cpp
++++ b/src/InfoNES_pAPU.cpp
+@@ -175,6 +175,15 @@ DWORD ApuC4Skip;
+ DWORD ApuC4Index;
+ BYTE  ApuC4Atl;
+ BYTE  ApuC4EnvVol;
++
++/* Envelopes (240 Hz) and sweeps (120 Hz), clocked by the samples: the
++   old phases were unsigned, so "< 0" never held and they never ran */
++BYTE ApuC1EnvStart, ApuC2EnvStart, ApuC4EnvStart;
++int  ApuC1EnvDiv, ApuC2EnvDiv, ApuC4EnvDiv;
++int  ApuC1EnvAcc, ApuC2EnvAcc, ApuC4EnvAcc;
++BYTE ApuC1SweepReload, ApuC2SweepReload;
++int  ApuC1SweepDiv, ApuC2SweepDiv;
++int  ApuC1SweepAcc, ApuC2SweepAcc;
+ DWORD ApuC4EnvPhase;
+ 
+ /*-------------------------------------------------------------------*/
+@@ -299,6 +308,64 @@ DWORD ApuDpcmCycles[ 16 ] =
+ /* Write registers of rectangular wave #1                            */
+ /*-------------------------------------------------------------------*/
+ 
++/*-------------------------------------------------------------------*/
++/* Envelope and sweep units (as the NES APU has them)                */
++/*-------------------------------------------------------------------*/
++
++/* Reg is the first register of a pulse or the noise channel; Decay is
++   its volume when bit 4 (constant volume) is clear */
++static void ApuClockEnvelope( BYTE *Start, int *Div, BYTE *Decay, BYTE Reg )
++{
++  if ( *Start )
++  {
++    *Start = 0;
++    *Decay = 15;
++    *Div = Reg & 0x0f;
++  }
++  else if ( --*Div < 0 )
++  {
++    *Div = Reg & 0x0f;
++    if ( *Decay )
++      (*Decay)--;
++    else if ( Reg & 0x20 )
++      *Decay = 15;
++  }
++}
++
++/* Reg is the second register of a pulse channel; nonzero when the period
++   changed. Going up, the first channel takes one more away. */
++static int ApuClockSweep( DWORD *Freq, int *Div, BYTE *Reload, BYTE Reg,
++                          int Channel1 )
++{
++  int Changed = 0;
++  DWORD Delta;
++
++  if ( --*Div < 0 )
++  {
++    if ( ( Reg & 0x80 ) && ( Reg & 0x07 ) && *Freq >= 8 )
++    {
++      Delta = *Freq >> ( Reg & 0x07 );
++      if ( Reg & 0x08 )
++      {
++        *Freq -= Delta + Channel1;
++        Changed = 1;
++      }
++      else if ( *Freq + Delta <= 0x7ff )
++      {
++        *Freq += Delta;
++        Changed = 1;
++      }
++    }
++    *Div = ( Reg >> 4 ) & 0x07;
++  }
++  if ( *Reload )
++  {
++    *Reload = 0;
++    *Div = ( Reg >> 4 ) & 0x07;
++  }
++  return Changed && *Freq;
++}
++
+ int ApuWriteWave1( int cycles, int event )
+ {
+     /* APU Reg Write Event */
+@@ -314,7 +381,8 @@ int ApuWriteWave1( int cycles, int event )
+ 	  break;
+ 
+ 	case 1:
+-	  ApuC1b    = ApuEventQueue[event].data; 
++	  ApuC1b    = ApuEventQueue[event].data;
++	  ApuC1SweepReload = 1; 
+ 	  break;
+ 	  
+ 	case 2:
+@@ -332,6 +400,7 @@ int ApuWriteWave1( int cycles, int event )
+ 
+ 	case 3:
+ 	  ApuC1d = ApuEventQueue[event].data;
++	  ApuC1EnvStart = 1;
+ 	  ApuC1Freq = ( ( ( (WORD)ApuC1d & 0x07 ) << 8 ) + ApuC1c );
+ 	  ApuC1Atl = ApuAtl[ ( ApuC1d & 0xf8 ) >> 3 ];
+ 	  
+@@ -374,20 +443,12 @@ void ApuRenderingWave1( void )
+     cycles += ApuCyclesPerSample;
+     event = ApuWriteWave1( cycles, event );
+ 
+-    /* Envelope decay at a rate of ( Envelope Delay + 1 ) / 240 secs */
+-    ApuC1EnvPhase -= 4;
+-    while ( ApuC1EnvPhase < 0 )
++    /* Envelope: 240 Hz */
++    ApuC1EnvAcc += 240;
++    if ( ApuC1EnvAcc >= (int)ApuSampleRate )
+     {
+-      ApuC1EnvPhase += ApuC1EnvDelay;
+-
+-      if ( ApuC1Hold )
+-      {
+-        ApuC1EnvVol = ( ApuC1EnvVol + 1 ) & 0x0f;
+-      } 
+-      else if ( ApuC1EnvVol < 0x0f )
+-      {
+-        ApuC1EnvVol++;
+-      }
++      ApuC1EnvAcc -= ApuSampleRate;
++      ApuClockEnvelope( &ApuC1EnvStart, &ApuC1EnvDiv, &ApuC1EnvVol, ApuC1a );
+     }
+ 
+     /*
+@@ -397,29 +458,16 @@ void ApuRenderingWave1( void )
+     if ( ApuC1Freq < 8 || ( !ApuC1SweepIncDec && ApuC1Freq > ApuC1FreqLimit ) )
+     {
+       wave_buffers[0][i] = 0;
+-      break;
++      continue;
+     }
+ 
+-    /* Frequency sweeping at a rate of ( Sweep Delay + 1) / 120 secs */
+-    if ( ApuC1SweepOn && ApuC1SweepShifts )     
++    /* Frequency sweeping: 120 Hz */
++    ApuC1SweepAcc += 120;
++    if ( ApuC1SweepAcc >= (int)ApuSampleRate )
+     {
+-      ApuC1SweepPhase -= 2;           /* 120/60 */
+-      while ( ApuC1SweepPhase < 0 )
+-      {
+-        ApuC1SweepPhase += ApuC1SweepDelay;
+-
+-        if ( ApuC1SweepIncDec ) /* ramp up */
+-        {
+-          /* Rectangular #1 */
+-          ApuC1Freq += ~( ApuC1Freq >> ApuC1SweepShifts );
+-        } else {
+-          /* ramp down */
+-          ApuC1Freq +=  ( ApuC1Freq >> ApuC1SweepShifts );
+-        }
+-      }
+-      if ( ApuC1Freq ) {
+-	ApuC1Skip = ( ApuPulseMagic << 1 ) / ApuC1Freq;
+-      }
++      ApuC1SweepAcc -= ApuSampleRate;
++      if ( ApuClockSweep( &ApuC1Freq, &ApuC1SweepDiv, &ApuC1SweepReload, ApuC1b, 1 ) )
++        ApuC1Skip = ( ApuPulseMagic << 1 ) / ApuC1Freq;
+     }
+ 
+     /* Wave Rendering */
+@@ -428,12 +476,7 @@ void ApuRenderingWave1( void )
+       ApuC1Index += ApuC1Skip;
+       ApuC1Index &= 0x1fffffff;
+       
+-      if ( ApuC1Env )
+-      {
+-        wave_buffers[0][i] = ApuC1Wave[ApuC1Index >> 24] * ( ApuC1Vol + ApuC1EnvVol );
+-      } else {
+-        wave_buffers[0][i] = ApuC1Wave[ApuC1Index >> 24] * ApuC1Vol;
+-      }
++      wave_buffers[0][i] = ApuC1Wave[ApuC1Index >> 24] * ( ApuC1Env ? ApuC1Vol : ApuC1EnvVol );
+     } else {
+       wave_buffers[0][i] = 0;
+     }
+@@ -466,7 +509,8 @@ int ApuWriteWave2( int cycles, int event )
+ 	  break;
+ 
+ 	case 1:
+-	  ApuC2b    = ApuEventQueue[event].data; 
++	  ApuC2b    = ApuEventQueue[event].data;
++	  ApuC2SweepReload = 1; 
+ 	  break;
+ 	  
+ 	case 2:
+@@ -484,6 +528,7 @@ int ApuWriteWave2( int cycles, int event )
+ 
+ 	case 3:
+ 	  ApuC2d = ApuEventQueue[event].data;
++	  ApuC2EnvStart = 1;
+ 	  ApuC2Freq = ( ( ( (WORD)ApuC2d & 0x07 ) << 8 ) + ApuC2c );
+ 	  ApuC2Atl = ApuAtl[ ( ApuC2d & 0xf8 ) >> 3 ];
+ 	  
+@@ -526,20 +571,12 @@ void ApuRenderingWave2( void )
+     cycles += ApuCyclesPerSample;
+     event = ApuWriteWave2( cycles, event );
+ 
+-    /* Envelope decay at a rate of ( Envelope Delay + 1 ) / 240 secs */
+-    ApuC2EnvPhase -= 4;
+-    while ( ApuC2EnvPhase < 0 )
++    /* Envelope: 240 Hz */
++    ApuC2EnvAcc += 240;
++    if ( ApuC2EnvAcc >= (int)ApuSampleRate )
+     {
+-      ApuC2EnvPhase += ApuC2EnvDelay;
+-
+-      if ( ApuC2Hold )
+-      {
+-        ApuC2EnvVol = ( ApuC2EnvVol + 1 ) & 0x0f;
+-      } 
+-      else if ( ApuC2EnvVol < 0x0f )
+-      {
+-        ApuC2EnvVol++;
+-      }
++      ApuC2EnvAcc -= ApuSampleRate;
++      ApuClockEnvelope( &ApuC2EnvStart, &ApuC2EnvDiv, &ApuC2EnvVol, ApuC2a );
+     }
+ 
+     /*
+@@ -549,29 +586,16 @@ void ApuRenderingWave2( void )
+     if ( ApuC2Freq < 8 || ( !ApuC2SweepIncDec && ApuC2Freq > ApuC2FreqLimit ) )
+     {
+       wave_buffers[1][i] = 0;
+-      break;
++      continue;
+     }
+ 
+-    /* Frequency sweeping at a rate of ( Sweep Delay + 1) / 120 secs */
+-    if ( ApuC2SweepOn && ApuC2SweepShifts )     
++    /* Frequency sweeping: 120 Hz */
++    ApuC2SweepAcc += 120;
++    if ( ApuC2SweepAcc >= (int)ApuSampleRate )
+     {
+-      ApuC2SweepPhase -= 2;           /* 120/60 */
+-      while ( ApuC2SweepPhase < 0)
+-      {
+-        ApuC2SweepPhase += ApuC2SweepDelay;
+-
+-        if ( ApuC2SweepIncDec ) /* ramp up */
+-        {
+-          /* Rectangular #2 */
+-          ApuC2Freq -= ~( ApuC2Freq >> ApuC2SweepShifts );
+-        } else {
+-          /* ramp down */
+-          ApuC2Freq +=  ( ApuC2Freq >> ApuC2SweepShifts );
+-        }
+-      }
+-      if ( ApuC2Freq ) {
+-	ApuC2Skip = ( ApuPulseMagic << 1 ) / ApuC2Freq;
+-      }
++      ApuC2SweepAcc -= ApuSampleRate;
++      if ( ApuClockSweep( &ApuC2Freq, &ApuC2SweepDiv, &ApuC2SweepReload, ApuC2b, 0 ) )
++        ApuC2Skip = ( ApuPulseMagic << 1 ) / ApuC2Freq;
+     }
+ 
+     /* Wave Rendering */
+@@ -580,12 +604,7 @@ void ApuRenderingWave2( void )
+       ApuC2Index += ApuC2Skip;
+       ApuC2Index &= 0x1fffffff;
+       
+-      if ( ApuC2Env )
+-      {
+-        wave_buffers[1][i] = ApuC2Wave[ApuC2Index >> 24] * ( ApuC2Vol + ApuC2EnvVol );
+-      } else {
+-        wave_buffers[1][i] = ApuC2Wave[ApuC2Index >> 24] * ApuC2Vol;
+-      }
++      wave_buffers[1][i] = ApuC2Wave[ApuC2Index >> 24] * ( ApuC2Env ? ApuC2Vol : ApuC2EnvVol );
+     } else {
+       wave_buffers[1][i] = 0;
+     }
+@@ -674,8 +693,8 @@ void ApuRenderingWave3( void )
+     /* Cutting Min Frequency */
+     if ( ApuC3Freq < 8 )
+     {
+-      wave_buffers[2][i] = 0;
+-      break;
++      wave_buffers[2][i] = triangle_50[ ApuC3Index >> 24 ];
++      continue;
+     }
+ 
+     /* Counter Control */
+@@ -703,7 +722,7 @@ void ApuRenderingWave3( void )
+       ApuC3Index &= 0x1fffffff;
+       wave_buffers[2][i] = triangle_50[ ApuC3Index >> 24 ];
+     } else {
+-      wave_buffers[2][i] = 0;
++      wave_buffers[2][i] = triangle_50[ ApuC3Index >> 24 ];
+     }
+   }
+ }
+@@ -754,6 +773,7 @@ int ApuWriteWave4( int cycles, int event )
+ 
+       case 3:
+ 	ApuC4d = ApuEventQueue[event].data;
++	ApuC4EnvStart = 1;
+ 
+ 	/* Frequency */ 
+ 	if ( ApuC4Freq ) {
+@@ -791,20 +811,12 @@ void ApuRenderingWave4(void)
+     cycles += ApuCyclesPerSample;
+     event = ApuWriteWave4( cycles, event );
+ 
+-    /* Envelope decay at a rate of ( Envelope Delay + 1 ) / 240 secs */
+-    ApuC4EnvPhase -= 4;
+-    while ( ApuC4EnvPhase < 0 )
++    /* Envelope: 240 Hz */
++    ApuC4EnvAcc += 240;
++    if ( ApuC4EnvAcc >= (int)ApuSampleRate )
+     {
+-      ApuC4EnvPhase += ApuC4EnvDelay;
+-
+-      if ( ApuC4Hold )
+-      {
+-        ApuC4EnvVol = ( ApuC4EnvVol + 1 ) & 0x0f;
+-      } 
+-      else if ( ApuC4EnvVol < 0x0f )
+-      {
+-        ApuC4EnvVol++;
+-      }
++      ApuC4EnvAcc -= ApuSampleRate;
++      ApuClockEnvelope( &ApuC4EnvStart, &ApuC4EnvDiv, &ApuC4EnvVol, ApuC4a );
+     }
+ 
+     /* Wave Rendering */
+@@ -825,12 +837,7 @@ void ApuRenderingWave4(void)
+ 
+       if ( ApuC4Atl && ( ApuC4Sr & 1 ) ) 
+       {
+-        if ( !ApuC4Env )
+-        {
+-	  wave_buffers[3][i] = ApuC4Vol;
+-        } else {
+-          wave_buffers[3][i] = ApuC4EnvVol ^ 0x0f;
+-        }
++        wave_buffers[3][i] = ApuC4Env ? ApuC4Vol : ApuC4EnvVol;
+       } else {
+ 	wave_buffers[3][i] = 0;
+       }
+@@ -948,9 +955,7 @@ void ApuRenderingWave5(void)
+     }
+ 
+     /* Wave Rendering */
+-    if ( ApuCtrlNew & 0x10 ) {
+-      wave_buffers[4][i] = ( ApuC5Reg[1]&0x01 ) + ( ApuC5DpcmValue << 1 );
+-    }
++    wave_buffers[4][i] = ( ApuC5Reg[1]&0x01 ) + ( ApuC5DpcmValue << 1 );
+   }
+ }
+ 
+@@ -1019,6 +1024,12 @@ void InfoNES_pAPUInit(void)
+   ApuC1EnvVol = ApuC2EnvVol = ApuC4EnvVol = 0;
+   ApuC1Atl = ApuC2Atl = ApuC4Atl = 0;
+   ApuC1SweepPhase = ApuC2SweepPhase = 0;
++  ApuC1EnvStart = ApuC2EnvStart = ApuC4EnvStart = 0;
++  ApuC1EnvDiv = ApuC2EnvDiv = ApuC4EnvDiv = 0;
++  ApuC1EnvAcc = ApuC2EnvAcc = ApuC4EnvAcc = 0;
++  ApuC1SweepReload = ApuC2SweepReload = 0;
++  ApuC1SweepDiv = ApuC2SweepDiv = 0;
++  ApuC1SweepAcc = ApuC2SweepAcc = 0;
+   ApuC1Freq = ApuC2Freq = ApuC4Freq = 0;
+   ApuC4Sr = ApuC4Fdc = 0;
+ 
+diff --git a/src/InfoNES_pAPU.h b/src/InfoNES_pAPU.h
+index be00736..928d0bf 100644
+--- a/src/InfoNES_pAPU.h
++++ b/src/InfoNES_pAPU.h
+@@ -165,7 +165,8 @@ void InfoNES_pAPUVsync(void);
+ /* these values subject to change without notice.                    */
+ /*-------------------------------------------------------------------*/
+ extern int ApuQuality;
+-#define pAPU_QUALITY 3
++/* 2: 22050 Hz, the rate of the ReactOS SH-4 emulators' front end */
++#define pAPU_QUALITY 2
+ 
+ /*-------------------------------------------------------------------*/
+ /*  Rectangle Wave #1 resources                                      */
